@@ -418,22 +418,29 @@ def synthesize(
                     "preferred_tts_model": model,
                     "cache_to_dataset": persistent_model,
                 }
-                max_retries = 3
+                max_retries = 20
                 for attempt in range(max_retries):
                     try:
                         res_summary["kaggle"] = client.post(
                             f"/projects/{resolved_id}/generate-batch-audio", json_data=payload
                         )
                         break
-                    except NovelovaCliError as err:
-                        if "concurrent" in err.message.lower() or "session" in err.message.lower() or err.status_code == 429:
-                            if attempt < max_retries - 1:
+                    except (NovelovaCliError, httpx.RequestError) as err:
+                        err_msg = getattr(err, "message", str(err)).lower()
+                        err_code = getattr(err, "status_code", 0)
+                        if any(k in err_msg for k in ("getaddrinfo", "timed out", "failed to connect", "connection", "502", "503", "504")) and attempt < max_retries - 1:
+                            if not json_output and console:
+                                console.print(f"[yellow]! Transient network error dispatching Kaggle wave (attempt {attempt+1}/20): {err}. Retrying in 15s...[/yellow]")
+                            time.sleep(15.0)
+                            continue
+                        if "concurrent" in err_msg or "session" in err_msg or err_code == 429:
+                            if attempt < 3:
                                 retry_delay = cooldown * (attempt + 1)
                                 if not json_output:
                                     print_error(f"Concurrent session limit detected. Backing off for {retry_delay:.0f}s before retry...")
                                 time.sleep(retry_delay)
                                 continue
-                        if actual_colab_lanes > 0 and "quota" in err.message.lower():
+                        if actual_colab_lanes > 0 and "quota" in err_msg:
                             # Automatically spill Kaggle chapters into Colab Pro lanes if Kaggle quota ran out!
                             if not json_output:
                                 print_error(f"Kaggle quota exhausted — spilling {len(kaggle_ids)} chapters onto Colab Pro lanes.")
@@ -446,16 +453,28 @@ def synthesize(
                 if not bucket_ids:
                     continue
                 prof_name = colab_profile_list[c_idx % len(colab_profile_list)]
-                prep = client.post(
-                    f"/projects/{resolved_id}/prepare-worker-job",
-                    json_data={
-                        "chapter_ids": bucket_ids,
-                        "preferred_tts_model": model,
-                        "worker_label": f"colab-{prof_name}",
-                        "lane_index": actual_kaggle_lanes + c_idx,
-                        "cache_to_dataset": False,
-                    },
-                )
+                prep = None
+                for net_att in range(20):
+                    try:
+                        prep = client.post(
+                            f"/projects/{resolved_id}/prepare-worker-job",
+                            json_data={
+                                "chapter_ids": bucket_ids,
+                                "preferred_tts_model": model,
+                                "worker_label": f"colab-{prof_name}",
+                                "lane_index": actual_kaggle_lanes + c_idx,
+                                "cache_to_dataset": False,
+                            },
+                        )
+                        break
+                    except (NovelovaCliError, httpx.RequestError) as net_err:
+                        msg_l = str(net_err).lower()
+                        if any(k in msg_l for k in ("getaddrinfo", "timed out", "failed to connect", "connection", "502", "503", "504")) and net_att < 19:
+                            if not json_output and console:
+                                console.print(f"[yellow]! Transient network error preparing Colab wave (attempt {net_att+1}/20): {net_err}. Retrying in 15s...[/yellow]")
+                            time.sleep(15.0)
+                            continue
+                        raise
                 job_id = prep["job_id"]
                 worker_script = prep["worker_script"]
                 res_summary["colab_jobs"].append({"job_id": job_id, "profile": prof_name, "chapters": len(bucket_ids)})
