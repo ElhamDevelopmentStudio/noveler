@@ -27,7 +27,6 @@ import {
   PopoverContent,
 } from "@/components/ui/popover";
 import { CreateSFXDialog } from "./create-sfx-dialog";
-import { EditSFXDialog } from "./edit-sfx-dialog";
 import { ApplyFoleyDialog } from "./apply-foley-dialog";
 import { AutoSfxCueDialog } from "./auto-sfx-cue-dialog";
 import { cn } from "@/lib/utils";
@@ -48,6 +47,7 @@ export function SFXPanel({ projectId, className, onApplied }: SFXPanelProps) {
   const [search, setSearch] = useState("");
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [autoCueOpen, setAutoCueOpen] = useState(false);
+  const [regenerateItem, setRegenerateItem] = useState<SFXItem | null>(null);
   const [editingItem, setEditingItem] = useState<SFXItem | null>(null);
   const [applyFoleyItem, setApplyFoleyItem] = useState<SFXItem | null>(null);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
@@ -540,6 +540,19 @@ export function SFXPanel({ projectId, className, onApplied }: SFXPanelProps) {
                               type="button"
                               onClick={() => {
                                 setMenuOpenId(null);
+                                setRegenerateItem(item);
+                                setAutoCueOpen(true);
+                              }}
+                              className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 flex items-center gap-2 transition-colors cursor-pointer"
+                            >
+                              <RiSparklingLine className="h-3.5 w-3.5 text-amber-500" />
+                              <span>Regenerate with AI</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMenuOpenId(null);
                                 setEditingItem(item);
                               }}
                               className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 flex items-center gap-2 transition-colors cursor-pointer"
@@ -578,20 +591,19 @@ export function SFXPanel({ projectId, className, onApplied }: SFXPanelProps) {
         </div>
       )}
 
-      {/* Create SFX Modal */}
+      {/* Unified Create / Edit SFX Modal */}
       <CreateSFXDialog
         projectId={projectId}
         defaultCategory={activeTab === "atmosphere" ? "atmosphere" : "foley"}
-        open={createDialogOpen}
-        onOpenChange={setCreateDialogOpen}
+        editItem={editingItem}
+        open={createDialogOpen || Boolean(editingItem)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setCreateDialogOpen(false);
+            setEditingItem(null);
+          }
+        }}
         onSFXCreated={() => mutate()}
-      />
-
-      {/* Edit SFX Modal */}
-      <EditSFXDialog
-        item={editingItem}
-        open={Boolean(editingItem)}
-        onOpenChange={(open) => !open && setEditingItem(null)}
         onSFXUpdated={() => mutate()}
       />
 
@@ -606,11 +618,15 @@ export function SFXPanel({ projectId, className, onApplied }: SFXPanelProps) {
           if (onApplied) onApplied();
         }}
       />
-      {/* Auto SFX & Ambience Cueing Modal */}
+      {/* Auto SFX & Ambience Cueing / AI Sound Design Modal */}
       <AutoSfxCueDialog
         projectId={projectId}
         open={autoCueOpen}
-        onOpenChange={setAutoCueOpen}
+        onOpenChange={(nextOpen) => {
+          setAutoCueOpen(nextOpen);
+          if (!nextOpen) setRegenerateItem(null);
+        }}
+        initialRegenerateItem={regenerateItem}
         onApplied={() => {
           mutate();
           if (onApplied) onApplied();
