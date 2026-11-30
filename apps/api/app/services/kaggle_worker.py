@@ -731,6 +731,8 @@ if "{tts_model}" == "cosyvoice-3":
 
 qwen3_tts_model = None
 qwen3_is_faster = False
+qwen3_model_id = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+qwen3_dtype = None
 qwen3_ref_texts_by_path = {{}}
 qwen3_voice_prompts = {{}}
 if "{tts_model}" == "qwen3-tts":
@@ -744,39 +746,41 @@ if "{tts_model}" == "qwen3-tts":
             [sys.executable, "-m", "pip", "install", "-q", "-U", "faster-qwen3-tts", "qwen-tts", "soundfile", "openai-whisper", "inflect"],
             check=False,
         )
+        import gc
         import torch
-        _q3_dtype = torch.float16
+        qwen3_dtype = torch.float16
         if torch.cuda.is_available():
             _q3_major, _ = torch.cuda.get_device_capability(0)
             if _q3_major >= 8:
-                _q3_dtype = torch.bfloat16
-        _q3_model_id = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+                qwen3_dtype = torch.bfloat16
         for _cand in ("/kaggle/input/novelova-qwen3tts", "/kaggle/input/noveler-models/qwen3tts"):
             if os.path.exists(os.path.join(_cand, "config.json")):
-                _q3_model_id = _cand
+                qwen3_model_id = _cand
                 break
         t_q3 = time.time()
         if torch.cuda.is_available():
             try:
                 from faster_qwen3_tts import FasterQwen3TTS
                 qwen3_tts_model = FasterQwen3TTS.from_pretrained(
-                    _q3_model_id,
-                    dtype=_q3_dtype,
+                    qwen3_model_id,
+                    dtype=qwen3_dtype,
                 )
                 qwen3_is_faster = True
-                print(f"faster-qwen3-tts 1.7B Base ({{_q3_dtype}}, CUDA Graphs) resident in VRAM in {{time.time() - t_q3:.2f}}s")
+                print(f"faster-qwen3-tts 1.7B Base ({{qwen3_dtype}}, CUDA Graphs) resident in VRAM in {{time.time() - t_q3:.2f}}s")
             except Exception as _fq_err:
-                print(f"faster-qwen3-tts unavailable ({{_fq_err}}); falling back to stock Qwen3TTSModel...")
+                print(f"faster-qwen3-tts unavailable ({{_fq_err}}); freeing VRAM and falling back to stock Qwen3TTSModel...")
                 qwen3_tts_model = None
                 qwen3_is_faster = False
+                gc.collect()
+                torch.cuda.empty_cache()
         if qwen3_tts_model is None:
             from qwen_tts import Qwen3TTSModel
             qwen3_tts_model = Qwen3TTSModel.from_pretrained(
-                _q3_model_id,
+                qwen3_model_id,
                 device_map="cuda:0" if torch.cuda.is_available() else "cpu",
-                dtype=_q3_dtype,
+                dtype=qwen3_dtype,
             )
-            print(f"Qwen3-TTS 1.7B Base ({{_q3_dtype}}, stock PyTorch) resident in VRAM in {{time.time() - t_q3:.2f}}s")
+            print(f"Qwen3-TTS 1.7B Base ({{qwen3_dtype}}, stock PyTorch) resident in VRAM in {{time.time() - t_q3:.2f}}s")
     except Exception as e:
         print("Qwen3-TTS 1.7B Base load error:", e)
         raise RuntimeError(f"FATAL: Qwen3-TTS 1.7B Base failed to initialize on worker: {{e}}")
@@ -2116,21 +2120,65 @@ for ch in chapters:
                                 if not _q3_chunk.strip():
                                     continue
                                 if qwen3_is_faster:
-                                    if rt_q3:
-                                        _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
-                                            text=_q3_chunk,
-                                            language="English",
-                                            ref_audio=rp_q3,
-                                            ref_text=rt_q3,
-                                        )
-                                    else:
-                                        _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
-                                            text=_q3_chunk,
-                                            language="English",
-                                            ref_audio=rp_q3,
-                                            ref_text="",
-                                            xvec_only=True,
-                                        )
+                                    try:
+                                        if rt_q3:
+                                            _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                                text=_q3_chunk,
+                                                language="English",
+                                                ref_audio=rp_q3,
+                                                ref_text=rt_q3,
+                                            )
+                                        else:
+                                            _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                                text=_q3_chunk,
+                                                language="English",
+                                                ref_audio=rp_q3,
+                                                ref_text="",
+                                                xvec_only=True,
+                                            )
+                                    except RuntimeError as _q3_rt_err:
+                                        _err_l = str(_q3_rt_err).lower()
+                                        if any(k in _err_l for k in ("cuda", "graph", "captur")):
+                                            print(f"[WARN] faster-qwen3-tts CUDA Graph error on seg {{seg_id}}; switching to eager Qwen3TTSModel: {{_q3_rt_err}}")
+                                            _underlying = getattr(qwen3_tts_model, "model", None)
+                                            if _underlying is not None and hasattr(_underlying, "generate_voice_clone"):
+                                                qwen3_tts_model = _underlying
+                                            else:
+                                                import gc
+                                                qwen3_tts_model = None
+                                                gc.collect()
+                                                if torch.cuda.is_available():
+                                                    torch.cuda.empty_cache()
+                                                from qwen_tts import Qwen3TTSModel
+                                                qwen3_tts_model = Qwen3TTSModel.from_pretrained(
+                                                    qwen3_model_id,
+                                                    device_map="cuda:0" if torch.cuda.is_available() else "cpu",
+                                                    dtype=qwen3_dtype,
+                                                )
+                                            qwen3_is_faster = False
+                                            try:
+                                                if rt_q3:
+                                                    _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                                        text=_q3_chunk,
+                                                        language="English",
+                                                        ref_audio=rp_q3,
+                                                        ref_text=rt_q3,
+                                                    )
+                                                else:
+                                                    _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                                        text=_q3_chunk,
+                                                        language="English",
+                                                        ref_audio=rp_q3,
+                                                        x_vector_only_mode=True,
+                                                    )
+                                            except RuntimeError as _q3_fb_err:
+                                                _fb_l = str(_q3_fb_err).lower()
+                                                if any(k in _fb_l for k in ("cuda error", "illegal memory", "device-side assert")):
+                                                    print(f"FATAL: Poisoned CUDA context detected during Qwen3-TTS fallback: {{_q3_fb_err}}")
+                                                    sys.exit(1)
+                                                raise
+                                        else:
+                                            raise
                                 elif _q3_prompt is not None:
                                     _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
                                         text=_q3_chunk,
