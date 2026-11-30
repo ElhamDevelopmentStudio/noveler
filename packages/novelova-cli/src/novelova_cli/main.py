@@ -22,6 +22,7 @@ from novelova_cli.commands import (
     cast,
     pronunciation,
     kaggle,
+    colab,
     synthesize,
 )
 
@@ -40,6 +41,7 @@ app.add_typer(chapters.app, name="chapters")
 app.add_typer(cast.app, name="cast")
 app.add_typer(pronunciation.app, name="pronunciation")
 app.add_typer(kaggle.app, name="kaggle")
+app.add_typer(colab.app, name="colab")
 app.add_typer(synthesize.app, name="synthesize")
 
 
