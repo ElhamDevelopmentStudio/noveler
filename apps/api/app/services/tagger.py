@@ -381,6 +381,28 @@ class StageBTaggingService:
         return canonical
 
     @staticmethod
+    def cap_paralinguistic_tags_in_text(text: str, max_tag_groups: int = 2) -> str:
+        """
+        #10 Chatterbox Turbo guardrail: prevent paralinguistic tag overload within a single segment
+        while preserving deliberate consecutive doubles (e.g. `[laugh][laugh]`, `[cough][cough]`)
+        that extend intensity as a single logical event.
+        """
+        if not text or "[" not in text:
+            return text
+        tag_group_re = re.compile(
+            r"(?:\[(?:laugh|sigh|gasp|groan|chuckle|cough|sniff|shush|clear\s+throat)\]\s*)+",
+            re.IGNORECASE,
+        )
+        seen = [0]
+
+        def _keep_or_drop(m: re.Match[str]) -> str:
+            seen[0] += 1
+            return m.group(0) if seen[0] <= max_tag_groups else " "
+
+        cleaned = tag_group_re.sub(_keep_or_drop, text)
+        return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+
+    @staticmethod
     def is_invalid_character_name(name: str | None) -> bool:
         """Expose linguistic validator on tagger service."""
         return is_invalid_character_name(name)

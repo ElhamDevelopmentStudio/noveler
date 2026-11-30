@@ -84,15 +84,129 @@ _SPOKEN_NUM_RE = re.compile(
 )
 
 
+_NOVEL_ABBREV_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    # Military & title abbreviations (expand before chunking/number rules so trailing periods never split sentences)
+    (re.compile(r"\bAdm\.", re.IGNORECASE), "Admiral"),
+    (re.compile(r"\bCapt\.", re.IGNORECASE), "Captain"),
+    (re.compile(r"\bCmdr\.", re.IGNORECASE), "Commander"),
+    (re.compile(r"\bCol\.", re.IGNORECASE), "Colonel"),
+    (re.compile(r"\bCpl\.", re.IGNORECASE), "Corporal"),
+    (re.compile(r"\bDr\.", re.IGNORECASE), "Doctor"),
+    (re.compile(r"\bEsq\.", re.IGNORECASE), "Esquire"),
+    (re.compile(r"\bGen\.", re.IGNORECASE), "General"),
+    (re.compile(r"\bj\.g\.", re.IGNORECASE), "junior grade"),
+    (re.compile(r"\bLt\.", re.IGNORECASE), "Lieutenant"),
+    (re.compile(r"\bMaj\.", re.IGNORECASE), "Major"),
+    (re.compile(r"\bMrs\.", re.IGNORECASE), "Missus"),
+    (re.compile(r"\bMr\.", re.IGNORECASE), "Mister"),
+    (re.compile(r"\bMs\.", re.IGNORECASE), "Miss"),
+    (re.compile(r"\bPfc\.", re.IGNORECASE), "Private First Class"),
+    (re.compile(r"\bPvt\.", re.IGNORECASE), "Private"),
+    (re.compile(r"\bSgt\.", re.IGNORECASE), "Sergeant"),
+    (re.compile(r"\bSpc\.", re.IGNORECASE), "Specialist"),
+    # Country & general abbreviations with periods
+    (re.compile(r"\bU\.S\.S\.R\.", re.IGNORECASE), "you ess ess are"),
+    (re.compile(r"\bU\.S\.A\.", re.IGNORECASE), "you ess eh"),
+    (re.compile(r"\bU\.S\.", re.IGNORECASE), "you ess"),
+    (re.compile(r"\bU\.K\.", re.IGNORECASE), "you kay"),
+    (re.compile(r"\bvs\.", re.IGNORECASE), "versus"),
+    (re.compile(r"\bMt\.", re.IGNORECASE), "Mount"),
+    # World War Roman numerals (longest first)
+    (re.compile(r"\bWorld War IV\b", re.IGNORECASE), "World War four"),
+    (re.compile(r"\bWorld War III\b", re.IGNORECASE), "World War three"),
+    (re.compile(r"\bWorld War II\b", re.IGNORECASE), "World War two"),
+    (re.compile(r"\bWorld War I\b", re.IGNORECASE), "World War one"),
+    # Common thriller / sci-fi / military acronyms & designations
+    (re.compile(r"\b9-1-1\b"), "nine one one"),
+    (re.compile(r"\b24/7\b"), "twenty four seven"),
+    (re.compile(r"\bAK-?47\b", re.IGNORECASE), "eh kay forty seven"),
+    (re.compile(r"\bC-?130\b", re.IGNORECASE), "see one thirty"),
+    (re.compile(r"\bM1911s\b", re.IGNORECASE), "em nineteen elevens"),
+    (re.compile(r"\bM1911\b", re.IGNORECASE), "em nineteen eleven"),
+    (re.compile(r"\bCO2\b", re.IGNORECASE), "see oh two"),
+    (re.compile(r"\bFTL\b"), "ef tee el"),
+    (re.compile(r"\bICBM\b"), "eye see bee em"),
+    (re.compile(r"\bEMPs\b"), "ee em pees"),
+    (re.compile(r"\bEMP\b"), "ee em pee"),
+    (re.compile(r"\bMREs\b"), "em are ees"),
+    (re.compile(r"\bMRE\b"), "em are ee"),
+    (re.compile(r"\bAWOL\b"), "eh-wall"),
+    (re.compile(r"\bUFOs\b"), "you ef ohs"),
+    (re.compile(r"\bUFO\b"), "you ef oh"),
+)
+
+_CENTURY_WORDS: dict[str, str] = {
+    "16": "sixteen",
+    "17": "seventeen",
+    "18": "eighteen",
+    "19": "nineteen",
+}
+_DECADE_WORDS: dict[str, str] = {
+    "10": "tens",
+    "20": "twenties",
+    "30": "thirties",
+    "40": "forties",
+    "50": "fifties",
+    "60": "sixties",
+    "70": "seventies",
+    "80": "eighties",
+    "90": "nineties",
+}
+
+
+def _normalize_novel_tokens(text: str, num_to_en) -> str:
+    """Normalize novel-specific patterns (abbreviations, clock times, decades, bullet calibers) safely."""
+    out = text
+    for pat, repl in _NOVEL_ABBREV_RULES:
+        out = pat.sub(repl, out)
+    # Clock times on the hour (1:00 - 12:00) -> "eight o'clock"
+    out = re.sub(
+        r"\b(1[0-2]|[1-9]):00\b",
+        lambda m: f"{num_to_en(m.group(1))} o'clock",
+        out,
+    )
+    # Century decades (1600's - 1900s) -> "nineteen hundreds"
+    out = re.sub(
+        r"\b(1[6-9])00'?s\b",
+        lambda m: f"{_CENTURY_WORDS[m.group(1)]} hundreds",
+        out,
+        flags=re.IGNORECASE,
+    )
+    # 1910s - 1990's -> "nineteen fifties"
+    out = re.sub(
+        r"\b19([1-9]0)'?s\b",
+        lambda m: f"nineteen {_DECADE_WORDS[m.group(1)]}",
+        out,
+        flags=re.IGNORECASE,
+    )
+    # 2-digit decades with apostrophe only (40's, 80's) so LitRPG cooldowns like "30s" stay untouched
+    out = re.sub(
+        r"\b([2-9]0)'s\b",
+        lambda m: _DECADE_WORDS[m.group(1)],
+        out,
+        flags=re.IGNORECASE,
+    )
+    # Bullet calibers (.357, .308, .45) without touching real decimals like 0.45 or ellipses ...45
+    out = re.sub(r"(?<![A-Za-z0-9.])\.357\b", "three fifty seven", out)
+    out = re.sub(r"(?<![A-Za-z0-9.])\.308\b", "three oh eight", out)
+    out = re.sub(
+        r"(?<![A-Za-z0-9.])\.(\d{2})\b",
+        lambda m: num_to_en(m.group(1)),
+        out,
+    )
+    return out
+
+
 def sanitize_text_for_indextts25(text: str) -> str:
     """
     Prepare English audiobook text for IndexTTS 2.5 with text_normalization=False:
     1. Protect <word|CMU_PHONEMES> pronunciation annotations from edits.
     2. Strip legacy Chatterbox bracketed paralinguistic tags ([sigh], [laugh], etc.).
-    3. Expand isolated single-letter stutter consonants (e.g. 'H... how' -> 'Huh... how',
+    3. Normalize novel-specific tokens (abbreviations, clock times, decades, bullet calibers, acronyms).
+    4. Expand isolated single-letter stutter consonants (e.g. 'H... how' -> 'Huh... how',
        'W-what' -> 'Wuh-what') so the engine never spells out alphabet letter names ('Aitch'),
        while leaving valid single-letter words ('I', 'A', 'O') untouched.
-    4. Convert numbers, ordinals, and decimals via inflect so IndexTTS 2.5
+    5. Convert numbers, ordinals, and decimals via inflect so IndexTTS 2.5
        never garbles raw digits when text_normalization=False.
     """
     if not text:
@@ -110,6 +224,7 @@ def sanitize_text_for_indextts25(text: str) -> str:
     # Strip raw LitRPG angle brackets (<...>) after CMU pronunciation tokens are protected
     # so TTS engines never see stray angle brackets and numbers adjacent to < or > convert cleanly.
     cleaned = cleaned.replace("<", "").replace(">", "")
+    cleaned = _normalize_novel_tokens(cleaned, int_to_english)
     # Convert LitRPG stat fractions (e.g. "10/10", "0/100") and stat bonuses ("+3") to natural English
     cleaned = re.sub(
         r"(?<![A-Za-z0-9/])(\d{1,9})\s*/\s*(\d{1,9})(?![A-Za-z0-9/])",
@@ -843,6 +958,171 @@ if custom_voices_manifest:
             if res:
                 local_voice_files[res[0]] = res[1]
 
+# Optional #7: Reference Voice Reverb Removal via Kanade / MioCodec Resynthesis (runs once per ref, unloaded before TTS)
+if manifest.get("clean_reference_voices") and local_voice_files:
+    print(f"Cleaning {{len(local_voice_files)}} reference voice clips via neural resynthesis (Kanade/MioCodec)...")
+    try:
+        import soundfile as sf
+        import numpy as np
+        import torch as _rtorch
+        _rdev = _rtorch.device("cuda" if _rtorch.cuda.is_available() else "cpu")
+        _whisper_refs = []
+        _normal_refs = []
+        for _vid, _vpath in local_voice_files.items():
+            _vinfo = custom_voices_manifest.get(_vid, {{}})
+            _vname = (_vinfo.get("name") or "").lower()
+            if _vinfo.get("is_whisper") or "whisper" in _vname:
+                _whisper_refs.append((_vid, _vpath))
+            else:
+                _normal_refs.append((_vid, _vpath))
+
+        if _normal_refs:
+            try:
+                from kanade_tokenizer import KanadeModel, load_audio as _k_load, load_vocoder as _k_voc, vocode as _k_vocode
+                _k_model = KanadeModel.from_pretrained("frothywater/kanade-25hz-clean").to(_rdev).eval()
+                _k_vocoder = _k_voc(_k_model.config.vocoder_name).to(_rdev)
+                _k_sr = _k_model.config.sample_rate
+                for _vid, _vpath in _normal_refs:
+                    try:
+                        _orig, _orig_sr = sf.read(_vpath, dtype="float32")
+                        _src_wav = _k_load(_vpath, sample_rate=_k_sr).to(_rdev)
+                        with _rtorch.inference_mode():
+                            _feat = _k_model.encode(_src_wav)
+                            _mel = _k_model.decode(content_token_indices=_feat.content_token_indices, global_embedding=_feat.global_embedding)
+                            _out_wav = _k_vocode(_k_vocoder, _mel.unsqueeze(0)).squeeze().cpu().numpy()
+                        if _k_sr != _orig_sr and len(_out_wav) > 0:
+                            _tlen = int(len(_out_wav) * _orig_sr / float(_k_sr))
+                            _out_wav = np.interp(np.linspace(0, len(_out_wav) - 1, _tlen), np.arange(len(_out_wav)), _out_wav).astype(np.float32)
+                        sf.write(_vpath, np.clip(_out_wav, -0.98, 0.98), _orig_sr, subtype="PCM_16")
+                        print(f"Kanade resynthesized reference voice: {{_vid}}")
+                    except Exception as _ke:
+                        print(f"Kanade resynth notice for {{_vid}}:", _ke)
+                del _k_model, _k_vocoder
+                if _rtorch.cuda.is_available():
+                    _rtorch.cuda.empty_cache()
+            except ImportError:
+                print("Notice: kanade-tokenizer not installed; falling back to MioCodec for normal refs if available.")
+                _whisper_refs.extend(_normal_refs)
+
+        if _whisper_refs:
+            try:
+                from miocodec import MioCodecModel, load_audio as _m_load
+                _m_model = MioCodecModel.from_pretrained("Aratako/MioCodec-25Hz-44.1kHz-v2").eval().to(_rdev)
+                _m_sr = _m_model.config.sample_rate
+                for _vid, _vpath in _whisper_refs:
+                    try:
+                        _orig, _orig_sr = sf.read(_vpath, dtype="float32")
+                        _mw = _m_load(_vpath, sample_rate=_m_sr).to(_rdev)
+                        with _rtorch.inference_mode():
+                            _mf = _m_model.encode(_mw)
+                            _out_wav = _m_model.decode(content_token_indices=_mf.content_token_indices, global_embedding=_mf.global_embedding).squeeze().cpu().numpy()
+                        if _m_sr != _orig_sr and len(_out_wav) > 0:
+                            _tlen = int(len(_out_wav) * _orig_sr / float(_m_sr))
+                            _out_wav = np.interp(np.linspace(0, len(_out_wav) - 1, _tlen), np.arange(len(_out_wav)), _out_wav).astype(np.float32)
+                        sf.write(_vpath, np.clip(_out_wav, -0.98, 0.98), _orig_sr, subtype="PCM_16")
+                        print(f"MioCodec resynthesized reference voice: {{_vid}}")
+                    except Exception as _me:
+                        print(f"MioCodec resynth notice for {{_vid}}:", _me)
+                del _m_model
+                if _rtorch.cuda.is_available():
+                    _rtorch.cuda.empty_cache()
+            except ImportError:
+                print("Notice: miocodec not installed; skipping whisper reference resynthesis.")
+    except Exception as _ref_clean_err:
+        print("Reference resynthesis notice:", _ref_clean_err)
+
+# Optional #8: In-process Resemble Enhance --denoise_only helper (strictly denoise-only, never generative enhance; skips silence)
+_RESEMBLE_DENOISE_FN = None
+_RESEMBLE_DENOISE_TRIED = False
+
+def _neural_denoise_pcm16(pcm_bytes, sr):
+    global _RESEMBLE_DENOISE_FN, _RESEMBLE_DENOISE_TRIED
+    if not pcm_bytes or len(pcm_bytes) < 64:
+        return pcm_bytes
+    try:
+        import numpy as np
+        arr = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+        # Silence bypass guardrail (ScriptSpectre common.rb L97): never denoise/normalize near-zero silence
+        rms = float(np.sqrt(np.mean(arr ** 2))) if len(arr) > 0 else 0.0
+        if rms < 1e-4:
+            return pcm_bytes
+        if not _RESEMBLE_DENOISE_TRIED:
+            _RESEMBLE_DENOISE_TRIED = True
+            try:
+                if "deepspeed" not in sys.modules:
+                    import importlib.abc as _iabc
+                    import importlib.machinery as _imach
+                    import types as _types
+                    class _DeepspeedStubFinder(_iabc.MetaPathFinder, _iabc.Loader):
+                        def find_spec(self, fullname, path, target=None):
+                            if fullname == "deepspeed" or fullname.startswith("deepspeed."):
+                                return _imach.ModuleSpec(fullname, self, is_package=True)
+                            return None
+                        def create_module(self, spec):
+                            m = _types.ModuleType(spec.name)
+                            m.__path__ = []
+                            m.__getattr__ = lambda _n: object
+                            return m
+                        def exec_module(self, module):
+                            pass
+                    sys.meta_path.insert(0, _DeepspeedStubFinder())
+                from pathlib import Path as _Path
+                from huggingface_hub import snapshot_download as _hf_snap
+                from resemble_enhance.enhancer.inference import denoise as _r_denoise
+                _re_repo = _Path(_hf_snap(repo_id="ResembleAI/resemble-enhance", allow_patterns=["enhancer_stage2/*"]))
+                _re_run_dir = _re_repo / "enhancer_stage2"
+                _RESEMBLE_DENOISE_FN = lambda w, s, d, _rd=_re_run_dir, _fn=_r_denoise: _fn(w, s, d, run_dir=_rd)
+                print("Loaded Resemble Enhance (--denoise_only) in-process denoiser.")
+            except Exception as _re_err:
+                print("Notice: resemble-enhance unavailable; skipping neural denoise:", _re_err)
+                _RESEMBLE_DENOISE_FN = None
+        if _RESEMBLE_DENOISE_FN is None:
+            return pcm_bytes
+        import torch as _dtorch
+        _ddev = "cuda" if _dtorch.cuda.is_available() else "cpu"
+        with _dtorch.inference_mode():
+            _wav_t = _dtorch.from_numpy(arr)
+            _clean_t, _new_sr = _RESEMBLE_DENOISE_FN(_wav_t, sr, _ddev)
+            _clean_np = _clean_t.detach().cpu().numpy().squeeze()
+        if _new_sr != sr and len(_clean_np) > 0:
+            _tlen = int(len(_clean_np) * sr / float(_new_sr))
+            _clean_np = np.interp(np.linspace(0, len(_clean_np) - 1, _tlen), np.arange(len(_clean_np)), _clean_np).astype(np.float32)
+        return (np.clip(_clean_np, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+    except Exception as _dn_err:
+        print("Neural denoise notice:", _dn_err)
+        return pcm_bytes
+
+# Optional #13: CrispVoice 44.1 kHz Studio Mastering Helper (--preset natural, silence-bypass guarded)
+def _crispvoice_master_pcm16(pcm_bytes, sr, preset="natural"):
+    if not pcm_bytes or len(pcm_bytes) < 64:
+        return pcm_bytes
+    try:
+        import numpy as np
+        import soundfile as sf
+        arr = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+        # Silence bypass guardrail: never upscale/enhance pure silence
+        rms = float(np.sqrt(np.mean(arr ** 2))) if len(arr) > 0 else 0.0
+        if rms < 1e-4:
+            return pcm_bytes
+        cv_bin = shutil.which("crispvoice")
+        if not cv_bin:
+            return pcm_bytes
+        _in_w = "/tmp/cv_master_in.wav"
+        _out_w = "/tmp/cv_master_out.wav"
+        sf.write(_in_w, arr, sr, subtype="PCM_16")
+        _cv_res = subprocess.run([cv_bin, "--preset", str(preset), _in_w, _out_w], capture_output=True, text=True, timeout=60)
+        if _cv_res.returncode == 0 and os.path.exists(_out_w) and os.path.getsize(_out_w) > 44:
+            _m_arr, _m_sr = sf.read(_out_w, dtype="float32")
+            if _m_arr.ndim > 1:
+                _m_arr = _m_arr.mean(axis=1)
+            if _m_sr != sr and len(_m_arr) > 0:
+                _tlen = int(len(_m_arr) * sr / float(_m_sr))
+                _m_arr = np.interp(np.linspace(0, len(_m_arr) - 1, _tlen), np.arange(len(_m_arr)), _m_arr).astype(np.float32)
+            return (np.clip(_m_arr, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+    except Exception as _cv_err:
+        print("CrispVoice mastering notice:", _cv_err)
+    return pcm_bytes
+
 # Download and pre-convert SFX library audio concurrently into engine-native 16-bit mono PCM
 ENGINE_SAMPLE_RATE = 22050 if "{tts_model}" == "indextts-2.5" else 24000
 local_sfx_pcm = {{}}
@@ -1081,7 +1361,41 @@ def generate_procedural_foley(name, duration_ms=750, volume=1.0, sample_rate=240
     num_samples = int(sample_rate * (duration_ms / 1000.0))
     samples = []
     name_l = name.lower()
-    if any(k in name_l for k in ("boom", "blast", "explosion", "cannon", "thud")):
+    if any(k in name_l for k in ("dtmf", "telephone", "phone_ring", "phone ring", "phone_dial", "phone dial", "dial tone", "dial_tone", "busy signal", "busy_signal", "phone_busy", "phone busy", "offhook", "off_hook", "off-hook", "keypad")):
+        _dtmf_map = {{
+            "1": (697.0, 1209.0), "2": (697.0, 1336.0), "3": (697.0, 1477.0),
+            "4": (770.0, 1209.0), "5": (770.0, 1336.0), "6": (770.0, 1477.0),
+            "7": (852.0, 1209.0), "8": (852.0, 1336.0), "9": (852.0, 1477.0),
+            "0": (941.0, 1209.0), "star": (941.0, 1336.0), "pound": (941.0, 1477.0),
+            "a": (697.0, 1633.0), "b": (770.0, 1633.0), "c": (852.0, 1633.0), "d": (941.0, 1633.0),
+        }}
+        _is_uk = "uk" in name_l
+        _amp = 9000.0 * volume
+        _m_key = re.search(r"dtmf[_\\-\\s]*(star|pound|[0-9a-d])\\b", name_l)
+        if _m_key:
+            _freqs = _dtmf_map[_m_key.group(1)]
+            _act = lambda _t: True
+        elif "offhook" in name_l or "off_hook" in name_l or "off-hook" in name_l:
+            _freqs = (1400.0, 2060.0, 2450.0, 2600.0)
+            _act = lambda t: (t % 0.2) < 0.1
+        elif "busy" in name_l:
+            _freqs = (400.0,) if _is_uk else (480.0, 620.0)
+            _act = (lambda t: (t % 0.8) < 0.4) if _is_uk else (lambda t: (t % 1.0) < 0.5)
+        elif "ring" in name_l:
+            _freqs = (400.0, 450.0) if _is_uk else (440.0, 480.0)
+            _act = (lambda t: ((t % 3.0) < 0.4) or (0.6 <= (t % 3.0) < 1.0)) if _is_uk else (lambda t: (t % 5.0) < 2.0)
+        else:
+            _freqs = (350.0,) if _is_uk else (350.0, 440.0)
+            _act = lambda _t: True
+        _sc = _amp / max(1, len(_freqs))
+        for i in range(num_samples):
+            t = i / float(sample_rate)
+            if _act(t):
+                _sig = sum(math.sin(2.0 * math.pi * f * t) for f in _freqs)
+                samples.append(max(-32768, min(32767, int(_sc * _sig))))
+            else:
+                samples.append(0)
+    elif any(k in name_l for k in ("boom", "blast", "explosion", "cannon", "thud")):
         for i in range(num_samples):
             t = i / float(sample_rate)
             decay = math.exp(-t * 5.0)
@@ -1177,7 +1491,10 @@ def _is_job_cancelled():
 def _split_tts_chunks(text, max_chars=260):
     if len(text) <= max_chars:
         return [text]
-    sentences = re.split(r"(?<=[.!?])\s+", text)
+    # Protect common title/military/country abbreviations so periods never cause false sentence splits
+    _abbr_re = re.compile(r"\\b(Adm|Capt|Cmdr|Col|Cpl|Dr|Esq|Gen|Lt|Maj|Mr|Mrs|Ms|Pfc|Pvt|Sgt|Spc|Mt|vs|U\\.S|U\\.K)\\.", re.IGNORECASE)
+    _safe = _abbr_re.sub(lambda m: m.group(0).replace(".", "__ABBRDOT__"), text)
+    sentences = [s.replace("__ABBRDOT__", ".") for s in re.split(r"(?<=[.!?])\\s+", _safe)]
     chunks = []
     curr = ""
     for sent in sentences:
@@ -1249,10 +1566,14 @@ for ch in chapters:
     segments = ch.get("segments", [])
     print(f"\\nSynthesizing Chapter {{ch_num}}: {{ch_title}} ({{len(segments)}} segments)...")
 
+    # ACX-compliant chapter head/tail room-tone silence (1.0s lead-in, 2.0s lead-out)
+    CHAPTER_LEAD_IN_MS = 1000
+    CHAPTER_LEAD_OUT_MS = 2000
     alignments = []
-    current_ms = 0
-    full_audio_frames = bytearray()
     sample_rate = 22050 if "{tts_model}" == "indextts-2.5" else 24000
+    current_ms = CHAPTER_LEAD_IN_MS if segments else 0
+    full_audio_frames = bytearray(b"\\x00" * (int(sample_rate * (current_ms / 1000.0)) * 2))
+    last_pause_after_ms = 0
     current_prepared_ref = None
     chapter_upload_futures = []
 
@@ -1305,6 +1626,77 @@ for ch in chapters:
         except Exception:
             return raw_val
 
+    def _normalize_novel_tokens_worker(raw_t):
+        if not raw_t:
+            return ""
+        _cmu_re = re.compile(r"<[^|>\\n]+\\|[^>\\n]+>")
+        _prot = {{}}
+        def _p(m):
+            k = f"__NCMU_{{len(_prot)}}__"
+            _prot[k] = m.group(0)
+            return k
+        t = _cmu_re.sub(_p, raw_t)
+        _abbrevs = (
+            (r"\\bAdm\\.", "Admiral", re.IGNORECASE),
+            (r"\\bCapt\\.", "Captain", re.IGNORECASE),
+            (r"\\bCmdr\\.", "Commander", re.IGNORECASE),
+            (r"\\bCol\\.", "Colonel", re.IGNORECASE),
+            (r"\\bCpl\\.", "Corporal", re.IGNORECASE),
+            (r"\\bDr\\.", "Doctor", re.IGNORECASE),
+            (r"\\bEsq\\.", "Esquire", re.IGNORECASE),
+            (r"\\bGen\\.", "General", re.IGNORECASE),
+            (r"\\bj\\.g\\.", "junior grade", re.IGNORECASE),
+            (r"\\bLt\\.", "Lieutenant", re.IGNORECASE),
+            (r"\\bMaj\\.", "Major", re.IGNORECASE),
+            (r"\\bMrs\\.", "Missus", re.IGNORECASE),
+            (r"\\bMr\\.", "Mister", re.IGNORECASE),
+            (r"\\bMs\\.", "Miss", re.IGNORECASE),
+            (r"\\bPfc\\.", "Private First Class", re.IGNORECASE),
+            (r"\\bPvt\\.", "Private", re.IGNORECASE),
+            (r"\\bSgt\\.", "Sergeant", re.IGNORECASE),
+            (r"\\bSpc\\.", "Specialist", re.IGNORECASE),
+            (r"\\bU\\.S\\.S\\.R\\.", "you ess ess are", re.IGNORECASE),
+            (r"\\bU\\.S\\.A\\.", "you ess eh", re.IGNORECASE),
+            (r"\\bU\\.S\\.", "you ess", re.IGNORECASE),
+            (r"\\bU\\.K\\.", "you kay", re.IGNORECASE),
+            (r"\\bvs\\.", "versus", re.IGNORECASE),
+            (r"\\bMt\\.", "Mount", re.IGNORECASE),
+            (r"\\bWorld War IV\\b", "World War four", re.IGNORECASE),
+            (r"\\bWorld War III\\b", "World War three", re.IGNORECASE),
+            (r"\\bWorld War II\\b", "World War two", re.IGNORECASE),
+            (r"\\bWorld War I\\b", "World War one", re.IGNORECASE),
+            (r"\\b9-1-1\\b", "nine one one", 0),
+            (r"\\b24/7\\b", "twenty four seven", 0),
+            (r"\\bAK-?47\\b", "eh kay forty seven", re.IGNORECASE),
+            (r"\\bC-?130\\b", "see one thirty", re.IGNORECASE),
+            (r"\\bM1911s\\b", "em nineteen elevens", re.IGNORECASE),
+            (r"\\bM1911\\b", "em nineteen eleven", re.IGNORECASE),
+            (r"\\bCO2\\b", "see oh two", re.IGNORECASE),
+            (r"\\bFTL\\b", "ef tee el", 0),
+            (r"\\bICBM\\b", "eye see bee em", 0),
+            (r"\\bEMPs\\b", "ee em pees", 0),
+            (r"\\bEMP\\b", "ee em pee", 0),
+            (r"\\bMREs\\b", "em are ees", 0),
+            (r"\\bMRE\\b", "em are ee", 0),
+            (r"\\bAWOL\\b", "eh-wall", 0),
+            (r"\\bUFOs\\b", "you ef ohs", 0),
+            (r"\\bUFO\\b", "you ef oh", 0),
+        )
+        _cent = {{"16": "sixteen", "17": "seventeen", "18": "eighteen", "19": "nineteen"}}
+        _dec = {{"10": "tens", "20": "twenties", "30": "thirties", "40": "forties", "50": "fifties", "60": "sixties", "70": "seventies", "80": "eighties", "90": "nineties"}}
+        for _ap, _ar, _af in _abbrevs:
+            t = re.sub(_ap, _ar, t, flags=_af)
+        t = re.sub(r"\\b(1[0-2]|[1-9]):00\\b", lambda m: f"{{_num_to_en(m.group(1))}} o'clock", t)
+        t = re.sub(r"\\b(1[6-9])00'?s\\b", lambda m: f"{{_cent[m.group(1)]}} hundreds", t, flags=re.IGNORECASE)
+        t = re.sub(r"\\b19([1-9]0)'?s\\b", lambda m: f"nineteen {{_dec[m.group(1)]}}", t, flags=re.IGNORECASE)
+        t = re.sub(r"\\b([2-9]0)'s\\b", lambda m: _dec[m.group(1)], t, flags=re.IGNORECASE)
+        t = re.sub(r"(?<![A-Za-z0-9.])\\.357\\b", "three fifty seven", t)
+        t = re.sub(r"(?<![A-Za-z0-9.])\\.308\\b", "three oh eight", t)
+        t = re.sub(r"(?<![A-Za-z0-9.])\\.(\\d{{2}})\\b", lambda m: _num_to_en(m.group(1)), t)
+        for k, v in _prot.items():
+            t = t.replace(k, v)
+        return t
+
     def _sanitize_indextts_text(raw_t):
         _cmu_re = re.compile(r"<[^|>\\n]+\\|[^>\\n]+>")
         _tag_re = re.compile(r"\\[(?:laugh|sigh|gasp|groan|chuckle|cough|sniff|shush|clear\\s+throat)\\]", re.IGNORECASE)
@@ -1319,6 +1711,7 @@ for ch in chapters:
         t = _cmu_re.sub(_p, raw_t or "")
         t = _tag_re.sub(" ", t)
         t = t.replace("<", "").replace(">", "")
+        t = _normalize_novel_tokens_worker(t)
         t = re.sub(
             r"(?<![A-Za-z0-9/])(\\d{{1,9}})\\s*/\\s*(\\d{{1,9}})(?![A-Za-z0-9/])",
             lambda m: (
@@ -1493,6 +1886,9 @@ for ch in chapters:
         clean_text = clean_text_for_foley(text, sfx_cues) if sfx_cues else text
         # Strip leading dashes / hyphens / em-dashes to avoid TTS grunting "Ugh"
         clean_text = re.sub(r"^[—–\-─\s]+", "", clean_text).strip()
+        # Apply model-agnostic novel token normalization (abbreviations, times, decades, calibers, acronyms)
+        # while preserving Chatterbox paralinguistic tags ([laugh], [sigh], etc.) and <word|CMU> tokens
+        clean_text = _normalize_novel_tokens_worker(clean_text)
 
         words = len(clean_text.split()) if clean_text else 1
         dur_sec = max(0.5, words * 0.35) if clean_text else 0.8
@@ -1549,21 +1945,41 @@ for ch in chapters:
                                 _cv_inst = "You are a helpful assistant. Speak with quiet, restrained solemnity at a steady, natural storytelling pace.<|endofprompt|>"
                             else:
                                 _cv_inst = "You are a helpful assistant. Speak naturally in a brisk, clear, relaxed audiobook storytelling voice without over-dramatizing.<|endofprompt|>"
-                        elif _del_l == "whisper":
-                            _cv_inst = "You are a helpful assistant. Speak in a low, hushed, urgent whisper at a brisk, natural pace.<|endofprompt|>"
+                        elif _del_l == "whisper" or _emo_l in ("whisper", "whispering", "hushed"):
+                            _cv_inst = "You are a helpful assistant. Speak in a low, hushed, breathy whisper close to the microphone with gentle micro-pauses and slow pacing.<|endofprompt|>"
                         elif _del_l == "internal_thought":
                             _cv_inst = "You are a helpful assistant. Speak softly and introspectively at a brisk, natural conversational pace.<|endofprompt|>"
                         else:
                             _extra_cv = "in a warm, grounded, lower-pitched confident adult woman's voice " if "effie" in _spk_l else ""
-                            if _emo_l in ("angry", "furious", "hostile", "enraged"):
+                            if _emo_l in ("menace", "menacing", "threatening", "sinister", "cold"):
+                                _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with dark, controlled anger, low pitch, and slow menacing pacing.<|endofprompt|>"
+                            elif _emo_l in ("shout", "shouting", "yelling", "screaming", "roaring"):
+                                _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with intense voice projection, slight vocal crackle, and fast urgent pacing.<|endofprompt|>"
+                            elif _emo_l in ("angry", "furious", "hostile", "enraged", "anger", "rage"):
                                 _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with sharp, controlled anger at a brisk, natural pace.<|endofprompt|>"
+                            elif _emo_l in ("frustrated", "frustration", "exasperated", "annoyed"):
+                                _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with sharp, clipped frustration at a brisk pace.<|endofprompt|>"
+                            elif _emo_l in ("crying", "sobbing", "despair", "weeping", "devastated"):
+                                _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with trembling despair, halting breathy cadence, and deep sorrow.<|endofprompt|>"
+                            elif _emo_l in ("tired", "exhausted", "weary", "fatigued", "drained"):
+                                _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with heavy exhaustion, low energy, and slow tired pacing.<|endofprompt|>"
+                            elif _emo_l in ("confused", "baffled", "perplexed", "bewildered"):
+                                _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with genuine confusion and questioning inflection at a measured pace.<|endofprompt|>"
+                            elif _emo_l in ("worried", "worry", "anxious", "concerned", "uneasy"):
+                                _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with tense worry and anxious inflection at a brisk pace.<|endofprompt|>"
+                            elif _emo_l in ("surprised", "surprise", "shocked", "astonished", "startled"):
+                                _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with sudden surprise and shock at a fast, reactive pace.<|endofprompt|>"
+                            elif _emo_l in ("enthused", "enthusiastic", "enthusiasm", "eager"):
+                                _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with bright, warm enthusiasm and lively energy.<|endofprompt|>"
+                            elif _emo_l in ("calm", "relaxed", "serene", "composed"):
+                                _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}in a relaxed, calm voice with unhurried, steady pacing.<|endofprompt|>"
                             elif _emo_l in ("sarcastic", "mocking", "amused", "wry"):
                                 _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with dry, wry amusement at a brisk, natural conversational pace.<|endofprompt|>"
                             elif _emo_l in ("happy", "cheerful", "excited", "playful"):
                                 _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with warm, relaxed cheerfulness at a brisk, natural pace.<|endofprompt|>"
                             elif _emo_l in ("sad", "grief", "melancholic"):
                                 _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with quiet sadness at a steady, natural pace.<|endofprompt|>"
-                            elif _emo_l in ("afraid", "terrified", "panicked", "nervous"):
+                            elif _emo_l in ("afraid", "terrified", "panicked", "nervous", "scared"):
                                 _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}with tense urgency at a brisk, natural pace.<|endofprompt|>"
                             else:
                                 _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}naturally and expressively at a brisk, clear conversational pace matching the narrator.<|endofprompt|>"
@@ -1629,12 +2045,25 @@ for ch in chapters:
                 import numpy as np
                 text_chunks = _split_tts_chunks(clean_text, max_chars=260)
                 max_attempts = 2 if whisper_qc_model else 1
+                _cb_tag_group_re = re.compile(
+                    r"(?:\\[(?:laugh|sigh|gasp|groan|chuckle|cough|sniff|shush|clear\\s+throat)\\]\\s*)+",
+                    re.IGNORECASE,
+                )
                 for attempt in range(1, max_attempts + 1):
                     chunk_arrays = []
                     chunk_tensors = []
                     with torch.inference_mode():
                         for t_chunk in text_chunks:
-                            c_tensor = chatterbox_model.generate(t_chunk)
+                            # #10 Guardrail: cap Chatterbox Turbo paralinguistic tag groups to <=2 per chunk
+                            _seen_groups = [0]
+                            def _cap_cb_tags(m):
+                                _seen_groups[0] += 1
+                                return m.group(0) if _seen_groups[0] <= 2 else " "
+                            cb_chunk = _cb_tag_group_re.sub(_cap_cb_tags, t_chunk).strip()
+                            # #10 Optional Chatterbox pacing ellipsis on sentence boundaries (ScriptSpectre tts-chatterbox.rb)
+                            if manifest.get("chatterbox_pacing_ellipsis"):
+                                cb_chunk = re.sub(r"(?<!\\.)([.!?])(?=\\s|$)", r"\\1...", cb_chunk)
+                            c_tensor = chatterbox_model.generate(cb_chunk)
                             chunk_tensors.append(c_tensor)
                             if hasattr(c_tensor, "cpu"):
                                 c_np = c_tensor.detach().cpu().numpy()
@@ -1716,7 +2145,23 @@ for ch in chapters:
                     male_palette = ["am_michael", "am_echo", "am_eric", "am_liam", "am_onyx", "bm_george", "bm_daniel"]
                     kokoro_voice = male_palette[abs(hash(speaker)) % len(male_palette)]
 
-                samples, sr = kokoro_model.create(clean_text, voice=kokoro_voice, speed=1.0, lang="en-us")
+                # Apply empirically verified Kokoro-82M micro-pronunciation fixes (ScriptSpectre CC0)
+                kokoro_text = clean_text
+                for _kw, _kr in (
+                    ("amuse", "a muse"),
+                    ("cursed", "curst"),
+                    ("eons", "eeons"),
+                    ("prophesies", "prophesees"),
+                    ("prophesy", "prophesee"),
+                    ("ragged", "raggid"),
+                    ("samurais", "samooryes"),
+                    ("samurai", "samoorye"),
+                    ("aye", "eye"),
+                    ("ye", "yee"),
+                ):
+                    kokoro_text = re.sub(rf"\\b{{_kw}}\\b", _kr, kokoro_text, flags=re.IGNORECASE)
+
+                samples, sr = kokoro_model.create(kokoro_text, voice=kokoro_voice, speed=1.0, lang="en-us")
                 audio_int16 = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16)
                 seg_frames.extend(audio_int16.tobytes())
                 dur_ms = max(dur_ms, int((len(samples) / float(sr)) * 1000))
@@ -1734,6 +2179,12 @@ for ch in chapters:
                 val = int(8000 * env * (0.6 * math.sin(2.0 * math.pi * f0 * t) + 0.4 * math.sin(2.0 * math.pi * 2.0 * f0 * t)))
                 samples.append(max(-32768, min(32767, val)))
             seg_frames.extend(struct.pack(f"<{{len(samples)}}h", *samples))
+
+        if manifest.get("enable_neural_denoise") and seg_frames and not cache_hit and not is_deterministic_silence(clean_text):
+            seg_frames = bytearray(_neural_denoise_pcm16(bytes(seg_frames), sample_rate))
+
+        if (manifest.get("enable_crispvoice") or manifest.get("mastering_quality") == "studio_44k") and seg_frames and not cache_hit and not is_deterministic_silence(clean_text):
+            seg_frames = bytearray(_crispvoice_master_pcm16(bytes(seg_frames), sample_rate, preset="natural"))
 
         if voice_filter_id and seg_frames and not cache_hit:
             seg_frames = bytearray(apply_voice_filter(bytes(seg_frames), voice_filter_id, sample_rate))
@@ -1914,8 +2365,16 @@ for ch in chapters:
 
         # Inter-segment silence padding (900ms after chapter title intro, 300ms between segments)
         pause_after_ms = int(seg.get("pause_after_ms") or (900 if seg.get("is_chapter_title") else 300))
+        last_pause_after_ms = pause_after_ms
         current_ms = end_ms + pause_after_ms
         full_audio_frames.extend(b"\\x00" * (int(sample_rate * (pause_after_ms / 1000.0)) * 2))
+
+    # Ensure ACX-compliant chapter lead-out silence (at least 2.0s tail)
+    if segments and full_audio_frames:
+        extra_tail_ms = max(0, CHAPTER_LEAD_OUT_MS - last_pause_after_ms)
+        if extra_tail_ms > 0:
+            full_audio_frames.extend(b"\\x00" * (int(sample_rate * (extra_tail_ms / 1000.0)) * 2))
+            current_ms += extra_tail_ms
 
     # Overlay Scene Atmosphere Beds across chapter timeline using vectorized NumPy (100-500x faster, 14x less RAM)
     atmo_spans = build_atmosphere_spans(alignments)
@@ -2451,6 +2910,7 @@ class KaggleWorkerService:
                 }
             )
 
+        project_cfg = project.settings or {}
         manifest = {
             "job_id": job_id,
             "project_id": project.id,
@@ -2458,6 +2918,11 @@ class KaggleWorkerService:
             "tts_model": tts_model,
             "lane_index": lane_index,
             "created_at": datetime.now(UTC).isoformat(),
+            "clean_reference_voices": bool(project_cfg.get("clean_reference_voices", False)),
+            "enable_neural_denoise": bool(project_cfg.get("enable_neural_denoise", False)),
+            "chatterbox_pacing_ellipsis": bool(project_cfg.get("chatterbox_pacing_ellipsis", False)),
+            "enable_crispvoice": bool(project_cfg.get("enable_crispvoice", False)),
+            "mastering_quality": str(project_cfg.get("mastering_quality", "standard")),
             "default_male_voice_id": def_male_id,
             "default_female_voice_id": def_female_id,
             "narrator_voice_id": characters_map.get("Narrator", {}).get("voice_id"),
