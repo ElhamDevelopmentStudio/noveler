@@ -1,12 +1,9 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import {
   RiSparklingLine,
-  RiPlayFill,
-  RiArrowRightLine,
   RiLoader4Line,
-  RiBookOpenLine,
-  RiInformationLine,
-  RiFlashlightLine,
+  RiAlertLine,
+  RiUserVoiceLine,
 } from "@remixicon/react";
 import type { Chapter, TaggingJobOptionsDto } from "@novelova/shared-types";
 import {
@@ -16,6 +13,9 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
 
 interface TaggingConfigDialogProps {
   open: boolean;
@@ -32,12 +32,25 @@ export function TaggingConfigDialog({
   activeChapterId,
   onConfirmTagging,
 }: TaggingConfigDialogProps) {
-  const [scope, setScope] = useState<"all" | "active" | "range">("all");
+  const [scope, setScope] = useState<"all" | "active" | "range">(
+    activeChapterId ? "active" : "all",
+  );
   const [startChapter, setStartChapter] = useState<number>(1);
   const [endChapter, setEndChapter] = useState<number>(Math.max(1, chapters.length));
   const [force, setForce] = useState<boolean>(false);
   const [allowOfflineHeuristic, setAllowOfflineHeuristic] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setScope(activeChapterId ? "active" : "all");
+      setForce(false);
+    }
+  }, [open, activeChapterId]);
+
+  useEffect(() => {
+    setEndChapter((prev) => Math.min(Math.max(1, chapters.length), Math.max(1, prev)));
+  }, [chapters.length]);
 
   const activeChapter = useMemo(
     () => chapters.find((c) => c.id === activeChapterId) || chapters[0],
@@ -56,6 +69,11 @@ export function TaggingConfigDialog({
     }
     return chapters;
   }, [scope, chapters, activeChapter, startChapter, endChapter]);
+
+  const alreadyTaggedCount = useMemo(
+    () => targetedChapters.filter((c) => c.status === "tagged" || c.status === "complete").length,
+    [targetedChapters],
+  );
 
   const handleStart = async () => {
     setIsSubmitting(true);
@@ -80,256 +98,247 @@ export function TaggingConfigDialog({
     }
   };
 
+  const scopeSummaryLabel =
+    scope === "active" && activeChapter
+      ? `Ch. ${activeChapter.chapter_number}`
+      : `${targetedChapters.length.toLocaleString()} chapter${targetedChapters.length === 1 ? "" : "s"}`;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl p-0 overflow-hidden rounded-2xl border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black shadow-2xl">
-        <div className="p-6 pb-4">
-          <DialogHeader className="space-y-1">
-            <DialogTitle className="text-xl font-bold font-serif text-neutral-900 dark:text-neutral-100 tracking-tight flex items-center gap-2">
-              <span className="h-6 w-6 rounded-lg bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 flex items-center justify-center text-xs font-mono font-bold">
-                B
-              </span>
-              <span>Dialogue Attribution (Stage B)</span>
-            </DialogTitle>
-            <DialogDescription className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400">
-              Run character dialogue attribution, emotion cues, and voice casting preparation.
-            </DialogDescription>
+      <DialogContent className="sm:max-w-[520px] p-0 gap-0 overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl flex flex-col max-h-[88vh]">
+        {/* Compact Studio Header */}
+        <div className="px-5 pt-5 pb-4 border-b border-border/80 shrink-0">
+          <DialogHeader className="space-y-1 text-left pr-6">
+            <div className="flex items-center gap-2.5">
+              <div className="h-8 w-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-foreground shrink-0">
+                <RiUserVoiceLine className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div>
+                <DialogTitle className="font-display text-base font-semibold text-foreground tracking-tight">
+                  Detect Speakers &amp; Emotions
+                </DialogTitle>
+                <DialogDescription className="text-xs text-muted-foreground">
+                  Identify who speaks each line and capture emotional tone for voice casting.
+                </DialogDescription>
+              </div>
+            </div>
           </DialogHeader>
+        </div>
 
-          {/* Scope Selector */}
-          <div className="mt-5 space-y-3">
-            <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 uppercase tracking-wider">
-              Tagging Scope
-            </label>
-
-            <div className="grid grid-cols-3 gap-2.5">
-              {/* Option: All Chapters */}
-              <button
-                type="button"
-                onClick={() => setScope("all")}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
-                  scope === "all"
-                    ? "border-neutral-900 dark:border-neutral-100 bg-neutral-50 dark:bg-neutral-900/80 shadow-2xs"
-                    : "border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50/60 dark:hover:bg-neutral-900/40"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <RiBookOpenLine className="h-4 w-4 text-neutral-500" />
-                  {scope === "all" && (
-                    <span className="h-2 w-2 rounded-full bg-neutral-900 dark:bg-neutral-100" />
-                  )}
-                </div>
-                <div className="mt-2">
-                  <div className="text-xs font-bold text-neutral-900 dark:text-neutral-100">
-                    All Chapters
-                  </div>
-                  <div className="text-[10px] text-neutral-500">
-                    {chapters.length} chapters
-                  </div>
-                </div>
-              </button>
-
-              {/* Option: Active Chapter */}
-              <button
-                type="button"
-                onClick={() => setScope("active")}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
-                  scope === "active"
-                    ? "border-neutral-900 dark:border-neutral-100 bg-neutral-50 dark:bg-neutral-900/80 shadow-2xs"
-                    : "border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50/60 dark:hover:bg-neutral-900/40"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <RiPlayFill className="h-4 w-4 text-neutral-500" />
-                  {scope === "active" && (
-                    <span className="h-2 w-2 rounded-full bg-neutral-900 dark:bg-neutral-100" />
-                  )}
-                </div>
-                <div className="mt-2">
-                  <div className="text-xs font-bold text-neutral-900 dark:text-neutral-100 truncate">
-                    Active Chapter
-                  </div>
-                  <div className="text-[10px] text-neutral-500 truncate">
-                    Ch {activeChapter?.chapter_number || 1}
-                  </div>
-                </div>
-              </button>
-
-              {/* Option: Chapter Range */}
-              <button
-                type="button"
-                onClick={() => setScope("range")}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
-                  scope === "range"
-                    ? "border-neutral-900 dark:border-neutral-100 bg-neutral-50 dark:bg-neutral-900/80 shadow-2xs"
-                    : "border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50/60 dark:hover:bg-neutral-900/40"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <RiSparklingLine className="h-4 w-4 text-neutral-500" />
-                  {scope === "range" && (
-                    <span className="h-2 w-2 rounded-full bg-neutral-900 dark:bg-neutral-100" />
-                  )}
-                </div>
-                <div className="mt-2">
-                  <div className="text-xs font-bold text-neutral-900 dark:text-neutral-100">
-                    Chapter Range
-                  </div>
-                  <div className="text-[10px] text-neutral-500">
-                    Custom range
-                  </div>
-                </div>
-              </button>
+        {/* Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
+          {/* Chapter Scope */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-foreground">Chapters</span>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {targetedChapters.length.toLocaleString()} of {chapters.length.toLocaleString()} selected
+              </span>
             </div>
 
-            {/* Custom Range Inputs */}
+            <div
+              role="radiogroup"
+              aria-label="Chapters to analyze"
+              className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-secondary/60 border border-border/60"
+            >
+              {(
+                [
+                  {
+                    id: "active",
+                    title: "This Chapter",
+                    sub: activeChapter ? `Ch. ${activeChapter.chapter_number}` : "None",
+                    disabled: !activeChapter,
+                  },
+                  {
+                    id: "range",
+                    title: "Range",
+                    sub: `${startChapter}–${endChapter}`,
+                    disabled: chapters.length <= 1,
+                  },
+                  {
+                    id: "all",
+                    title: "All Chapters",
+                    sub: `${chapters.length.toLocaleString()} total`,
+                    disabled: chapters.length === 0,
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = scope === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={opt.disabled}
+                    onClick={() => setScope(opt.id)}
+                    className={cn(
+                      "px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      active
+                        ? "bg-card text-foreground shadow-2xs border border-border/80"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <div className="text-xs font-medium leading-tight">{opt.title}</div>
+                    <div className="text-[11px] text-muted-foreground mt-0.5 tabular-nums truncate">
+                      {opt.sub}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
             {scope === "range" && (
-              <div className="p-3.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/50 flex items-center gap-3">
-                <div className="flex-1">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
-                    From Chapter
+              <div className="flex items-center gap-2.5 pt-1">
+                <div className="flex-1 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-background">
+                  <label
+                    htmlFor="detect-range-from"
+                    className="text-[11px] text-muted-foreground shrink-0"
+                  >
+                    From
                   </label>
                   <input
+                    id="detect-range-from"
                     type="number"
                     min={1}
                     max={chapters.length}
                     value={startChapter}
-                    onChange={(e) => setStartChapter(parseInt(e.target.value) || 1)}
-                    className="w-full mt-1 p-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-black text-xs font-mono font-bold"
+                    onChange={(e) =>
+                      setStartChapter(Math.max(1, parseInt(e.target.value, 10) || 1))
+                    }
+                    className="w-full bg-transparent text-xs font-mono text-foreground focus-visible:outline-none tabular-nums"
                   />
                 </div>
-                <span className="text-neutral-400 mt-4 text-sm font-bold">to</span>
-                <div className="flex-1">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
-                    To Chapter
+                <span className="text-xs text-muted-foreground">to</span>
+                <div className="flex-1 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-background">
+                  <label
+                    htmlFor="detect-range-to"
+                    className="text-[11px] text-muted-foreground shrink-0"
+                  >
+                    To
                   </label>
                   <input
+                    id="detect-range-to"
                     type="number"
                     min={1}
                     max={chapters.length}
                     value={endChapter}
-                    onChange={(e) => setEndChapter(parseInt(e.target.value) || chapters.length)}
-                    className="w-full mt-1 p-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-black text-xs font-mono font-bold"
+                    onChange={(e) =>
+                      setEndChapter(
+                        Math.min(chapters.length, Math.max(1, parseInt(e.target.value, 10) || 1)),
+                      )
+                    }
+                    className="w-full bg-transparent text-xs font-mono text-foreground focus-visible:outline-none tabular-nums"
                   />
                 </div>
               </div>
             )}
           </div>
 
-          {/* Strategy & Options */}
-          <div className="mt-5 space-y-3">
-            <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 uppercase tracking-wider">
-              Execution Strategy
-            </label>
+          {/* Options (Fixed, crystal-clear toggle labels) */}
+          <div className="space-y-2">
+            <span className="text-xs font-medium text-foreground block">Options</span>
 
-            <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border-y border-neutral-100 dark:border-neutral-800">
-              {/* Force Re-tag Toggle */}
-              <div
-                onClick={() => setForce(!force)}
-                className="py-3 flex items-center justify-between cursor-pointer hover:bg-neutral-50/60 dark:hover:bg-neutral-900/40 px-1 rounded-lg transition-colors"
-              >
-                <div>
-                  <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                    {force ? "Re-tag all segments (Overwrite)" : "Resume untagged segments only"}
-                  </div>
-                  <div className="text-[11px] text-neutral-500">
-                    {force
-                      ? "Discards existing speaker tags in the selection and re-infers fresh."
-                      : "Skips already tagged lines to minimize token usage and protect existing work."}
-                  </div>
+            <div className="rounded-xl border border-border divide-y divide-border bg-background/40">
+              <div className="px-3.5 py-3 flex items-center justify-between gap-4">
+                <div className="space-y-0.5">
+                  <label
+                    htmlFor="toggle-overwrite-tags"
+                    className="text-xs font-medium text-foreground block cursor-pointer"
+                  >
+                    Overwrite existing tags
+                  </label>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    Replace speaker and emotion tags that are already set. Leave off to keep your edits.
+                  </p>
                 </div>
-                <div
-                  role="switch"
-                  aria-checked={force}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
-                    force
-                      ? "bg-neutral-900 dark:bg-neutral-100"
-                      : "bg-neutral-200 dark:bg-neutral-800"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white dark:bg-neutral-900 shadow-2xs transition-transform duration-200 ${
-                      force ? "translate-x-4.5" : "translate-x-1"
-                    }`}
-                  />
-                </div>
+                <Switch
+                  id="toggle-overwrite-tags"
+                  checked={force}
+                  onCheckedChange={setForce}
+                />
               </div>
 
-              {/* Offline Heuristic Toggle */}
-              <div
-                onClick={() => setAllowOfflineHeuristic(!allowOfflineHeuristic)}
-                className="py-3 flex items-center justify-between cursor-pointer hover:bg-neutral-50/60 dark:hover:bg-neutral-900/40 px-1 rounded-lg transition-colors"
-              >
-                <div>
-                  <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
-                    <RiFlashlightLine className="h-3.5 w-3.5 text-amber-500" />
-                    <span>Basic rule-based detection (Free, lower accuracy)</span>
-                  </div>
-                  <div className="text-[11px] text-neutral-500">
-                    Fast pattern matching without AI emotion cues or complex speaker inference.
-                  </div>
+              <div className="px-3.5 py-3 flex items-center justify-between gap-4">
+                <div className="space-y-0.5">
+                  <label
+                    htmlFor="toggle-quick-rules"
+                    className="text-xs font-medium text-foreground block cursor-pointer"
+                  >
+                    Fast rule-based mode (no AI)
+                  </label>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    Instant and free, using punctuation and quote patterns. Skips AI emotion cues.
+                  </p>
                 </div>
-                <div
-                  role="switch"
-                  aria-checked={allowOfflineHeuristic}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
-                    allowOfflineHeuristic
-                      ? "bg-neutral-900 dark:bg-neutral-100"
-                      : "bg-neutral-200 dark:bg-neutral-800"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white dark:bg-neutral-900 shadow-2xs transition-transform duration-200 ${
-                      allowOfflineHeuristic ? "translate-x-4.5" : "translate-x-1"
-                    }`}
-                  />
-                </div>
+                <Switch
+                  id="toggle-quick-rules"
+                  checked={allowOfflineHeuristic}
+                  onCheckedChange={setAllowOfflineHeuristic}
+                />
               </div>
             </div>
           </div>
 
-          {/* Callout Info */}
-          <div className="flex items-center gap-2 mt-4 text-[11px] text-neutral-500 dark:text-neutral-400">
-            <RiInformationLine className="h-4 w-4 shrink-0 text-neutral-400" />
-            <span>
-              Targeting {targetedChapters.length} chapter(s). Tagging runs in background with live progress updates.
-            </span>
-          </div>
+          {/* Contextual Overwrite Warning (only when force is ON and tagged chapters exist) */}
+          {force && alreadyTaggedCount > 0 && (
+            <div
+              role="alert"
+              className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2"
+            >
+              <RiAlertLine className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Existing speaker edits in{" "}
+                <strong className="font-medium tabular-nums">
+                  {alreadyTaggedCount.toLocaleString()}
+                </strong>{" "}
+                tagged chapter{alreadyTaggedCount === 1 ? "" : "s"} will be replaced.
+              </span>
+            </div>
+          )}
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between px-6 py-4 bg-neutral-50/80 dark:bg-black border-t border-neutral-100 dark:border-neutral-800">
-          <span className="text-xs text-neutral-500 font-medium">
-            {targetedChapters.length} of {chapters.length} chapters selected
-          </span>
+        {/* Calm Studio Footer */}
+        <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-t border-border/80 bg-secondary/30 shrink-0">
+          <div className="text-xs text-muted-foreground min-w-0 truncate tabular-nums">
+            <span className="font-medium text-foreground">{scopeSummaryLabel}</span>
+            <span className="mx-1.5 opacity-40">·</span>
+            <span>Runs in background</span>
+          </div>
 
-          <div className="flex items-center gap-2.5">
-            <button
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               onClick={() => onOpenChange(false)}
               disabled={isSubmitting}
-              className="px-4 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
+              className="h-8 text-xs"
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              size="sm"
               onClick={handleStart}
               disabled={isSubmitting || targetedChapters.length === 0}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 dark:bg-neutral-100 dark:hover:bg-neutral-200 dark:text-neutral-900 text-white text-xs font-semibold shadow-xs cursor-pointer disabled:opacity-50"
+              className={cn(
+                "h-8 px-3.5 text-xs font-medium gap-1.5",
+                force && alreadyTaggedCount > 0 && "bg-amber-600 hover:bg-amber-700 text-white",
+              )}
             >
               {isSubmitting ? (
                 <>
-                  <RiLoader4Line className="h-3.5 w-3.5 animate-spin" />
-                  <span>Starting...</span>
+                  <RiLoader4Line className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  <span>Starting…</span>
                 </>
               ) : (
                 <>
-                  <span>Start Tagging</span>
-                  <RiArrowRightLine className="h-3.5 w-3.5" />
+                  <RiSparklingLine className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{force ? "Re-detect Speakers" : "Detect Speakers"}</span>
                 </>
               )}
-            </button>
+            </Button>
           </div>
         </div>
       </DialogContent>
