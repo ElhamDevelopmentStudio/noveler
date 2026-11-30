@@ -28,10 +28,9 @@ class CharacterDossierSchema(BaseModel):
         description="Natural-language voice description prompt tailored for Qwen3-TTS-12Hz-1.7B-VoiceDesign",
     )
     sample_lines: list[str] = Field(
-        ...,
-        min_length=1,
+        default_factory=list,
         max_length=4,
-        description="2-3 clean, steady-timbre calibration sentences (~8-15s total) for optimal Chatterbox-Turbo cloning",
+        description="Optional legacy field (VoiceDesign now uses phonetically balanced IEEE Harvard sentences as primary calibration text)",
     )
 
 
@@ -78,6 +77,24 @@ class VoiceDesignCharacterInput(BaseModel):
         default=None,
         description="Optional custom voice name (defaults to character name)",
     )
+    seed: int | None = Field(
+        default=None,
+        ge=0,
+        le=2_147_483_647,
+        description="Optional deterministic RNG seed for reproducible Qwen3-TTS VoiceDesign generation",
+    )
+    accent_language: str | None = Field(
+        default=None,
+        description="Optional #15 Pocket-TTS language code (e.g. 'fr', 'de', 'es', 'it') to impart a foreign accent",
+    )
+    muddle_prompt_url: str | None = Field(
+        default=None,
+        description="Optional #12 URL of a whispered/emotional prompt clip to blend via ChatterboxVC -> MioCodec/Kanade",
+    )
+    muddle_model: str = Field(
+        default="miocodec",
+        description="#12 Second-stage VC model for muddling ('miocodec' recommended for whispers, or 'kanade')",
+    )
 
 
 class VoiceDesignRequestSchema(BaseModel):
@@ -120,6 +137,7 @@ class VoiceDesignCharacterResult(BaseModel):
     voice_name: str | None = None
     audio_url: str | None = None
     voice_design_prompt: str | None = None
+    seed: int | None = None
     auto_assigned: bool = False
     error: str | None = None
 

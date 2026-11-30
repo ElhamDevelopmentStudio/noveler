@@ -1,12 +1,14 @@
 import asyncio
 import json
 import os
+import random
 import tempfile
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 
 from app.core.config import settings
+from app.core.harvard_sentences import pick_harvard_sentences
 from app.core.security import decrypt_secret
 from app.core.storage import get_s3_client
 from app.db.session import get_session_factory
@@ -190,9 +192,10 @@ for idx, item in enumerate(items):
     char_id = item["character_id"]
     char_name = item["character_name"]
     prompt = item["voice_design_prompt"]
+    seed = item.get("seed")
     sample_text = " ".join(item.get("sample_lines") or []).strip()
     if not sample_text:
-        sample_text = f"My name is {{char_name}}. Let us proceed carefully and make sure every detail is handled properly."
+        sample_text = "The birch canoe slid on the smooth planks. Glue the sheet to the dark blue background. It's easy to tell the depth of a well."
 
     write_receipt(
         "running",
@@ -200,6 +203,10 @@ for idx, item in enumerate(items):
         current_step=f"Designing voice {{idx + 1}}/{{len(items)}}: {{char_name}}...",
     )
     try:
+        if seed is not None:
+            torch.manual_seed(int(seed))
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(int(seed))
         with torch.inference_mode():
             wavs, sr = model.generate_voice_design(
                 text=sample_text,
@@ -213,6 +220,38 @@ for idx, item in enumerate(items):
         sf.write(buf, audio_np, sr, format="WAV", subtype="PCM_16")
         wav_bytes = buf.getvalue()
 
+        # Optional #15: Foreign-Accent Imparting via Pocket-TTS (ScriptSpectre design-accent.rb)
+        accent_lang = (item.get("accent_language") or "").strip()
+        accent_applied = False
+        if accent_lang:
+            try:
+                base_tmp = f"/tmp/vd_base_{{idx}}.wav"
+                acc_tmp = f"/tmp/vd_accent_{{idx}}.wav"
+                with open(base_tmp, "wb") as _bf:
+                    _bf.write(wav_bytes)
+                _pk_cmd = [
+                    "pocket-tts", "generate",
+                    "--language", accent_lang,
+                    "--voice", base_tmp,
+                    "--text", sample_text,
+                    "--output-path", acc_tmp,
+                ]
+                _pk_res = subprocess.run(_pk_cmd, capture_output=True, text=True, timeout=120)
+                if _pk_res.returncode == 0 and os.path.exists(acc_tmp) and os.path.getsize(acc_tmp) > 44:
+                    _acc_wav, _acc_sr = sf.read(acc_tmp, dtype="float32")
+                    _acc_wav = normalize_audio(_acc_wav)
+                    _abuf = io.BytesIO()
+                    sf.write(_abuf, _acc_wav, _acc_sr, format="WAV", subtype="PCM_16")
+                    wav_bytes = _abuf.getvalue()
+                    audio_np, sr = _acc_wav, _acc_sr
+                    duration_sec = round(len(audio_np) / float(sr), 2) if sr else duration_sec
+                    accent_applied = True
+                    print(f"Applied #15 Pocket-TTS accent ({{accent_lang}}) for {{char_name}}")
+                else:
+                    print(f"Notice: Pocket-TTS accent ({{accent_lang}}) skipped:", (_pk_res.stderr or "")[:200])
+            except Exception as _acc_err:
+                print(f"Notice: #15 Pocket-TTS accent failed for {{char_name}}:", _acc_err)
+
         r2_key = f"voices/designed/{{PROJECT_ID}}/{{char_id}}_{{JOB_ID[:8]}}.wav"
         s3.put_object(
             Bucket=R2_BUCKET,
@@ -220,6 +259,65 @@ for idx, item in enumerate(items):
             Body=wav_bytes,
             ContentType="audio/wav",
         )
+
+        # Optional #12: 2-Step Voice Muddling (ChatterboxVC -> MioCodec/Kanade) for whispered/emotional variant
+        muddled_r2_key = None
+        muddle_prompt_url = (item.get("muddle_prompt_url") or "").strip()
+        muddle_model_name = (item.get("muddle_model") or "miocodec").strip().lower()
+        if muddle_prompt_url:
+            try:
+                import urllib.request
+                base_tmp = f"/tmp/vd_mbase_{{idx}}.wav"
+                prompt_tmp = f"/tmp/vd_mprompt_{{idx}}.wav"
+                mid_tmp = f"/tmp/vd_mmid_{{idx}}.wav"
+                out_tmp = f"/tmp/vd_mout_{{idx}}.wav"
+                with open(base_tmp, "wb") as _bf:
+                    _bf.write(wav_bytes)
+                urllib.request.urlretrieve(muddle_prompt_url, prompt_tmp)
+                from chatterbox.vc import ChatterboxVC
+                import torchaudio
+                _vc_dev = "cuda" if torch.cuda.is_available() else "cpu"
+                _cb_vc = ChatterboxVC.from_pretrained(_vc_dev)
+                with torch.inference_mode():
+                    _mid_wav = _cb_vc.generate(audio=prompt_tmp, target_voice_path=base_tmp)
+                torchaudio.save(mid_tmp, _mid_wav.cpu(), _cb_vc.sr)
+                del _cb_vc
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+
+                if muddle_model_name == "kanade":
+                    from kanade_tokenizer import KanadeModel, load_audio as _k_load, load_vocoder as _k_voc, vocode as _k_vocode
+                    _km = KanadeModel.from_pretrained("frothywater/kanade-25hz-clean").to(_vc_dev).eval()
+                    _kv = _k_voc(_km.config.vocoder_name).to(_vc_dev)
+                    _ksr = _km.config.sample_rate
+                    _sw = _k_load(base_tmp, sample_rate=_ksr).to(_vc_dev)
+                    _rw = _k_load(mid_tmp, sample_rate=_ksr).to(_vc_dev)
+                    with torch.inference_mode():
+                        _cmel = _km.voice_conversion(source_waveform=_sw, reference_waveform=_rw)
+                        _final_m = _k_vocode(_kv, _cmel.unsqueeze(0)).squeeze().cpu().numpy()
+                    sf.write(out_tmp, normalize_audio(_final_m), _ksr, subtype="PCM_16")
+                    del _km, _kv
+                else:
+                    from miocodec import MioCodecModel, load_audio as _m_load
+                    _mm = MioCodecModel.from_pretrained("Aratako/MioCodec-25Hz-44.1kHz-v2").eval().to(_vc_dev)
+                    _msr = _mm.config.sample_rate
+                    _sw = _m_load(base_tmp, sample_rate=_msr).to(_vc_dev)
+                    _rw = _m_load(mid_tmp, sample_rate=_msr).to(_vc_dev)
+                    with torch.inference_mode():
+                        _final_m = _mm.voice_conversion(_sw, _rw).squeeze().cpu().numpy()
+                    sf.write(out_tmp, normalize_audio(_final_m), _msr, subtype="PCM_16")
+                    del _mm
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+
+                with open(out_tmp, "rb") as _mf:
+                    _mbytes = _mf.read()
+                muddled_r2_key = f"voices/designed/{{PROJECT_ID}}/{{char_id}}_{{JOB_ID[:8]}}_muddled.wav"
+                s3.put_object(Bucket=R2_BUCKET, Key=muddled_r2_key, Body=_mbytes, ContentType="audio/wav")
+                print(f"Generated #12 muddled variant ({{muddle_model_name}}) -> {{muddled_r2_key}}")
+            except Exception as _mud_err:
+                print(f"Notice: #12 Voice Muddling failed for {{char_name}}:", _mud_err)
+
         results[idx] = {{
             "character_id": char_id,
             "character_name": char_name,
@@ -227,8 +325,11 @@ for idx, item in enumerate(items):
             "gender": item.get("gender") or "neutral",
             "status": "completed",
             "audio_storage_key": r2_key,
+            "muddled_storage_key": muddled_r2_key,
+            "accent_language": accent_lang if accent_applied else None,
             "duration_seconds": duration_sec,
             "voice_design_prompt": prompt,
+            "seed": seed,
             "reference_text": sample_text,
         }}
         print(f"✅ Generated voice for {{char_name}} ({{duration_sec}}s) -> {{r2_key}}")
@@ -257,7 +358,11 @@ print("🎉 VoiceDesign worker finished with status:", final_status)
 class VoiceDesignService:
     @classmethod
     def _build_default_prompt_and_lines(cls, char: CharacterModel) -> tuple[str, list[str]]:
-        """Fallback prompt & calibration lines when a character has no dossier yet."""
+        """
+        Build the VoiceDesign prompt (from dossier or role fallback) and primary calibration text.
+        Uses phonetically balanced IEEE Harvard sentences as the primary calibration text for
+        clean, emotionally neutral, broad-phoneme zero-shot voice cloning references.
+        """
         dossier = char.dossier or {}
         prompt = dossier.get("voice_design_prompt")
         if not prompt:
@@ -267,12 +372,7 @@ class VoiceDesignService:
                 f"A clear, expressive adult {gender_word} with a natural, well-articulated audiobook voice"
                 f"{role_hint}. Measured pacing and steady vocal timbre."
             )
-        sample_lines = dossier.get("sample_lines")
-        if not sample_lines or not isinstance(sample_lines, list):
-            sample_lines = [
-                f"We have waited long enough to settle this matter properly.",
-                f"Listen closely, because I will only explain this once.",
-            ]
+        sample_lines = pick_harvard_sentences(count=3, seed=char.id)
         return prompt, [str(line).strip() for line in sample_lines if str(line).strip()]
 
     @classmethod
@@ -372,6 +472,7 @@ class VoiceDesignService:
                 else default_lines
             )
             voice_name = (item.voice_name or "").strip() or char.name
+            seed = item.seed if item.seed is not None else random.randint(1, 2_147_483_647)
 
             character_configs.append(
                 {
@@ -381,6 +482,10 @@ class VoiceDesignService:
                     "gender": char.gender or "neutral",
                     "voice_design_prompt": final_prompt,
                     "sample_lines": final_lines,
+                    "seed": seed,
+                    "accent_language": item.accent_language,
+                    "muddle_prompt_url": item.muddle_prompt_url,
+                    "muddle_model": item.muddle_model,
                 }
             )
             initial_results.append(
@@ -390,6 +495,7 @@ class VoiceDesignService:
                     "voice_name": voice_name,
                     "status": "pending",
                     "voice_design_prompt": final_prompt,
+                    "seed": seed,
                     "auto_assigned": False,
                 }
             )
