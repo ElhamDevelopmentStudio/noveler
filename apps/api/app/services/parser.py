@@ -136,10 +136,16 @@ GAME_STAT_LINE_RE = re.compile(
     r"|[─━═]{2,}\s*$"
     r"|:\s*[A-Za-z0-9]"
     r"|[─\-_=~*#]{2,}\s*[「『][^」』\n]+[」』]\s*[─\-_=~*#]{2,}\s*$"
-    r"|(?:Name|User|Race|True\s*Name|Rank|Class|Soul\s*Core|Shadow\s*Core|Memories|Memory|Echoes|Echo|"
+    r"|(?:Name|User|Race|True\s*Name|Rank|Class|Main\s+Class|Sub\s*Class|Soul\s*Core|Shadow\s*Core|Memories|Memory|Echoes|Echo|"
     r"Attributes?|Aspect(?:\s+Rank|\s+Name|\s+Ability|\s+Description)?|Flaw(?:\s+Description)?|"
     r"(?:Attribute|Memory|Echo|Aspect|Flaw|Enchantment)\s+Description|"
-    r"Level|HP|MP|MC|SP|EXP|Strength|Agility|Vitality|Stamina|Defence|Defense|Charm|Perception"
+    r"Level|HP|MP|MC|SP|EXP|Health|Energy(?:\s+Rank)?|Power\s+(?:Output|Level)|Damage|Duration|Weight|Length|"
+    r"Fire\s+Rate|Cooldown|Usages?|Type|Grade|Grading|Remarks?|Note|Tip|"
+    r"Mission\s+(?:Introduction|Requirements?|Details|Objective|Target)|"
+    r"Trigger\s+Condition|Completion\s+Condition|Failure\s+Penalty|Time\s+Limit|"
+    r"Reward|Bonus\s+Reward|Free\s+Attribute\s+Points|Additional\s+(?:Effect|Ability)|"
+    r"Extra\s+(?:Requirement|Effect(?:\s+[IVX0-9]+)?)|Specialty|Talent|Blueprint|Equipment|Machinery\s+Affinity|"
+    r"Strength|Agility|Vitality|Stamina|Defence|Defense|Charm|Perception"
     r")\s*[:：]\s*"
     r"|(?:HP|MP|MC|SP|EXP|Level)\s+\d+(?:\s*/\s*\d+)?\s*$"
     r"|[\[<【]\s*(?:Name|User|Race|Rank|Class|Level|HP|MP|MC|SP|EXP|Strength|Agility|Vitality|Stamina|Defence|Defense|Charm|Perception|"
@@ -357,6 +363,11 @@ class ManuscriptParserService:
 
         # -1. Normalize manuscript ligatures (e.g. ﬀ -> ff, ﬃ -> ffi)
         result = result.translate(LIGATURE_TRANS)
+
+        # -0.5. Strip inline HTML footnote tags (e.g. <sup>1</sup>) and normalize <<Book Title>> angle quotes
+        result = re.sub(r"</?sup\b[^>]*>(?:\s*\d+\s*</sup>)?", "", result, flags=re.IGNORECASE)
+        result = re.sub(r"<sup>\s*[^<\n]{1,20}\s*</sup>", "", result, flags=re.IGNORECASE)
+        result = re.sub(r"<<([^>\n]{2,120})>{1,2}", r"\1", result)
 
         # 0. Always normalize malformed quote patterns
         result = cls.normalize_dialogue_quotes(result)
@@ -611,6 +622,13 @@ class ManuscriptParserService:
         )
         if not has_first_person and LITRPG_NOTIFICATION_RE.search(inner):
             return True
+        # Game/LitRPG appraisal or NPC combat-strength commentary inside standalone [...]
+        if not has_first_person and re.search(
+            r"\b(?:combat\s+strength|NPC|EXP|experience\s+points|power\s+level|energy\s+rank)\b",
+            inner,
+            re.IGNORECASE,
+        ):
+            return True
         # Telepathic or conversational dialogue contains conversational clauses, questions, exclamations, or terminal periods
         if inner.endswith(("?", "!", ".", "~", "…")) or "..." in inner or "…" in inner or "~" in inner or re.search(r"[.!?]\s+[A-Z]", inner):
             return False
@@ -771,8 +789,8 @@ class ManuscriptParserService:
         prefix = text[:start].rstrip()
         suffix = text[end:].lstrip()
 
-        # If prefix is empty or ends with sentence-terminal punctuation, it starts a new thought/card
-        if not prefix or prefix[-1] in ".!?\n\r":
+        words = inner_stripped.split()
+        if len(words) > 10:
             return False
 
         is_mid_sentence_prefix = bool(prefix) and prefix[-1] not in ".!?\n\r\"“"
@@ -783,9 +801,16 @@ class ManuscriptParserService:
             or (suffix[0] in ".!?" and is_mid_sentence_prefix)
         )
 
-        words = inner_stripped.split()
-        if len(words) > 10:
-            return False
+        # Even at the start of a sentence (e.g. "[Basic Assembly] was a core skill."),
+        # a short bracketed skill/class/item name followed directly by a lowercase continuation
+        # or possessive ('s) is a grammatical subject in narration, not a standalone system card.
+        if not prefix or prefix[-1] in ".!?\n\r":
+            return (
+                len(words) <= 6
+                and ":" not in inner_stripped
+                and bool(suffix)
+                and (suffix[0].islower() or suffix.startswith(("’s", "'s", ",", ";", "—", "–")))
+            )
 
         return (is_mid_sentence_prefix and is_mid_sentence_suffix) or (
             is_mid_sentence_prefix and (not suffix or suffix.startswith("."))
