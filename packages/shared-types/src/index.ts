@@ -846,6 +846,21 @@ export interface ColabPoolSummary {
   total_compute_units: number;
 }
 
+export interface ColabOAuthStartResponse {
+  auth_url: string;
+  state: string;
+  redirect_uri: string;
+}
+
+export interface ColabOAuthExchangeDto {
+  code: string;
+  state?: string;
+  label?: string;
+  default_gpu?: ColabGpuType;
+  priority?: number;
+  is_active?: boolean;
+}
+
 export interface Voice {
   id: string;
   user_id: string;

@@ -5,7 +5,9 @@ import { z } from "zod";
 import {
   RiAlertLine,
   RiCheckboxCircleLine,
+  RiExternalLinkLine,
   RiFileTextLine,
+  RiGoogleFill,
   RiLoader4Line,
   RiTerminalBoxLine,
   RiUploadCloud2Line,
@@ -22,6 +24,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
   createColabAccount,
+  exchangeColabOAuthCode,
+  startColabOAuth,
   testColabCredentials,
   updateColabAccount,
 } from "@/services/colab";
@@ -34,7 +38,8 @@ const GPU_OPTIONS: { value: ColabGpuType; label: string; hint: string }[] = [
 ];
 
 const colabAccountSchema = z.object({
-  label: z.string().trim().min(1, "Account label is required.").max(100),
+  label: z.string().trim().max(100),
+  oauth_code: z.string().optional(),
   credentials_json: z.string().optional(),
   default_gpu: z.enum(["T4", "L4", "A100", "H100"]),
   priority: z.number().int().min(1).max(100),
@@ -59,6 +64,11 @@ export function AddColabAccountDialog({
   const isEditing = Boolean(editingAccount);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [authMode, setAuthMode] = useState<"oauth" | "json">("oauth");
+  const [oauthUrl, setOauthUrl] = useState<string | null>(null);
+  const [oauthState, setOauthState] = useState<string | null>(null);
+  const [isStartingOAuth, setIsStartingOAuth] = useState(false);
+
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const [isTesting, setIsTesting] = useState(false);
@@ -77,6 +87,7 @@ export function AddColabAccountDialog({
     resolver: zodResolver(colabAccountSchema),
     defaultValues: {
       label: "",
+      oauth_code: "",
       credentials_json: "",
       default_gpu: "T4",
       priority: 1,
@@ -90,27 +101,48 @@ export function AddColabAccountDialog({
 
   useEffect(() => {
     if (editingAccount) {
+      setAuthMode("json");
       reset({
         label: editingAccount.label,
+        oauth_code: "",
         credentials_json: "",
         default_gpu: editingAccount.default_gpu || "T4",
         priority: editingAccount.priority,
         is_active: editingAccount.is_active,
       });
     } else {
+      setAuthMode("oauth");
       reset({
         label: "",
+        oauth_code: "",
         credentials_json: "",
         default_gpu: "T4",
         priority: 1,
         is_active: true,
       });
     }
+    setOauthUrl(null);
+    setOauthState(null);
     setDropNotice(null);
     setTestResult(null);
     setTestError(null);
     setFormError(null);
   }, [editingAccount, open, reset]);
+
+  const handleStartOAuth = async () => {
+    setFormError(null);
+    setIsStartingOAuth(true);
+    try {
+      const res = await startColabOAuth();
+      setOauthUrl(res.auth_url);
+      setOauthState(res.state);
+      window.open(res.auth_url, "_blank", "noopener,noreferrer");
+    } catch (err: unknown) {
+      setFormError(err instanceof Error ? err.message : "Failed to start Google OAuth flow.");
+    } finally {
+      setIsStartingOAuth(false);
+    }
+  };
 
   const handleJsonContent = (content: string, filename?: string) => {
     try {
@@ -181,14 +213,38 @@ export function AddColabAccountDialog({
 
   const onSubmit = async (values: ColabAccountFormValues) => {
     setFormError(null);
-    const credsTrimmed = (values.credentials_json || "").trim();
-
-    if (!isEditing && !credsTrimmed) {
-      setFormError("OAuth2 credentials JSON is required when adding a new Colab account.");
-      return;
-    }
 
     try {
+      if (!isEditing && authMode === "oauth") {
+        const codeTrimmed = (values.oauth_code || "").trim();
+        if (!codeTrimmed) {
+          setFormError("Paste the authorization code from Google's sign-in page.");
+          return;
+        }
+        await exchangeColabOAuthCode({
+          code: codeTrimmed,
+          state: oauthState || undefined,
+          label: values.label.trim() || undefined,
+          default_gpu: values.default_gpu,
+          priority: values.priority,
+          is_active: values.is_active,
+        });
+        onSuccess();
+        onOpenChange(false);
+        return;
+      }
+
+      if (!values.label.trim()) {
+        setFormError("Account label is required.");
+        return;
+      }
+
+      const credsTrimmed = (values.credentials_json || "").trim();
+      if (!isEditing && !credsTrimmed) {
+        setFormError("OAuth2 credentials JSON is required when adding a new Colab account.");
+        return;
+      }
+
       if (isEditing && editingAccount) {
         await updateColabAccount(editingAccount.id, {
           label: values.label.trim(),
@@ -220,74 +276,53 @@ export function AddColabAccountDialog({
       <DialogContent className="sm:max-w-lg bg-card border-border text-foreground p-6 max-h-[90vh] overflow-y-auto">
         <DialogHeader className="space-y-1">
           <DialogTitle className="text-base font-semibold">
-            {isEditing ? "Edit Google Colab Account" : "Add Google Colab Account"}
+            {isEditing ? "Edit Google Colab Account" : "Connect Google Colab Account"}
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             {isEditing
               ? "Update account label, default GPU tier, priority, or rotate OAuth2 credentials."
-              : "Connect a Google Colab account so Novelova can launch GPU jobs directly from the server."}
+              : "Authorize Google Colab so Novelova can launch server-side GPU jobs automatically."}
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5 pt-2">
-          {!isEditing && (
-            <div className="space-y-3">
-              <div className="p-3 rounded-xl border border-border bg-muted/30 flex items-start gap-2.5 text-xs">
-                <RiTerminalBoxLine className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <p className="font-medium text-foreground">Fastest way via Novelova CLI</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    Already logged into <span className="font-mono text-foreground">colab</span> on
-                    your machine? Run{" "}
-                    <code className="px-1.5 py-0.5 rounded bg-background border border-border font-mono text-[11px] text-foreground">
-                      novelova colab import-local
-                    </code>{" "}
-                    to securely upload your encrypted token in one step.
-                  </p>
-                </div>
-              </div>
+        {!isEditing && (
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-muted/40 border border-border">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode("oauth");
+                setFormError(null);
+              }}
+              className={cn(
+                "py-1.5 px-3 rounded-lg text-xs font-medium transition-all flex items-center justify-center gap-1.5",
+                authMode === "oauth"
+                  ? "bg-background text-foreground shadow-xs border border-border"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <RiGoogleFill className="h-3.5 w-3.5" />
+              Sign in with Google
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode("json");
+                setFormError(null);
+              }}
+              className={cn(
+                "py-1.5 px-3 rounded-lg text-xs font-medium transition-all flex items-center justify-center gap-1.5",
+                authMode === "json"
+                  ? "bg-background text-foreground shadow-xs border border-border"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <RiTerminalBoxLine className="h-3.5 w-3.5" />
+              Token JSON / CLI
+            </button>
+          </div>
+        )}
 
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={handleFileDrop}
-                onClick={() => fileInputRef.current?.click()}
-                className={cn(
-                  "p-4 rounded-xl border border-dashed text-center cursor-pointer transition-all duration-150 flex flex-col items-center justify-center gap-1.5",
-                  isDragging
-                    ? "border-primary bg-primary/5 text-primary"
-                    : "border-border hover:border-foreground/40 bg-muted/20",
-                )}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".json"
-                  className="hidden"
-                  onChange={handleFileInputChange}
-                />
-                <RiUploadCloud2Line className="h-5 w-5 text-muted-foreground" />
-                <div className="text-xs font-medium">
-                  Drag & drop your Colab OAuth2{" "}
-                  <span className="font-mono text-primary font-semibold">token.json</span> file
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Or paste the JSON directly below
-                </p>
-              </div>
-            </div>
-          )}
-
-          {dropNotice && (
-            <div className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 text-xs flex items-center gap-2">
-              <RiFileTextLine className="h-4 w-4 shrink-0" />
-              <span className="font-medium">{dropNotice}</span>
-            </div>
-          )}
-
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5 pt-1">
           {testResult && (
             <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 text-xs flex items-start gap-2">
               <RiCheckboxCircleLine className="h-4 w-4 shrink-0 mt-0.5" />
@@ -302,14 +337,172 @@ export function AddColabAccountDialog({
             </div>
           )}
 
+          {/* Mode A: Google Copy-Code OAuth2 Flow */}
+          {!isEditing && authMode === "oauth" && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl border border-border bg-muted/20 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold text-foreground">
+                      Step 1 — Authorize your Google account
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Opens Google&apos;s official Colab sign-in page in a new tab. Approve access,
+                      then copy the authorization code shown on screen.
+                    </p>
+                  </div>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isStartingOAuth}
+                  onClick={handleStartOAuth}
+                  className="w-full h-9 text-xs font-medium gap-2"
+                >
+                  {isStartingOAuth ? (
+                    <RiLoader4Line className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <RiGoogleFill className="h-4 w-4" />
+                  )}
+                  {oauthUrl ? "Re-open Google Sign-In" : "Open Google Sign-In"}
+                  <RiExternalLinkLine className="h-3.5 w-3.5 ml-auto text-muted-foreground" />
+                </Button>
+
+                {oauthUrl && (
+                  <a
+                    href={oauthUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-[11px] text-primary hover:underline truncate"
+                  >
+                    Popup blocked? Click here to open Google Sign-In directly
+                  </a>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="colab-oauth-code"
+                  className="block text-xs font-medium text-muted-foreground"
+                >
+                  Step 2 — Paste Authorization Code
+                </label>
+                <input
+                  id="colab-oauth-code"
+                  type="text"
+                  autoComplete="off"
+                  placeholder="4/0A... (paste code copied from Google)"
+                  {...register("oauth_code")}
+                  className="w-full rounded-lg border border-border bg-background/60 px-3 py-2 text-xs font-mono text-foreground placeholder:text-muted-foreground/40 outline-none focus:border-foreground transition-all"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Mode B: Manual JSON / CLI Import */}
+          {(isEditing || authMode === "json") && (
+            <div className="space-y-3">
+              {!isEditing && (
+                <>
+                  <div className="p-3 rounded-xl border border-border bg-muted/30 flex items-start gap-2.5 text-xs">
+                    <RiTerminalBoxLine className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-medium text-foreground">Or connect via Novelova CLI</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Run{" "}
+                        <code className="px-1.5 py-0.5 rounded bg-background border border-border font-mono text-[11px] text-foreground">
+                          novelova colab login
+                        </code>{" "}
+                        or{" "}
+                        <code className="px-1.5 py-0.5 rounded bg-background border border-border font-mono text-[11px] text-foreground">
+                          novelova colab import-local
+                        </code>{" "}
+                        from your terminal.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragging(true);
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={handleFileDrop}
+                    onClick={() => fileInputRef.current?.click()}
+                    className={cn(
+                      "p-4 rounded-xl border border-dashed text-center cursor-pointer transition-all duration-150 flex flex-col items-center justify-center gap-1.5",
+                      isDragging
+                        ? "border-primary bg-primary/5 text-primary"
+                        : "border-border hover:border-foreground/40 bg-muted/20",
+                    )}
+                  >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".json"
+                      className="hidden"
+                      onChange={handleFileInputChange}
+                    />
+                    <RiUploadCloud2Line className="h-5 w-5 text-muted-foreground" />
+                    <div className="text-xs font-medium">
+                      Drag &amp; drop your Colab OAuth2{" "}
+                      <span className="font-mono text-primary font-semibold">token.json</span> file
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Or paste the JSON directly below
+                    </p>
+                  </div>
+                </>
+              )}
+
+              {dropNotice && (
+                <div className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 text-xs flex items-center gap-2">
+                  <RiFileTextLine className="h-4 w-4 shrink-0" />
+                  <span className="font-medium">{dropNotice}</span>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="colab-creds"
+                    className="block text-xs font-medium text-muted-foreground"
+                  >
+                    Google OAuth2 Token JSON
+                  </label>
+                  {isEditing && (
+                    <span className="text-[11px] text-muted-foreground/70">
+                      Leave blank to keep existing ({editingAccount?.credentials_masked})
+                    </span>
+                  )}
+                </div>
+                <textarea
+                  id="colab-creds"
+                  rows={4}
+                  placeholder='{"refresh_token": "1//...", "client_id": "...", "client_secret": "...", "token_uri": "https://oauth2.googleapis.com/token"}'
+                  {...register("credentials_json")}
+                  className="w-full rounded-lg border border-border bg-background/60 p-2.5 text-xs font-mono text-foreground placeholder:text-muted-foreground/40 outline-none focus:border-foreground transition-all resize-y"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Shared account metadata */}
           <div className="space-y-4">
-            {/* Label */}
             <div className="space-y-1">
               <label
                 htmlFor="colab-label"
                 className="block text-xs font-medium text-muted-foreground"
               >
-                Account Label
+                Account Label{" "}
+                {!isEditing && authMode === "oauth" && (
+                  <span className="text-[11px] text-muted-foreground/60">
+                    (optional — defaults to your Google email)
+                  </span>
+                )}
               </label>
               <input
                 id="colab-label"
@@ -323,7 +516,6 @@ export function AddColabAccountDialog({
               )}
             </div>
 
-            {/* Default GPU Tier */}
             <div className="space-y-1.5">
               <label className="block text-xs font-medium text-muted-foreground">
                 Default GPU Accelerator
@@ -348,31 +540,6 @@ export function AddColabAccountDialog({
               </div>
             </div>
 
-            {/* OAuth2 Credentials JSON */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="colab-creds"
-                  className="block text-xs font-medium text-muted-foreground"
-                >
-                  Google OAuth2 Token JSON
-                </label>
-                {isEditing && (
-                  <span className="text-[11px] text-muted-foreground/70">
-                    Leave blank to keep existing ({editingAccount?.credentials_masked})
-                  </span>
-                )}
-              </div>
-              <textarea
-                id="colab-creds"
-                rows={4}
-                placeholder='{"refresh_token": "1//...", "client_id": "...", "client_secret": "...", "token_uri": "https://oauth2.googleapis.com/token"}'
-                {...register("credentials_json")}
-                className="w-full rounded-lg border border-border bg-background/60 p-2.5 text-xs font-mono text-foreground placeholder:text-muted-foreground/40 outline-none focus:border-foreground transition-all resize-y"
-              />
-            </div>
-
-            {/* Priority & Active */}
             <div className="grid grid-cols-2 gap-4 items-center">
               <div className="space-y-1">
                 <label
@@ -403,23 +570,29 @@ export function AddColabAccountDialog({
           </div>
 
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-border">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isTesting || !watchedCreds.trim()}
-              onClick={handleTest}
-              className="text-xs h-9"
-            >
-              {isTesting ? (
-                <>
-                  <RiLoader4Line className="h-3.5 w-3.5 animate-spin mr-1.5" />
-                  Verifying...
-                </>
-              ) : (
-                "Test Credentials"
-              )}
-            </Button>
+            {isEditing || authMode === "json" ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isTesting || !watchedCreds.trim()}
+                onClick={handleTest}
+                className="text-xs h-9"
+              >
+                {isTesting ? (
+                  <>
+                    <RiLoader4Line className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                    Verifying...
+                  </>
+                ) : (
+                  "Test Credentials"
+                )}
+              </Button>
+            ) : (
+              <span className="text-[11px] text-muted-foreground">
+                Verified &amp; Fernet-encrypted on save
+              </span>
+            )}
 
             <div className="flex items-center gap-2">
               <Button
@@ -440,10 +613,12 @@ export function AddColabAccountDialog({
                 {isSubmitting ? (
                   <>
                     <RiLoader4Line className="h-3.5 w-3.5 animate-spin mr-1.5" />
-                    Saving...
+                    Connecting...
                   </>
                 ) : isEditing ? (
                   "Save Changes"
+                ) : authMode === "oauth" ? (
+                  "Connect with Google"
                 ) : (
                   "Connect Account"
                 )}

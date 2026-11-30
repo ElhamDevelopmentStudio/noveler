@@ -2,6 +2,8 @@ import type {
   ApiResponse,
   ColabAccount,
   ColabAccountTestResponse,
+  ColabOAuthExchangeDto,
+  ColabOAuthStartResponse,
   ColabPoolSummary,
   CreateColabAccountDto,
   UpdateColabAccountDto,
@@ -55,6 +57,23 @@ export async function testColabCredentials(
   const response = await apiClient.post<ApiResponse<ColabAccountTestResponse>>(
     "/profile/colab/test-credentials",
     { label, credentials_json: credentialsJson },
+  );
+  return response.data.data;
+}
+
+export async function startColabOAuth(): Promise<ColabOAuthStartResponse> {
+  const response = await apiClient.get<ApiResponse<ColabOAuthStartResponse>>(
+    "/profile/colab/oauth/start",
+  );
+  return response.data.data;
+}
+
+export async function exchangeColabOAuthCode(
+  payload: ColabOAuthExchangeDto,
+): Promise<ColabAccount> {
+  const response = await apiClient.post<ApiResponse<ColabAccount>>(
+    "/profile/colab/oauth/exchange",
+    payload,
   );
   return response.data.data;
 }
