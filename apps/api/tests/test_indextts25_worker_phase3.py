@@ -160,6 +160,7 @@ def test_build_kaggle_worker_script_for_qwen3tts_compiles_and_resolves_default()
     )
     compile(script, "<kaggle_worker_qwen3tts>", "exec")
     assert "Qwen/Qwen3-TTS-12Hz-1.7B-Base" in script
+    assert "FasterQwen3TTS.from_pretrained" in script
     assert "qwen3_tts_model.generate_voice_clone" in script
     assert "create_voice_clone_prompt" in script
     assert "_clean_and_level_audio" in script

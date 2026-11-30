@@ -27,6 +27,7 @@ TTS_MODELS_CATALOG: dict[str, TTSModelSpec] = {
         wheels_needed=[
             "boto3",
             "soundfile",
+            "faster-qwen3-tts",
             "qwen-tts",
             "openai-whisper",
             "inflect",

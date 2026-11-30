@@ -730,21 +730,21 @@ if "{tts_model}" == "cosyvoice-3":
         raise RuntimeError(f"FATAL: Fun-CosyVoice 3.0 failed to initialize on worker: {{e}}")
 
 qwen3_tts_model = None
+qwen3_is_faster = False
 qwen3_ref_texts_by_path = {{}}
 qwen3_voice_prompts = {{}}
 if "{tts_model}" == "qwen3-tts":
-    print("Initializing Qwen3-TTS 1.7B Base voice cloning engine (24 kHz)...")
+    print("Initializing Qwen3-TTS 1.7B Base voice cloning engine (CUDA Graphs via faster-qwen3-tts, 24 kHz)...")
     os.environ["USE_TF"] = "0"
     os.environ["USE_FLAX"] = "0"
     os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
     os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
     try:
         subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-q", "-U", "qwen-tts", "soundfile", "openai-whisper", "inflect"],
+            [sys.executable, "-m", "pip", "install", "-q", "-U", "faster-qwen3-tts", "qwen-tts", "soundfile", "openai-whisper", "inflect"],
             check=False,
         )
         import torch
-        from qwen_tts import Qwen3TTSModel
         _q3_dtype = torch.float16
         if torch.cuda.is_available():
             _q3_major, _ = torch.cuda.get_device_capability(0)
@@ -756,12 +756,27 @@ if "{tts_model}" == "qwen3-tts":
                 _q3_model_id = _cand
                 break
         t_q3 = time.time()
-        qwen3_tts_model = Qwen3TTSModel.from_pretrained(
-            _q3_model_id,
-            device_map="cuda:0" if torch.cuda.is_available() else "cpu",
-            dtype=_q3_dtype,
-        )
-        print(f"Qwen3-TTS 1.7B Base ({{_q3_dtype}}) resident in VRAM in {{time.time() - t_q3:.2f}}s")
+        if torch.cuda.is_available():
+            try:
+                from faster_qwen3_tts import FasterQwen3TTS
+                qwen3_tts_model = FasterQwen3TTS.from_pretrained(
+                    _q3_model_id,
+                    dtype=_q3_dtype,
+                )
+                qwen3_is_faster = True
+                print(f"faster-qwen3-tts 1.7B Base ({{_q3_dtype}}, CUDA Graphs) resident in VRAM in {{time.time() - t_q3:.2f}}s")
+            except Exception as _fq_err:
+                print(f"faster-qwen3-tts unavailable ({{_fq_err}}); falling back to stock Qwen3TTSModel...")
+                qwen3_tts_model = None
+                qwen3_is_faster = False
+        if qwen3_tts_model is None:
+            from qwen_tts import Qwen3TTSModel
+            qwen3_tts_model = Qwen3TTSModel.from_pretrained(
+                _q3_model_id,
+                device_map="cuda:0" if torch.cuda.is_available() else "cpu",
+                dtype=_q3_dtype,
+            )
+            print(f"Qwen3-TTS 1.7B Base ({{_q3_dtype}}, stock PyTorch) resident in VRAM in {{time.time() - t_q3:.2f}}s")
     except Exception as e:
         print("Qwen3-TTS 1.7B Base load error:", e)
         raise RuntimeError(f"FATAL: Qwen3-TTS 1.7B Base failed to initialize on worker: {{e}}")
@@ -2073,23 +2088,25 @@ for ch in chapters:
                     rp_q3 = _resolve_seg_ref_path(seg)
                     if rp_q3 and os.path.exists(rp_q3):
                         rt_q3 = (qwen3_ref_texts_by_path.get(rp_q3) or "").strip()
-                        _q3_prompt = qwen3_voice_prompts.get(rp_q3)
-                        if _q3_prompt is None and hasattr(qwen3_tts_model, "create_voice_clone_prompt"):
-                            try:
-                                if rt_q3:
-                                    _q3_prompt = qwen3_tts_model.create_voice_clone_prompt(
-                                        ref_audio=rp_q3,
-                                        ref_text=rt_q3,
-                                    )
-                                else:
-                                    _q3_prompt = qwen3_tts_model.create_voice_clone_prompt(
-                                        ref_audio=rp_q3,
-                                        x_vector_only_mode=True,
-                                    )
-                                qwen3_voice_prompts[rp_q3] = _q3_prompt
-                            except Exception as _pr_err:
-                                print("Qwen3-TTS prompt cache notice:", _pr_err)
-                                _q3_prompt = None
+                        _q3_prompt = None
+                        if not qwen3_is_faster:
+                            _q3_prompt = qwen3_voice_prompts.get(rp_q3)
+                            if _q3_prompt is None and hasattr(qwen3_tts_model, "create_voice_clone_prompt"):
+                                try:
+                                    if rt_q3:
+                                        _q3_prompt = qwen3_tts_model.create_voice_clone_prompt(
+                                            ref_audio=rp_q3,
+                                            ref_text=rt_q3,
+                                        )
+                                    else:
+                                        _q3_prompt = qwen3_tts_model.create_voice_clone_prompt(
+                                            ref_audio=rp_q3,
+                                            x_vector_only_mode=True,
+                                        )
+                                    qwen3_voice_prompts[rp_q3] = _q3_prompt
+                                except Exception as _pr_err:
+                                    print("Qwen3-TTS prompt cache notice:", _pr_err)
+                                    _q3_prompt = None
 
                         _q3_text_chunks = _split_tts_chunks(ct_q3, max_chars=320)
                         _q3_audio_chunks = []
@@ -2098,7 +2115,23 @@ for ch in chapters:
                             for _q3_chunk in _q3_text_chunks:
                                 if not _q3_chunk.strip():
                                     continue
-                                if _q3_prompt is not None:
+                                if qwen3_is_faster:
+                                    if rt_q3:
+                                        _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                            text=_q3_chunk,
+                                            language="English",
+                                            ref_audio=rp_q3,
+                                            ref_text=rt_q3,
+                                        )
+                                    else:
+                                        _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                            text=_q3_chunk,
+                                            language="English",
+                                            ref_audio=rp_q3,
+                                            ref_text="",
+                                            xvec_only=True,
+                                        )
+                                elif _q3_prompt is not None:
                                     _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
                                         text=_q3_chunk,
                                         language="English",
