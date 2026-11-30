@@ -2097,145 +2097,124 @@ class ChapterService:
                     f"Chapter {c.chapter_number} ({c.title}) has no segments. Please parse script first."
                 )
 
-        # 1. Fetch user's Kaggle accounts
-        user_id = user.id if user else None
-        accounts_stmt = (
-            select(KaggleAccountModel)
-            .where(KaggleAccountModel.user_id == user_id)
-            .order_by(KaggleAccountModel.priority.asc(), KaggleAccountModel.created_at.asc())
+        # 1-2. Probe unified Kaggle + Colab compute pool in strict priority order:
+        #      Kaggle 1 -> Kaggle 2 -> ... -> Colab 1 -> Colab 2 -> ...
+        from app.services.compute_pool import (
+            ActiveLaneTrack,
+            BatchCoordinatorState,
+            build_unified_lanes,
+            dispatch_single_lane,
+            distribute_chapters_round_robin,
+            is_quota_exhaustion_error,
+            probe_available_compute_accounts,
+            start_batch_coordinator,
         )
-        accounts = list((await db.execute(accounts_stmt)).scalars().all())
 
-        if not accounts:
+        user_id = user.id if user else None
+        available_kaggle, available_colab, exhaustion_reasons, total_configured = (
+            await probe_available_compute_accounts(
+                user_id=user_id,
+                db=db,
+                allow_dev_offline=payload.allow_dev_offline,
+            )
+        )
+
+        if total_configured == 0:
             raise AppError(
-                "No Kaggle account configured. Please add your Kaggle credentials in Profile Settings > Kaggle Accounts to synthesize audio.",
+                "No Kaggle or Google Colab account configured. Please add a Kaggle or Colab account in Profile Settings to synthesize audio.",
                 "NO_KAGGLE_ACCOUNTS",
             )
 
-        active_accounts = [a for a in accounts if a.is_active and a.status != "failed"]
-        if not active_accounts:
-            raise AppError(
-                "All Kaggle accounts in your pool are currently deactivated or invalid. Please enable at least one account in Settings.",
-                "NO_ACTIVE_KAGGLE_ACCOUNTS",
+        unified_lanes = build_unified_lanes(available_kaggle, available_colab)
+        if not unified_lanes:
+            reasons_summary = (
+                "; ".join(exhaustion_reasons)
+                if exhaustion_reasons
+                else "All Kaggle and Colab accounts have exhausted their quotas"
             )
-
-        # 2. Check quota / probe accounts to collect eligible accounts
-        available_accounts: list[KaggleAccountModel] = []
-        exhaustion_reasons: list[str] = []
-
-        for acc in active_accounts:
-            raw_key = decrypt_secret(acc.encrypted_key)
-            if raw_key.startswith("KGAT_testdummy") or "dummy" in raw_key.lower() or payload.allow_dev_offline:
-                available_accounts.append(acc)
-                continue
-
-            if acc.status == "exhausted" and not payload.allow_dev_offline:
-                reset_hint = f" (resets {acc.estimated_reset_at.strftime('%Y-%m-%d %H:%M UTC')})" if acc.estimated_reset_at else ""
-                exhaustion_reasons.append(f"@{acc.username}: {acc.total_hours_used}h/30h used{reset_hint}")
-                continue
-
-            try:
-                probe = await check_kaggle_gpu_quota(acc.username, raw_key)
-                acc.total_hours_used = probe["hours_used"]
-                if probe.get("quota_refresh_time"):
-                    try:
-                        acc.estimated_reset_at = datetime.fromisoformat(
-                            probe["quota_refresh_time"].replace("Z", "+00:00")
-                        )
-                    except Exception:
-                        pass
-
-                if probe["is_exhausted"]:
-                    acc.status = "exhausted"
-                    acc.exhausted_at = datetime.now(UTC)
-                    await db.commit()
-                    reset_str = f" (resets {probe['quota_refresh_time'][:10]})" if probe.get("quota_refresh_time") else ""
-                    exhaustion_reasons.append(
-                        f"@{acc.username}: {probe['hours_used']}h/{probe['hours_allowed']}h used{reset_str}"
-                    )
-                    continue
-
-                acc.status = "available"
-                available_accounts.append(acc)
-            except AppError as exc:
-                if exc.code == "INVALID_KAGGLE_CREDENTIALS":
-                    acc.status = "failed"
-                    await db.commit()
-                    exhaustion_reasons.append(f"@{acc.username}: Invalid credentials")
-                    continue
-                logger.warning("Kaggle probe warning for @%s: %s", acc.username, exc)
-                available_accounts.append(acc)
-
-        if not available_accounts:
-            reasons_summary = "; ".join(exhaustion_reasons) if exhaustion_reasons else "All accounts have exceeded 30h/week"
             err_msg = (
-                f"Kaggle GPU quota is exhausted for this week ({reasons_summary}). "
-                "Please add another Kaggle account in Profile Settings > Kaggle Accounts or wait for your weekly reset."
+                f"All Kaggle and Colab quotas are exhausted ({reasons_summary}). "
+                f"{len(target_chapters)} chapter(s) remain unfinished. "
+                "Please add another account in Profile Settings or wait for quota reset."
             )
-            raise AppError(err_msg, "KAGGLE_GPU_QUOTA_EXHAUSTED")
+            raise AppError(err_msg, "ALL_QUOTAS_EXHAUSTED")
 
         # 3. Sync characters from segments to ensure character_id is populated
         from app.services.character import CharacterService
         await CharacterService.sync_characters_from_segments(project_id, db)
 
-        # 4. Partition chapters across available accounts into concurrent lanes.
-        # Kaggle permits up to 2 concurrent GPU notebooks per account.
-        MAX_SLOTS_PER_ACCOUNT = 2
-
-        # Distribute slots across accounts in round-robin fashion so accounts share the load evenly
-        lane_accounts: list[KaggleAccountModel] = []
-        for slot in range(MAX_SLOTS_PER_ACCOUNT):
-            for acc in available_accounts:
-                lane_accounts.append(acc)
-
-        num_lanes = min(len(lane_accounts), len(target_chapters))
-        lane_buckets: list[list[ChapterModel]] = [[] for _ in range(num_lanes)]
-        for idx, ch in enumerate(target_chapters):
-            lane_buckets[idx % num_lanes].append(ch)
-
-        lanes_info: list[BatchAudioLaneSchema] = []
-        from app.services.kaggle_worker import KaggleWorkerService
+        # 4. Interleave chapters round-robin across ALL unified lanes with strict max 10 chapters/lane
+        assignments, overflow_chapters = distribute_chapters_round_robin(
+            target_chapters,
+            unified_lanes,
+        )
 
         user_obj: UserModel | None = None
         if user_id:
             user_stmt = select(UserModel).where(UserModel.id == user_id)
             user_obj = (await db.execute(user_stmt)).scalar_one_or_none()
+        effective_user = user_obj or UserModel(
+            id=user_id or "system", email="", password_hash="", handle=""
+        )
 
-        lane_jobs = []
-        for lane_idx in range(num_lanes):
-            acc = lane_accounts[lane_idx]
-            lane_chapters = lane_buckets[lane_idx]
+        lanes_info: list[BatchAudioLaneSchema] = []
+        active_tracks: dict[str, ActiveLaneTrack] = {}
+        exhausted_keys: set[tuple[str, str]] = set()
+        failed_dispatch_chapters: list[ChapterModel] = []
+
+        prepared_jobs: list[tuple[Any, str]] = []
+        for assignment in assignments:
+            lane = assignment.lane
+            lane_chapters = assignment.chapters
             job_id = str(uuid.uuid4())
 
-            acc.status = "in_use"
-            acc.last_used_at = datetime.now(UTC)
+            lane.account_obj.status = "in_use"
+            lane.account_obj.last_used_at = datetime.now(UTC)
 
             for ch in lane_chapters:
                 ch.status = "in_production"
                 ch.audio_job_status = "generating"
                 ch.audio_job_error = None
-                ch.audio_account_used = acc.username
+                ch.audio_account_used = lane.label
                 ch.audio_job_id = job_id
                 for s in ch.segments:
                     s.audio_status = "queued"
 
-            lane_jobs.append((lane_idx, acc, lane_chapters, job_id))
+            prepared_jobs.append((assignment, job_id))
 
         # Commit initial batch state to DB immediately so background workers never race against uncommitted state
         await db.commit()
 
-        for lane_idx, acc, lane_chapters, job_id in lane_jobs:
-            dispatch_res = await KaggleWorkerService.dispatch_worker(
-                user=user_obj or UserModel(id=user_id or "system", email="", password_hash="", handle=""),
-                account=acc,
-                project=project,
-                chapters=lane_chapters,
-                allow_dev_offline=payload.allow_dev_offline,
-                tts_model_override=payload.preferred_tts_model,
-                lane_index=lane_idx,
-                cache_to_dataset=payload.cache_to_dataset,
-                job_id=job_id,
-            )
+        for assignment, job_id in prepared_jobs:
+            lane = assignment.lane
+            lane_chapters = assignment.chapters
+            if (lane.provider, lane.account_id) in exhausted_keys:
+                failed_dispatch_chapters.extend(lane_chapters)
+                continue
+
+            try:
+                dispatch_res = await dispatch_single_lane(
+                    lane=lane,
+                    chapters=lane_chapters,
+                    project=project,
+                    user=effective_user,
+                    allow_dev_offline=payload.allow_dev_offline,
+                    preferred_tts_model=payload.preferred_tts_model,
+                    cache_to_dataset=payload.cache_to_dataset,
+                    job_id=job_id,
+                )
+            except Exception as exc:
+                if is_quota_exhaustion_error(exc):
+                    exhausted_keys.add((lane.provider, lane.account_id))
+                    lane.account_obj.status = "exhausted"
+                    if lane.provider == "kaggle":
+                        lane.account_obj.exhausted_at = datetime.now(UTC)
+                    else:
+                        lane.account_obj.compute_units_balance = 0.0
+                    await db.commit()
+                    failed_dispatch_chapters.extend(lane_chapters)
+                    continue
+                raise
 
             actual_job_id = dispatch_res.get("job_id") or job_id
             if actual_job_id != job_id:
@@ -2243,11 +2222,19 @@ class ChapterService:
                     ch.audio_job_id = actual_job_id
                 await db.commit()
 
+            active_tracks[actual_job_id] = ActiveLaneTrack(
+                job_id=actual_job_id,
+                lane=lane,
+                chapter_ids=[c.id for c in lane_chapters],
+                colab_endpoint=dispatch_res.get("colab_endpoint"),
+            )
+
             lanes_info.append(
                 BatchAudioLaneSchema(
-                    lane_index=lane_idx,
-                    account_username=acc.username,
-                    account_id=acc.id,
+                    lane_index=lane.lane_index,
+                    provider=lane.provider,
+                    account_username=lane.label,
+                    account_id=lane.account_id,
                     job_id=actual_job_id,
                     total_chapters=len(lane_chapters),
                     completed_chapters=0,
@@ -2258,11 +2245,59 @@ class ChapterService:
                     chapter_ids=[c.id for c in lane_chapters],
                 )
             )
+
+        queued_chapters = failed_dispatch_chapters + overflow_chapters
+        if not active_tracks and queued_chapters:
+            err_msg = (
+                f"All Kaggle and Colab quotas are exhausted during dispatch. "
+                f"{len(queued_chapters)} chapter(s) remain unfinished."
+            )
+            for ch in queued_chapters:
+                ch.audio_job_status = "failed"
+                ch.audio_job_error = err_msg
+            await db.commit()
+            raise AppError(err_msg, "ALL_QUOTAS_EXHAUSTED")
+
+        # Mark overflow chapters as queued so status reflects pending wave work
+        for ch in queued_chapters:
+            ch.audio_job_status = "queued"
+            ch.audio_job_error = None
+        if queued_chapters:
+            await db.commit()
+
+        # Start background coordinator for mid-job quota failover, Colab VM auto-unassign, and overflow waves
+        coordinator_state = BatchCoordinatorState(
+            project_id=project_id,
+            user_id=user_id,
+            allow_dev_offline=payload.allow_dev_offline,
+            preferred_tts_model=payload.preferred_tts_model,
+            cache_to_dataset=payload.cache_to_dataset,
+            all_target_chapter_ids=[c.id for c in target_chapters],
+            overflow_chapter_ids=[c.id for c in queued_chapters],
+            active_lanes=active_tracks,
+            exhausted_account_keys=exhausted_keys,
+        )
+        start_batch_coordinator(coordinator_state)
+
+        kaggle_lanes_n = sum(1 for l in lanes_info if l.provider == "kaggle")
+        colab_lanes_n = sum(1 for l in lanes_info if l.provider == "colab")
+        provider_parts = []
+        if kaggle_lanes_n:
+            provider_parts.append(f"{kaggle_lanes_n} Kaggle")
+        if colab_lanes_n:
+            provider_parts.append(f"{colab_lanes_n} Colab")
+        provider_summary = " + ".join(provider_parts) or f"{len(lanes_info)}"
+        overflow_note = f" ({len(queued_chapters)} queued for next wave)" if queued_chapters else ""
+
         return GenerateBatchAudioResponse(
             project_id=project_id,
             total_chapters=len(target_chapters),
+            queued_chapters=len(queued_chapters),
             lanes=lanes_info,
-            message=f"Dispatched batch synthesis across {num_lanes} Kaggle lane(s) for {len(target_chapters)} chapter(s).",
+            message=(
+                f"Dispatched batch synthesis across {provider_summary} lane(s) "
+                f"for {len(target_chapters)} chapter(s){overflow_note}."
+            ),
         )
 
     @staticmethod
@@ -2388,26 +2423,38 @@ class ChapterService:
             if job_id:
                 jobs_map.setdefault(job_id, []).append(r)
 
-        # Query all Kaggle accounts to resolve account_ids and check status
+        # Query both Kaggle and Colab accounts to resolve account_ids, providers, and idle release
+        from app.models.colab_account import ColabAccountModel
+        from app.services.compute_pool import BATCH_COORDINATOR_STATES
+
         accs_stmt = select(KaggleAccountModel.id, KaggleAccountModel.username, KaggleAccountModel.status)
-        all_accounts = list((await db.execute(accs_stmt)).all())
-        acc_by_user = {a[1]: a for a in all_accounts}
+        all_kaggle = list((await db.execute(accs_stmt)).all())
+        kaggle_by_user = {a[1]: a for a in all_kaggle}
+
+        colab_stmt = select(ColabAccountModel.id, ColabAccountModel.label, ColabAccountModel.status)
+        all_colab = list((await db.execute(colab_stmt)).all())
+        colab_by_label = {a[1]: a for a in all_colab}
 
         lanes: list[BatchAudioLaneSchema] = []
         lane_idx = 0
-        accounts_to_release: list[str] = []
+        kaggle_to_release: list[str] = []
+        colab_to_release: list[str] = []
 
         # Find which accounts still have running lanes
-        active_account_usernames = set()
+        active_account_labels = set()
         for job_id, job_chapters in jobs_map.items():
             is_running = any(c[4] in ("generating", "queued") for c in job_chapters)
             account_user = job_chapters[0][6] or "kaggle_worker"
             if is_running and account_user:
-                active_account_usernames.add(account_user)
+                active_account_labels.add(account_user)
 
         for job_id, job_chapters in jobs_map.items():
             account_user = job_chapters[0][6] or "kaggle_worker"
-            account_tuple = acc_by_user.get(account_user)
+            kaggle_tuple = kaggle_by_user.get(account_user)
+            colab_tuple = colab_by_label.get(account_user) if not kaggle_tuple else None
+            provider = "colab" if colab_tuple else "kaggle"
+            account_tuple = kaggle_tuple or colab_tuple
+
             total = len(job_chapters)
             completed = sum(1 for c in job_chapters if c[4] == "complete")
             is_running = any(c[4] in ("generating", "queued") for c in job_chapters)
@@ -2423,14 +2470,17 @@ class ChapterService:
                 not is_running
                 and account_tuple
                 and account_tuple[2] == "in_use"
-                and account_user not in active_account_usernames
-                and account_tuple[0] not in accounts_to_release
+                and account_user not in active_account_labels
             ):
-                accounts_to_release.append(account_tuple[0])
+                if provider == "kaggle" and account_tuple[0] not in kaggle_to_release:
+                    kaggle_to_release.append(account_tuple[0])
+                elif provider == "colab" and account_tuple[0] not in colab_to_release:
+                    colab_to_release.append(account_tuple[0])
 
             lanes.append(
                 BatchAudioLaneSchema(
                     lane_index=lane_idx,
+                    provider=provider,
                     account_username=account_user,
                     account_id=account_tuple[0] if account_tuple else job_id,
                     job_id=job_id,
@@ -2445,24 +2495,41 @@ class ChapterService:
             )
             lane_idx += 1
 
-        if accounts_to_release:
+        if kaggle_to_release:
             await db.execute(
                 update(KaggleAccountModel)
-                .where(KaggleAccountModel.id.in_(accounts_to_release))
+                .where(KaggleAccountModel.id.in_(kaggle_to_release))
                 .values(status="available")
             )
+        if colab_to_release:
+            await db.execute(
+                update(ColabAccountModel)
+                .where(ColabAccountModel.id.in_(colab_to_release))
+                .values(status="available")
+            )
+        if kaggle_to_release or colab_to_release:
             await db.commit()
+
+        coord_state = BATCH_COORDINATOR_STATES.get(project_id)
+        queued_count = len(coord_state.overflow_chapter_ids) if coord_state else 0
+        quota_exhausted = bool(coord_state.quota_exhausted) if coord_state else False
+        remaining_chapters = coord_state.remaining_chapters if coord_state else 0
+        error_message = coord_state.error_message if coord_state else None
 
         total_ch = len(chapter_rows)
         completed_ch = sum(1 for c in chapter_rows if c[4] == "complete" or c[3] == "complete")
         pct = round((completed_ch / total_ch) * 100, 1) if total_ch > 0 else 0.0
-        is_active = any(lane.status == "running" for lane in lanes)
+        is_active = any(lane.status == "running" for lane in lanes) or queued_count > 0
 
         return BatchAudioStatusResponse(
             is_active=is_active,
             total_chapters=total_ch,
             completed_chapters=completed_ch,
+            queued_chapters=queued_count,
             progress_percent=pct,
+            quota_exhausted=quota_exhausted,
+            remaining_chapters=remaining_chapters,
+            error_message=error_message,
             lanes=lanes,
         )
 
@@ -2505,7 +2572,13 @@ class ChapterService:
                 if s.audio_status != "complete":
                     s.audio_status = "pending"
 
-        # Release any in-use Kaggle accounts back to available
+        # Stop any running batch failover/wave coordinator & unassign active Colab VMs
+        from app.models.colab_account import ColabAccountModel
+        from app.services.compute_pool import stop_batch_coordinator
+
+        await stop_batch_coordinator(project_id)
+
+        # Release any in-use Kaggle & Colab accounts back to available
         if acc_usernames:
             acc_stmt = select(KaggleAccountModel).where(
                 KaggleAccountModel.username.in_(list(acc_usernames)),
@@ -2514,6 +2587,14 @@ class ChapterService:
             accs = list((await db.execute(acc_stmt)).scalars().all())
             for acc in accs:
                 acc.status = "available"
+
+            colab_stmt = select(ColabAccountModel).where(
+                ColabAccountModel.label.in_(list(acc_usernames)),
+                ColabAccountModel.status == "in_use",
+            )
+            colab_accs = list((await db.execute(colab_stmt)).scalars().all())
+            for cacc in colab_accs:
+                cacc.status = "available"
 
         # Commit DB immediately so all connection locks and transactions are released!
         await db.commit()

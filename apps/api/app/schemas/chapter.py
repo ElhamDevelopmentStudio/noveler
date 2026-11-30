@@ -246,6 +246,7 @@ class ChapterGenerateAudioResponse(BaseModel):
 
 class BatchAudioLaneSchema(BaseModel):
     lane_index: int
+    provider: str = "kaggle"
     account_username: str
     account_id: str
     job_id: str
@@ -262,7 +263,11 @@ class BatchAudioStatusResponse(BaseModel):
     is_active: bool
     total_chapters: int
     completed_chapters: int
+    queued_chapters: int = 0
     progress_percent: float = 0.0
+    quota_exhausted: bool = False
+    remaining_chapters: int = 0
+    error_message: str | None = None
     lanes: list[BatchAudioLaneSchema] = []
 
 
@@ -288,6 +293,7 @@ class GenerateBatchAudioSchema(BaseModel):
 class GenerateBatchAudioResponse(BaseModel):
     project_id: str
     total_chapters: int
+    queued_chapters: int = 0
     lanes: list[BatchAudioLaneSchema] = []
     message: str
 
