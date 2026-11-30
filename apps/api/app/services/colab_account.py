@@ -1,8 +1,13 @@
+import base64
+import hashlib
 import json
+import secrets
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
+from app.core.config import settings
 from app.core.security import decrypt_secret, encrypt_secret
 from app.models.colab_account import ColabAccountModel
 from novelova_core.exceptions import NotFoundError, ValidationError
@@ -15,6 +20,145 @@ logger = setup_logger("novelova.colab_account")
 COLAB_DOMAIN = "https://colab.research.google.com"
 COLAB_CCU_URL = f"{COLAB_DOMAIN}/tun/m/ccu-info"
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
+COLAB_OAUTH_AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
+COLAB_OAUTH_REMOTE_REDIRECT_URI = "https://sdk.cloud.google.com/applicationdefaultauthcode.html"
+COLAB_OAUTH_SCOPES = [
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.profile",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/cloud-platform",
+    "https://www.googleapis.com/auth/colaboratory",
+    "https://www.googleapis.com/auth/drive.file",
+]
+
+# Short-lived in-memory PKCE verifier store keyed by OAuth state token
+_PENDING_OAUTH_STATES: dict[str, tuple[str, float]] = {}
+
+
+def get_colab_oauth_client_config() -> tuple[str, str]:
+    """Resolve Google Colab OAuth2 client_id and client_secret from env or installed colab_cli."""
+    if settings.COLAB_OAUTH_CLIENT_ID and settings.COLAB_OAUTH_CLIENT_SECRET:
+        return settings.COLAB_OAUTH_CLIENT_ID.strip(), settings.COLAB_OAUTH_CLIENT_SECRET.strip()
+
+    try:
+        from importlib import resources
+
+        raw = resources.files("colab_cli").joinpath("oauth_config.json").read_text(encoding="utf-8")
+        inst = json.loads(raw).get("installed", {})
+        cid = inst.get("client_id")
+        csec = inst.get("client_secret")
+        if cid and csec:
+            return str(cid), str(csec)
+    except Exception:
+        pass
+
+    raise ValidationError(
+        "Google Colab OAuth is not configured on this server. "
+        "Set COLAB_OAUTH_CLIENT_ID and COLAB_OAUTH_CLIENT_SECRET in your server environment, "
+        "or import your local token with `novelova colab import-local`."
+    )
+
+
+def build_colab_oauth_start_url() -> dict[str, str]:
+    """
+    Build Google's official Copy-Code OAuth2 authorization URL (same flow as `gcloud` / `colab-cli`)
+    using PKCE S256 so users can authorize from any browser and paste back the code.
+    """
+    client_id, _ = get_colab_oauth_client_config()
+    state = secrets.token_urlsafe(24)
+    code_verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+    code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+    # Prune stale states older than 15 minutes
+    now_ts = datetime.now(UTC).timestamp()
+    for k, (_, ts) in list(_PENDING_OAUTH_STATES.items()):
+        if now_ts - ts > 900:
+            _PENDING_OAUTH_STATES.pop(k, None)
+    _PENDING_OAUTH_STATES[state] = (code_verifier, now_ts)
+
+    params = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": COLAB_OAUTH_REMOTE_REDIRECT_URI,
+        "scope": " ".join(COLAB_OAUTH_SCOPES),
+        "state": state,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+        "access_type": "offline",
+        "prompt": "consent",
+        "token_usage": "remote",
+    }
+    auth_url = f"{COLAB_OAUTH_AUTH_URI}?{urlencode(params)}"
+    return {
+        "auth_url": auth_url,
+        "state": state,
+        "redirect_uri": COLAB_OAUTH_REMOTE_REDIRECT_URI,
+    }
+
+
+async def exchange_colab_oauth_code(
+    code: str,
+    state: str | None = None,
+) -> tuple[str, str | None]:
+    """
+    Exchange an authorization code from Google's Copy-Code OAuth page for an authorized-user
+    OAuth2 credentials JSON string (containing `refresh_token`) and the user's Google email.
+    """
+    client_id, client_secret = get_colab_oauth_client_config()
+    clean_code = code.strip()
+    if not clean_code:
+        raise ValidationError("Authorization code cannot be empty.")
+
+    token_data: dict[str, str] = {
+        "code": clean_code,
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "redirect_uri": COLAB_OAUTH_REMOTE_REDIRECT_URI,
+        "grant_type": "authorization_code",
+    }
+    if state and state in _PENDING_OAUTH_STATES:
+        code_verifier, _ = _PENDING_OAUTH_STATES.pop(state)
+        token_data["code_verifier"] = code_verifier
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(DEFAULT_TOKEN_URI, data=token_data)
+        if resp.status_code != 200:
+            raise ValidationError(
+                f"Google OAuth code exchange failed ({resp.status_code}): {resp.text[:250]}"
+            )
+        payload = resp.json()
+        refresh_token = payload.get("refresh_token")
+        access_token = payload.get("access_token")
+        if not refresh_token:
+            raise ValidationError(
+                "Google did not return a refresh_token. Please re-run Sign in with Google and approve consent."
+            )
+
+        email: str | None = None
+        if access_token:
+            try:
+                uinfo = await client.get(
+                    "https://www.googleapis.com/oauth2/v2/userinfo",
+                    headers={"Authorization": f"Bearer {access_token}"},
+                )
+                if uinfo.status_code == 200:
+                    email = uinfo.json().get("email")
+            except Exception:
+                pass
+
+    creds_json = json.dumps(
+        {
+            "token": access_token or "",
+            "refresh_token": refresh_token,
+            "token_uri": DEFAULT_TOKEN_URI,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "scopes": COLAB_OAUTH_SCOPES,
+            "account": email or "",
+        }
+    )
+    return creds_json, email
 
 
 def strip_colab_xssi_prefix(text: str) -> str:

@@ -65,3 +65,18 @@ class ColabPoolSummaryResponse(BaseModel):
 class ColabDirectTestRequest(BaseModel):
     label: str = Field(default="Colab Account", min_length=1)
     credentials_json: str = Field(min_length=10)
+
+
+class ColabOAuthStartResponse(BaseModel):
+    auth_url: str
+    state: str
+    redirect_uri: str
+
+
+class ColabOAuthExchangeRequest(BaseModel):
+    code: str = Field(min_length=4, description="Authorization code copied from Google's OAuth page")
+    state: str | None = Field(default=None, description="State token returned by /oauth/start")
+    label: str | None = Field(default=None, max_length=120, description="Optional account label (defaults to Google email)")
+    default_gpu: ColabGpuType = Field(default="T4")
+    priority: int = Field(default=1, ge=1, le=100)
+    is_active: bool = Field(default=True)

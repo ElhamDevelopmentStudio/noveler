@@ -195,3 +195,71 @@ async def test_colab_worker_provision_upload_and_unassign():
 
         ok = await ColabWorkerService.unassign_runtime(account, runtime["endpoint"])
         assert ok is True
+
+
+def test_colab_oauth_start_and_exchange(client):
+    headers = _auth_headers(client)
+
+    mock_token_resp = MagicMock(status_code=200)
+    mock_token_resp.json.return_value = {
+        "access_token": "ya29.oauth-access-token",
+        "refresh_token": "1//0g_oauth_refresh_token_abcd1234",
+    }
+    mock_userinfo_resp = MagicMock(status_code=200)
+    mock_userinfo_resp.json.return_value = {"email": "creator@gmail.com"}
+
+    mock_http = AsyncMock()
+    mock_http.__aenter__.return_value = mock_http
+    mock_http.__aexit__.return_value = False
+    mock_http.post.return_value = mock_token_resp
+    mock_http.get.return_value = mock_userinfo_resp
+
+    mock_verify = AsyncMock(
+        return_value={
+            "success": True,
+            "label": "creator@gmail.com",
+            "compute_units_balance": 120.5,
+            "usage_rate": 0.0,
+            "active_assignments": 0,
+            "message": "Connected! Balance: 120.50 compute units (active: 0)",
+        }
+    )
+
+    with (
+        patch(
+            "app.services.colab_account.get_colab_oauth_client_config",
+            return_value=("test-client-id.apps.googleusercontent.com", "test-client-secret"),
+        ),
+        patch("app.services.colab_account.httpx.AsyncClient", return_value=mock_http),
+        patch("app.services.colab_account.verify_colab_credentials", mock_verify),
+    ):
+        # 1. Start OAuth flow
+        start_res = client.get("/api/v1/profile/colab/oauth/start", headers=headers)
+        assert start_res.status_code == 200
+        start_data = start_res.json()["data"]
+        assert "accounts.google.com/o/oauth2/auth" in start_data["auth_url"]
+        assert "applicationdefaultauthcode.html" in start_data["auth_url"]
+        assert "token_usage=remote" in start_data["auth_url"]
+        state = start_data["state"]
+
+        # 2. Exchange authorization code (label omitted -> defaults to Google email)
+        ex_res = client.post(
+            "/api/v1/profile/colab/oauth/exchange",
+            headers=headers,
+            json={
+                "code": "4/0A_mock_auth_code",
+                "state": state,
+                "default_gpu": "L4",
+                "priority": 1,
+                "is_active": True,
+            },
+        )
+        assert ex_res.status_code == 200
+        acc = ex_res.json()["data"]
+        assert acc["label"] == "creator@gmail.com"
+        assert acc["default_gpu"] == "L4"
+        assert acc["compute_units_balance"] == 120.5
+        assert "1//0g_oauth_refresh_token_abcd1234" not in acc["credentials_masked"]
+
+        # Cleanup
+        client.delete(f"/api/v1/profile/colab/accounts/{acc['id']}", headers=headers)

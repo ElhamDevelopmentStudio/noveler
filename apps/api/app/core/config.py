@@ -112,6 +112,10 @@ class Settings(BaseSettings):
     # Hugging Face Hub Token (optional — used by Kaggle TangoFlux worker for gated VAE weights)
     HF_TOKEN: str | None = None
 
+    # Google Colab OAuth2 (Copy-Code remote flow via Google's registered Cloud SDK landing page)
+    COLAB_OAUTH_CLIENT_ID: str | None = None
+    COLAB_OAUTH_CLIENT_SECRET: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=(".env", "../../.env"),
         env_file_encoding="utf-8",

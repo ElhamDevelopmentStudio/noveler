@@ -9,10 +9,14 @@ from app.schemas.colab import (
     ColabAccountTestResponse,
     ColabAccountUpdate,
     ColabDirectTestRequest,
+    ColabOAuthExchangeRequest,
+    ColabOAuthStartResponse,
     ColabPoolSummaryResponse,
 )
 from app.services.colab_account import (
     ColabAccountService,
+    build_colab_oauth_start_url,
+    exchange_colab_oauth_code,
     mask_colab_credentials,
     verify_colab_credentials,
 )
@@ -160,4 +164,44 @@ async def test_colab_credentials_direct(
     return ApiResponse(
         data=ColabAccountTestResponse(**res),
         message=res["message"],
+    )
+
+
+@router.get("/oauth/start", response_model=ApiResponse[ColabOAuthStartResponse])
+async def start_colab_oauth(
+    current_user: UserModel = Depends(get_current_user),
+):
+    """Generate Google's official Copy-Code OAuth2 URL for connecting a Google Colab account."""
+    res = build_colab_oauth_start_url()
+    return ApiResponse(
+        data=ColabOAuthStartResponse(**res),
+        message="Open the Google authorization URL, approve access, and paste back the code.",
+    )
+
+
+@router.post("/oauth/exchange", response_model=ApiResponse[ColabAccountResponse])
+async def exchange_colab_oauth(
+    payload: ColabOAuthExchangeRequest,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Exchange a Google OAuth2 authorization code, verify Colab balance, and save the account."""
+    creds_json, google_email = await exchange_colab_oauth_code(
+        code=payload.code,
+        state=payload.state,
+    )
+    resolved_label = (payload.label or "").strip() or google_email or "Google Colab"
+    account = await ColabAccountService.create_account(
+        db=db,
+        user_id=current_user.id,
+        label=resolved_label,
+        credentials_json=creds_json,
+        default_gpu=payload.default_gpu,
+        priority=payload.priority,
+        is_active=payload.is_active,
+        verify_first=True,
+    )
+    return ApiResponse(
+        data=colab_account_to_response(account),
+        message=f"Connected Google Colab account '{account.label}' via OAuth2.",
     )
