@@ -46,9 +46,13 @@ async def sync_in_flight_kaggle_jobs():
             async with factory() as db:
                 stmt = (
                     select(ChapterModel)
-                    .where(ChapterModel.audio_job_status.in_(("generating", "queued")))
+                    .where(
+                        ChapterModel.audio_job_status == "generating",
+                        ChapterModel.audio_job_id.isnot(None),
+                    )
                     .options(selectinload(ChapterModel.segments))
-                    .limit(10)
+                    .order_by(ChapterModel.chapter_number.asc())
+                    .limit(120)
                 )
                 chapters = list((await db.execute(stmt)).scalars().all())
                 if not chapters:
@@ -57,7 +61,7 @@ async def sync_in_flight_kaggle_jobs():
                 for chapter in chapters:
                     try:
                         await ChapterService._sync_in_flight_audio(
-                            chapter, chapter.project_id, db
+                            chapter, chapter.project_id, db, check_segments=False
                         )
                     except Exception as chapter_err:
                         logger.warning(

@@ -465,6 +465,7 @@ class ChapterService:
         chapter: ChapterModel,
         project_id: str,
         db: AsyncSession,
+        check_segments: bool = True,
     ) -> bool:
         """Poll Kaggle R2 receipt bus for completed chapter or in-flight progressive segment receipts."""
         if chapter.audio_job_status != "generating" or not chapter.audio_job_id:
@@ -529,6 +530,9 @@ class ChapterService:
                 logger.warning("Could not launch background pre-caching task: %s", precache_err)
 
             return True
+
+        if not check_segments:
+            return False
 
         # Check for in-flight progressive segment receipts
         seg_receipts = await KaggleWorkerService.check_segment_receipts(
