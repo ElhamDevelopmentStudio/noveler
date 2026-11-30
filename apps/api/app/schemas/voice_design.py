@@ -123,6 +123,14 @@ class VoiceDesignRequestSchema(BaseModel):
         default=None,
         description="Optional specific Kaggle account ID to run the VoiceDesign GPU notebook on",
     )
+    colab_account_id: str | None = Field(
+        default=None,
+        description="Optional specific Google Colab account ID to run the VoiceDesign GPU script on",
+    )
+    compute_provider: str = Field(
+        default="kaggle",
+        description="GPU compute backend to dispatch to ('kaggle' or 'colab')",
+    )
     auto_build_missing_dossiers: bool = Field(
         default=True,
         description="Automatically synthesize missing character dossiers before launching Kaggle VoiceDesign",

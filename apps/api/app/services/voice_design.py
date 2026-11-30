@@ -13,11 +13,14 @@ from app.core.security import decrypt_secret
 from app.core.storage import get_s3_client
 from app.db.session import get_session_factory
 from app.models.character import CharacterModel
+from app.models.colab_account import ColabAccountModel
 from app.models.kaggle_account import KaggleAccountModel
 from app.models.project import ProjectModel
 from app.models.voice import VoiceModel
 from app.models.voice_design_job import VoiceDesignJobModel
 from app.schemas.voice_design import VoiceDesignCharacterInput, VoiceDesignRequestSchema
+from app.services.colab_account import ColabAccountService
+from app.services.colab_worker import ColabWorkerService
 from app.services.dossier import CharacterDossierService
 from app.services.voice import VoiceService
 from novelova_core.exceptions import NotFoundError, ValidationError
@@ -454,11 +457,26 @@ class VoiceDesignService:
                     except Exception as exc:
                         logger.warning("Auto-dossier fallback for '%s': %s", char.name, exc)
 
-        account = await cls._select_kaggle_account(
-            user_id=user_id,
-            db=db,
-            kaggle_account_id=payload.kaggle_account_id,
-        )
+        provider = (payload.compute_provider or "kaggle").strip().lower()
+        if provider not in ("kaggle", "colab"):
+            raise ValidationError("compute_provider must be either 'kaggle' or 'colab'")
+
+        kaggle_account: KaggleAccountModel | None = None
+        colab_account: ColabAccountModel | None = None
+        if provider == "colab":
+            colab_account = await ColabAccountService.select_available_account(
+                user_id=user_id,
+                db=db,
+                account_id=payload.colab_account_id,
+            )
+            dispatch_label = f"Colab ({colab_account.label} / {colab_account.default_gpu})"
+        else:
+            kaggle_account = await cls._select_kaggle_account(
+                user_id=user_id,
+                db=db,
+                kaggle_account_id=payload.kaggle_account_id,
+            )
+            dispatch_label = f"@{kaggle_account.username}"
 
         character_configs: list[dict[str, Any]] = []
         initial_results: list[dict[str, Any]] = []
@@ -505,7 +523,7 @@ class VoiceDesignService:
             id=job_id,
             project_id=payload.project_id,
             user_id=user_id,
-            kaggle_account_id=account.id,
+            kaggle_account_id=kaggle_account.id if kaggle_account else None,
             status="pending",
             auto_assign=payload.auto_assign,
             is_global=payload.is_global,
@@ -513,7 +531,7 @@ class VoiceDesignService:
             total_characters=len(character_configs),
             completed_characters=0,
             progress_percentage=0,
-            current_step=f"Dispatching Qwen3-TTS-12Hz-1.7B-VoiceDesign on @{account.username}...",
+            current_step=f"Dispatching Qwen3-TTS-12Hz-1.7B-VoiceDesign on {dispatch_label}...",
             target_character_ids=char_ids,
             character_configs=character_configs,
             results=initial_results,
@@ -522,14 +540,90 @@ class VoiceDesignService:
         await db.commit()
         await db.refresh(job)
 
-        # Upload manifest to R2 and push Kaggle kernel
-        await cls._dispatch_kaggle_notebook(job=job, account=account, db=db)
+        # Upload manifest to R2 and launch on selected compute provider
+        colab_endpoint: str | None = None
+        if provider == "colab" and colab_account is not None:
+            colab_endpoint = await cls._dispatch_colab_runtime(
+                job=job,
+                account=colab_account,
+                db=db,
+            )
+            monitor_account_id = colab_account.id
+        else:
+            assert kaggle_account is not None
+            await cls._dispatch_kaggle_notebook(job=job, account=kaggle_account, db=db)
+            monitor_account_id = kaggle_account.id
 
         # Spawn background monitor task
-        task = asyncio.create_task(cls._monitor_voice_design_job(job.id, account.id))
+        task = asyncio.create_task(
+            cls._monitor_voice_design_job(
+                job.id,
+                monitor_account_id,
+                compute_provider=provider,
+                colab_endpoint=colab_endpoint,
+            )
+        )
         ACTIVE_VOICE_DESIGN_TASKS[job.id] = task
         task.add_done_callback(lambda _: ACTIVE_VOICE_DESIGN_TASKS.pop(job.id, None))
         return job
+
+    @classmethod
+    async def _dispatch_colab_runtime(
+        cls,
+        job: VoiceDesignJobModel,
+        account: ColabAccountModel,
+        db: AsyncSession,
+    ) -> str | None:
+        """Upload VoiceDesign manifest to R2, provision a Colab GPU runtime, and launch the worker script."""
+        manifest = {
+            "job_id": job.id,
+            "project_id": job.project_id,
+            "model_id": QWEN_VOICE_DESIGN_MODEL_ID,
+            "characters": job.character_configs,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+
+        s3 = get_s3_client()
+        if s3 and settings.is_r2_configured:
+            s3.put_object(
+                Bucket=settings.R2_BUCKET,
+                Key=f"jobs/voice-design/{job.id}/manifest.json",
+                Body=json.dumps(manifest).encode("utf-8"),
+                ContentType="application/json",
+            )
+
+        script_code = build_voice_design_kaggle_script(
+            job_id=job.id,
+            project_id=job.project_id,
+            r2_endpoint=settings.r2_effective_endpoint,
+            r2_bucket=settings.R2_BUCKET,
+            r2_access_key=settings.R2_ACCESS_KEY_ID,
+            r2_secret_key=settings.R2_SECRET_ACCESS_KEY,
+            cache_to_dataset=False,
+            kaggle_dataset_ref=None,
+        )
+
+        runtime = await ColabWorkerService.provision_gpu_runtime(account=account)
+        endpoint = runtime["endpoint"]
+        try:
+            await ColabWorkerService.upload_and_launch_script(
+                runtime=runtime,
+                script_source=script_code,
+                remote_filename=f"novelova_voice_design_{job.id[:8]}.py",
+            )
+        except Exception:
+            await ColabWorkerService.unassign_runtime(account, endpoint)
+            raise
+
+        await ColabAccountService.mark_used(account.id, db, status="in_use")
+        job.status = "running"
+        job.current_step = (
+            f"Colab {runtime['accelerator']} GPU running ({account.label}) "
+            f"for {job.total_characters} character(s)..."
+        )
+        await db.commit()
+        await db.refresh(job)
+        return endpoint
 
     @classmethod
     async def _dispatch_kaggle_notebook(
@@ -724,8 +818,14 @@ class VoiceDesignService:
         return job
 
     @classmethod
-    async def _monitor_voice_design_job(cls, job_id: str, account_id: str) -> None:
-        """Poll R2 for Kaggle VoiceDesign receipts until completed/failed or timeout."""
+    async def _monitor_voice_design_job(
+        cls,
+        job_id: str,
+        account_id: str,
+        compute_provider: str = "kaggle",
+        colab_endpoint: str | None = None,
+    ) -> None:
+        """Poll R2 for VoiceDesign receipts until completed/failed or timeout, then release GPU."""
         factory = get_session_factory()
         receipt_key = f"jobs/voice-design/{job_id}/receipt.json"
         max_polls = 360  # up to 30 minutes at 5s interval
@@ -765,12 +865,21 @@ class VoiceDesignService:
         finally:
             try:
                 async with factory() as db:
-                    acc = await db.get(KaggleAccountModel, account_id)
-                    if acc and acc.status == "in_use":
-                        acc.status = "available"
-                        await db.commit()
+                    if compute_provider == "colab":
+                        colab_acc = await db.get(ColabAccountModel, account_id)
+                        if colab_acc:
+                            if colab_endpoint:
+                                await ColabWorkerService.unassign_runtime(colab_acc, colab_endpoint)
+                            if colab_acc.status == "in_use":
+                                colab_acc.status = "available"
+                                await db.commit()
+                    else:
+                        acc = await db.get(KaggleAccountModel, account_id)
+                        if acc and acc.status == "in_use":
+                            acc.status = "available"
+                            await db.commit()
             except Exception as exc:
-                logger.warning("Could not reset Kaggle account %s status: %s", account_id, exc)
+                logger.warning("Could not release %s account %s: %s", compute_provider, account_id, exc)
 
     @classmethod
     async def get_job(cls, job_id: str, user_id: str, db: AsyncSession) -> VoiceDesignJobModel:
