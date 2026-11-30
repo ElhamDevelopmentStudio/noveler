@@ -237,18 +237,112 @@ def apply_python_dsp_filter(wav_bytes: bytes, voice_filter_id: str, sample_rate:
         return wav_bytes
 
 
+# Exact ITU-T DTMF keypad dual-tone frequencies (Hz)
+DTMF_KEYPAD_FREQS: dict[str, tuple[float, float]] = {
+    "1": (697.0, 1209.0),
+    "2": (697.0, 1336.0),
+    "3": (697.0, 1477.0),
+    "4": (770.0, 1209.0),
+    "5": (770.0, 1336.0),
+    "6": (770.0, 1477.0),
+    "7": (852.0, 1209.0),
+    "8": (852.0, 1336.0),
+    "9": (852.0, 1477.0),
+    "0": (941.0, 1209.0),
+    "star": (941.0, 1336.0),
+    "*": (941.0, 1336.0),
+    "pound": (941.0, 1477.0),
+    "#": (941.0, 1477.0),
+    "a": (697.0, 1633.0),
+    "b": (770.0, 1633.0),
+    "c": (852.0, 1633.0),
+    "d": (941.0, 1633.0),
+}
+
+
+def _synthesize_telecom_samples(
+    name_lower: str,
+    num_samples: int,
+    volume: float,
+    sample_rate: int,
+) -> list[int] | None:
+    """Synthesize exact ITU-T DTMF keypad and US/UK telephone tones (dial, ring, busy, off-hook)."""
+    if not any(k in name_lower for k in ("dtmf", "telephone", "phone_ring", "phone ring", "phone_dial", "phone dial", "dial tone", "dial_tone", "busy signal", "busy_signal", "phone_busy", "phone busy", "offhook", "off_hook", "off-hook", "keypad")):
+        return None
+
+    is_uk = "uk" in name_lower
+    amp = 9000.0 * volume  # ~-11 dBFS so telecom tones sit cleanly under audiobook speech
+
+    def _dual_tone(freqs: tuple[float, ...], active_fn) -> list[int]:
+        scale = amp / max(1, len(freqs))
+        out: list[int] = []
+        for i in range(num_samples):
+            t = i / float(sample_rate)
+            if active_fn(t):
+                sig = sum(math.sin(2.0 * math.pi * f * t) for f in freqs)
+                out.append(max(-32768, min(32767, int(scale * sig))))
+            else:
+                out.append(0)
+        return out
+
+    # Specific DTMF key (e.g. "dtmf_5", "dtmf_star", "dtmf_pound")
+    m_key = re.search(r"dtmf[_\-\s]*(star|pound|[0-9a-d*#])\b", name_lower)
+    if m_key:
+        f1, f2 = DTMF_KEYPAD_FREQS[m_key.group(1)]
+        return _dual_tone((f1, f2), lambda _t: True)
+
+    if "offhook" in name_lower or "off_hook" in name_lower or "off-hook" in name_lower:
+        return _dual_tone((1400.0, 2060.0, 2450.0, 2600.0), lambda t: (t % 0.2) < 0.1)
+
+    if "busy" in name_lower:
+        if is_uk:
+            return _dual_tone((400.0,), lambda t: (t % 0.8) < 0.4)
+        return _dual_tone((480.0, 620.0), lambda t: (t % 1.0) < 0.5)
+
+    if "ring" in name_lower:
+        if is_uk:
+            # UK double-ring cadence: 0.4s on, 0.2s off, 0.4s on, 2.0s off (3.0s cycle)
+            return _dual_tone((400.0, 450.0), lambda t: ((t % 3.0) < 0.4) or (0.6 <= (t % 3.0) < 1.0))
+        # US ring cadence: 2.0s on, 3.0s off (5.0s cycle)
+        return _dual_tone((440.0, 480.0), lambda t: (t % 5.0) < 2.0)
+
+    if "keypad" in name_lower or ("dial" in name_lower and "tone" not in name_lower and "us_dial" not in name_lower and "uk_dial" not in name_lower):
+        # Short 3-digit DTMF dialing burst (5-5-5, 150ms tone + 100ms gap)
+        seq = [(770.0, 1336.0), (852.0, 1209.0), (697.0, 1477.0)]
+        out: list[int] = []
+        for i in range(num_samples):
+            t = i / float(sample_rate)
+            slot = int(t / 0.25)
+            pos = t % 0.25
+            if pos < 0.15:
+                f1, f2 = seq[slot % len(seq)]
+                sig = 0.5 * (math.sin(2.0 * math.pi * f1 * t) + math.sin(2.0 * math.pi * f2 * t))
+                out.append(max(-32768, min(32767, int(amp * sig))))
+            else:
+                out.append(0)
+        return out
+
+    # Default telecom cue: US or UK dial tone
+    if is_uk:
+        return _dual_tone((350.0,), lambda _t: True)
+    return _dual_tone((350.0, 440.0), lambda _t: True)
+
+
 def generate_synthesized_foley_wav(
     cue_name: str,
     duration_ms: int = 700,
     volume: float = 1.0,
     sample_rate: int = 24000,
 ) -> bytes:
-    """Synthesize an authentic acoustic foley waveform (boom, clank, sigh, chime) for testing & dev offline."""
+    """Synthesize an authentic acoustic foley waveform (boom, clank, sigh, DTMF/phone) for testing & dev offline."""
     num_samples = int(sample_rate * (duration_ms / 1000.0))
     samples = []
     name_lower = cue_name.lower()
 
-    if any(k in name_lower for k in ("boom", "blast", "explosion", "cannon", "thud")):
+    telecom_samples = _synthesize_telecom_samples(name_lower, num_samples, volume, sample_rate)
+    if telecom_samples is not None:
+        samples = telecom_samples
+    elif any(k in name_lower for k in ("boom", "blast", "explosion", "cannon", "thud")):
         # Low frequency resonant exponential decay thump (45Hz -> 20Hz)
         for i in range(num_samples):
             t = i / float(sample_rate)

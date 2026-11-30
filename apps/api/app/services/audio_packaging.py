@@ -160,9 +160,12 @@ class AudioPackagingService:
         author: str | None = None,
         genre: str | None = None,
         thumbnail_bytes: bytes | None = None,
+        quality: Literal["standard", "studio_44k"] = "standard",
     ) -> bytes:
         """
-        Transcode raw audio (WAV, M4A, etc.) to 192kbps MP3 and inject ID3v2.3 tags with embedded cover art.
+        Transcode raw audio (WAV, M4A, etc.) to MP3 and inject ID3v2.3 tags with embedded cover art.
+        - `standard`: crisp 96kbps mono @ 24kHz (fast & compact)
+        - `studio_44k`: ACX/Audible-compliant 192kbps mono @ 44.1kHz (#13 Studio Mastering tier)
         """
         ffmpeg_bin = cls._find_ffmpeg_binary()
 
@@ -171,7 +174,8 @@ class AudioPackagingService:
             output_file = Path(tmp_dir) / "output.mp3"
             input_file.write_bytes(audio_bytes)
 
-            # Transcode with FFmpeg to crisp 96kbps mono speech MP3 at 24kHz (halves size & transcode time vs 192k stereo)
+            target_ar = "44100" if quality == "studio_44k" else "24000"
+            target_br = "192k" if quality == "studio_44k" else "96k"
             cmd = [
                 ffmpeg_bin,
                 "-y",
@@ -179,11 +183,11 @@ class AudioPackagingService:
                 str(input_file),
                 "-vn",
                 "-ar",
-                "24000",
+                target_ar,
                 "-ac",
                 "1",
                 "-b:a",
-                "96k",
+                target_br,
                 "-f",
                 "mp3",
                 str(output_file),
