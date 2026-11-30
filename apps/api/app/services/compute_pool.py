@@ -578,9 +578,9 @@ async def check_kaggle_kernel_status(
 
         with kaggle_authenticated_api(account.username, raw_key) as api:
             res = api.kernels_status(kernel_ref)
-            if isinstance(res, dict):
-                return str(res.get("status") or "").strip().lower()
-            return str(getattr(res, "status", "") or "").strip().lower()
+            raw_status = res.get("status") if isinstance(res, dict) else getattr(res, "status", "")
+            status_str = getattr(raw_status, "name", None) or str(raw_status or "")
+            return status_str.rsplit(".", 1)[-1].strip().lower()
 
     try:
         return await asyncio.to_thread(_sync_status)
