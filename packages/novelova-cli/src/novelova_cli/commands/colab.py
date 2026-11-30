@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import time
+import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -170,6 +171,61 @@ def add_account(
             )
     except NovelovaCliError as e:
         print_error(f"Failed to add Colab account: {e.message}", is_json=json_output)
+        raise typer.Exit(1)
+
+
+@app.command("login")
+def oauth_login(
+    label: str = typer.Option(
+        None, "--label", "-l", help="Optional label (defaults to your Google email)"
+    ),
+    gpu: str = typer.Option("T4", "--gpu", "-g", help="Default GPU accelerator (T4, L4, A100, H100)"),
+    priority: int = typer.Option(1, "--priority", "-p", help="Dispatch priority (1 = highest)"),
+    no_browser: bool = typer.Option(False, "--no-browser", help="Print OAuth URL instead of opening browser"),
+    json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
+) -> None:
+    """Connect a Google Colab account to your Novelova server pool via Google OAuth2."""
+    client = NovelovaClient()
+    try:
+        start_res = client.get("/profile/colab/oauth/start")
+        auth_url = start_res.get("auth_url")
+        state = start_res.get("state")
+        if not auth_url:
+            print_error("Server did not return an OAuth authorization URL.", is_json=json_output)
+            raise typer.Exit(1)
+
+        if not no_browser:
+            webbrowser.open(auth_url)
+
+        typer.echo("\nOpen this URL in your browser to authorize Google Colab:\n")
+        typer.echo(f"  {auth_url}\n")
+        code = Prompt.ask("Paste the authorization code shown by Google").strip()
+        if not code:
+            print_error("Authorization code cannot be empty.", is_json=json_output)
+            raise typer.Exit(1)
+
+        payload: dict[str, Any] = {
+            "code": code,
+            "state": state,
+            "default_gpu": gpu.strip().upper(),
+            "priority": priority,
+            "is_active": True,
+        }
+        if label:
+            payload["label"] = label.strip()
+
+        res = client.post("/profile/colab/oauth/exchange", json_data=payload)
+        if json_output:
+            output_result(res, is_json=True)
+        else:
+            bal = res.get("compute_units_balance")
+            bal_note = f" | Balance: {bal:.2f} CU" if isinstance(bal, (int, float)) else ""
+            print_success(
+                f"Connected Google Colab account '{res.get('label')}' ({res.get('default_gpu')}, "
+                f"ID: {res.get('id')}{bal_note})."
+            )
+    except NovelovaCliError as e:
+        print_error(f"Google Colab OAuth login failed: {e.message}", is_json=json_output)
         raise typer.Exit(1)
 
 
