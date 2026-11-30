@@ -301,3 +301,106 @@ async def test_mid_job_failover_priority_and_complete_exhaustion():
         ]:
             acc = await db.get(model_cls, acc_id)
             assert acc.status == "exhausted"
+
+
+@pytest.mark.asyncio
+async def test_kaggle_queue_5min_watchdog_cancels_and_repushes():
+    """Verify a Kaggle lane stuck in 'queued' > 5 minutes is cancelled and re-pushed with a fresh job_id."""
+    from datetime import UTC, datetime, timedelta
+
+    factory = db_session.get_session_factory()
+    async with factory() as db:
+        user = (await db.execute(select(UserModel).limit(1))).scalar_one()
+        proj_id = str(uuid.uuid4())
+        project = ProjectModel(id=proj_id, user_id=user.id, title="Queue Watchdog Book")
+        db.add(project)
+
+        k1 = KaggleAccountModel(
+            id=str(uuid.uuid4()),
+            user_id=user.id,
+            username=f"kq_{proj_id[:6]}",
+            encrypted_key=encrypt_secret("KGAT_real_key_queue"),
+            priority=1,
+            is_active=True,
+            status="in_use",
+        )
+        db.add(k1)
+
+        old_job_id = str(uuid.uuid4())
+        ch1 = ChapterModel(
+            id=str(uuid.uuid4()),
+            project_id=proj_id,
+            chapter_number=1,
+            title="Queued Ch 1",
+            status="in_production",
+            audio_job_status="generating",
+            audio_job_id=old_job_id,
+            audio_account_used=k1.username,
+        )
+        db.add(ch1)
+        db.add(
+            ScriptSegmentModel(
+                id=str(uuid.uuid4()),
+                chapter_id=ch1.id,
+                order_index=0,
+                text="Stuck in Kaggle queue.",
+                audio_status="queued",
+            )
+        )
+        await db.commit()
+
+    lanes = build_unified_lanes([k1], [])
+    state = BatchCoordinatorState(
+        project_id=proj_id,
+        user_id=user.id,
+        allow_dev_offline=False,
+        preferred_tts_model=None,
+        cache_to_dataset=False,
+        all_target_chapter_ids=[ch1.id],
+        overflow_chapter_ids=[],
+        active_lanes={
+            old_job_id: ActiveLaneTrack(
+                job_id=old_job_id,
+                lane=lanes[0],
+                chapter_ids=[ch1.id],
+                kernel_ref=f"{k1.username}/noveler-session-{old_job_id[:8]}",
+                dispatched_at=datetime.now(UTC) - timedelta(minutes=6),
+                repush_count=0,
+            )
+        },
+    )
+
+    repushed_calls: list[dict] = []
+
+    async def fake_dispatch(**kwargs):
+        new_jid = kwargs["job_id"]
+        repushed_calls.append({"job_id": new_jid, "lane": kwargs["lane"].label})
+        # Mark chapter complete immediately after re-push so coordinator exits cleanly
+        async with factory() as db2:
+            c = await db2.get(ChapterModel, ch1.id)
+            c.audio_job_status = "complete"
+            await db2.commit()
+        return {
+            "job_id": new_jid,
+            "provider": "kaggle",
+            "colab_endpoint": None,
+            "kernel_ref": f"{k1.username}/noveler-session-{new_jid[:8]}",
+        }
+
+    cancel_mock = AsyncMock(return_value=True)
+    with (
+        patch("app.services.compute_pool.check_kaggle_kernel_status", AsyncMock(return_value="queued")),
+        patch("app.services.kaggle_worker.KaggleWorkerService.cancel_job", cancel_mock),
+        patch("app.services.compute_pool.dispatch_single_lane", side_effect=fake_dispatch),
+    ):
+        await run_batch_coordinator(state, poll_interval=0.01)
+
+    # Old job was cancelled and re-pushed once with a brand new job_id
+    cancel_mock.assert_awaited_once_with(old_job_id)
+    assert len(repushed_calls) == 1
+    assert repushed_calls[0]["job_id"] != old_job_id
+
+    async with factory() as db:
+        db_ch = await db.get(ChapterModel, ch1.id)
+        assert db_ch.audio_job_id == repushed_calls[0]["job_id"]
+        assert db_ch.audio_job_status == "complete"

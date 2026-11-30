@@ -2227,6 +2227,7 @@ class ChapterService:
                 lane=lane,
                 chapter_ids=[c.id for c in lane_chapters],
                 colab_endpoint=dispatch_res.get("colab_endpoint"),
+                kernel_ref=dispatch_res.get("kernel_ref"),
             )
 
             lanes_info.append(

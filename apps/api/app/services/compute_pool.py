@@ -25,6 +25,8 @@ logger = setup_logger("novelova.compute_pool")
 
 MAX_LANES_PER_ACCOUNT = 2
 MAX_CHAPTERS_PER_LANE = 10
+KAGGLE_QUEUE_TIMEOUT_SECONDS = 300.0  # 5 minutes
+MAX_KAGGLE_QUEUE_REPUSHES = 2
 
 _QUOTA_ERROR_KEYWORDS = (
     "quota",
@@ -90,6 +92,10 @@ class ActiveLaneTrack:
     lane: ComputeLaneSlot
     chapter_ids: list[str]
     colab_endpoint: str | None = None
+    kernel_ref: str | None = None
+    dispatched_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    repush_count: int = 0
+    last_queue_check_at: datetime | None = None
 
 
 @dataclass
@@ -376,6 +382,7 @@ async def dispatch_single_lane(
             "job_id": res.get("job_id") or job_id,
             "provider": "kaggle",
             "colab_endpoint": None,
+            "kernel_ref": res.get("kernel_ref"),
         }
 
     # Provider == "colab": server-side Colab GPU runtime dispatch using the same R2 protocol
@@ -543,16 +550,49 @@ async def handle_complete_quota_exhaustion(
     return msg
 
 
-async def run_batch_coordinator(state: BatchCoordinatorState, poll_interval: float = 5.0) -> None:
+async def check_kaggle_kernel_status(
+    account: KaggleAccountModel,
+    kernel_ref: str,
+) -> str:
+    """Query Kaggle API for a pushed kernel's status (e.g. 'queued', 'running', 'complete', 'error')."""
+    raw_key = decrypt_secret(account.encrypted_key)
+    if raw_key.startswith("KGAT_testdummy") or "dummy" in raw_key.lower():
+        return "running"
+
+    def _sync_status() -> str:
+        from app.core.kaggle_auth import kaggle_authenticated_api
+
+        with kaggle_authenticated_api(account.username, raw_key) as api:
+            res = api.kernels_status(kernel_ref)
+            if isinstance(res, dict):
+                return str(res.get("status") or "").strip().lower()
+            return str(getattr(res, "status", "") or "").strip().lower()
+
+    try:
+        return await asyncio.to_thread(_sync_status)
+    except Exception as exc:
+        logger.debug("Kaggle kernels_status check warning for %s: %s", kernel_ref, exc)
+        return ""
+
+
+async def run_batch_coordinator(
+    state: BatchCoordinatorState,
+    poll_interval: float = 5.0,
+    queue_timeout_seconds: float = KAGGLE_QUEUE_TIMEOUT_SECONDS,
+) -> None:
     """
     Background coordinator that:
       1. Monitors active Kaggle & Colab lanes.
-      2. Always unassigns finished/failed Colab runtimes so compute units never leak.
-      3. Automatically reassigns unfinished chapters when an account exhausts its quota
+      2. Detects Kaggle lanes stuck in `queued` for > 5 minutes, cancels them, and re-pushes
+         with a fresh job_id (up to MAX_KAGGLE_QUEUE_REPUSHES, then fails over to next account).
+      3. Always unassigns finished/failed Colab runtimes so compute units never leak.
+      4. Automatically reassigns unfinished chapters when an account exhausts its quota
          (Kaggle 1 -> Kaggle 2 -> Colab 1 -> Colab 2), respecting MAX_CHAPTERS_PER_LANE=10.
-      4. Dispatches queued overflow waves (for > 10*num_lanes chapters) as lanes free up.
-      5. Halts cleanly with `ALL_QUOTAS_EXHAUSTED` + remaining chapter count if all accounts exhaust.
+      5. Dispatches queued overflow waves (for > 10*num_lanes chapters) as lanes free up.
+      6. Halts cleanly with `ALL_QUOTAS_EXHAUSTED` + remaining chapter count if all accounts exhaust.
     """
+    from app.services.kaggle_worker import KaggleWorkerService
+
     factory = get_session_factory()
     try:
         while not state.cancelled and (state.active_lanes or state.overflow_chapter_ids):
@@ -563,6 +603,8 @@ async def run_batch_coordinator(state: BatchCoordinatorState, poll_interval: flo
             async with factory() as db:
                 finished_job_ids: list[str] = []
                 requeue_chapter_ids: list[str] = []
+                repushed_lanes: list[tuple[str, ActiveLaneTrack]] = []
+                now = datetime.now(UTC)
 
                 for job_id, track in list(state.active_lanes.items()):
                     ch_rows = list(
@@ -577,7 +619,124 @@ async def run_batch_coordinator(state: BatchCoordinatorState, poll_interval: flo
                         ).all()
                     )
                     still_running = any(r[1] in ("generating", "queued") for r in ch_rows)
+                    completed_in_lane = sum(1 for r in ch_rows if r[1] == "complete")
+
                     if still_running:
+                        # 5-minute Kaggle queue watchdog: if stuck in `queued` with 0 completed chapters,
+                        # cancel and re-push with a fresh kernel slug (or fail over after max retries).
+                        elapsed_s = (now - track.dispatched_at).total_seconds()
+                        min_recheck = min(30.0, queue_timeout_seconds)
+                        can_check = (
+                            track.last_queue_check_at is None
+                            or (now - track.last_queue_check_at).total_seconds() >= min_recheck
+                        )
+                        if (
+                            track.lane.provider == "kaggle"
+                            and track.kernel_ref
+                            and completed_in_lane == 0
+                            and elapsed_s >= queue_timeout_seconds
+                            and can_check
+                        ):
+                            track.last_queue_check_at = now
+                            k_acc = await db.get(KaggleAccountModel, track.lane.account_id)
+                            if k_acc:
+                                k_status = await check_kaggle_kernel_status(k_acc, track.kernel_ref)
+                                if k_status == "queued":
+                                    logger.warning(
+                                        "Kaggle lane job %s (%s) stuck in 'queued' for %.0fs — cancelling and re-pushing (attempt %d/%d).",
+                                        job_id[:8],
+                                        track.kernel_ref,
+                                        elapsed_s,
+                                        track.repush_count + 1,
+                                        MAX_KAGGLE_QUEUE_REPUSHES,
+                                    )
+                                    await KaggleWorkerService.cancel_job(job_id)
+                                    unfinished_ids = [r[0] for r in ch_rows if r[1] != "complete"]
+
+                                    if track.repush_count < MAX_KAGGLE_QUEUE_REPUSHES and unfinished_ids:
+                                        project = await db.get(ProjectModel, state.project_id)
+                                        user_obj = (
+                                            await db.get(UserModel, state.user_id)
+                                            if state.user_id
+                                            else None
+                                        ) or UserModel(
+                                            id=state.user_id or "system",
+                                            email="",
+                                            password_hash="",
+                                            handle="",
+                                        )
+                                        repush_chapters = list(
+                                            (
+                                                await db.execute(
+                                                    select(ChapterModel)
+                                                    .where(ChapterModel.id.in_(unfinished_ids))
+                                                    .options(selectinload(ChapterModel.segments))
+                                                    .order_by(ChapterModel.chapter_number.asc())
+                                                )
+                                            )
+                                            .scalars()
+                                            .all()
+                                        )
+                                        if project and repush_chapters:
+                                            new_job_id = str(uuid.uuid4())
+                                            for ch in repush_chapters:
+                                                ch.audio_job_id = new_job_id
+                                                ch.audio_job_status = "generating"
+                                                ch.audio_job_error = None
+                                            await db.commit()
+
+                                            track.lane.account_obj = k_acc
+                                            try:
+                                                disp = await dispatch_single_lane(
+                                                    lane=track.lane,
+                                                    chapters=repush_chapters,
+                                                    project=project,
+                                                    user=user_obj,
+                                                    allow_dev_offline=state.allow_dev_offline,
+                                                    preferred_tts_model=state.preferred_tts_model,
+                                                    cache_to_dataset=state.cache_to_dataset,
+                                                    job_id=new_job_id,
+                                                )
+                                                actual_jid = disp["job_id"]
+                                                repushed_lanes.append(
+                                                    (
+                                                        job_id,
+                                                        ActiveLaneTrack(
+                                                            job_id=actual_jid,
+                                                            lane=track.lane,
+                                                            chapter_ids=[c.id for c in repush_chapters],
+                                                            colab_endpoint=None,
+                                                            kernel_ref=disp.get("kernel_ref"),
+                                                            dispatched_at=now,
+                                                            repush_count=track.repush_count + 1,
+                                                        ),
+                                                    )
+                                                )
+                                                continue
+                                            except Exception as exc:
+                                                if is_quota_exhaustion_error(exc):
+                                                    state.exhausted_account_keys.add(
+                                                        ("kaggle", k_acc.id)
+                                                    )
+                                                    await _mark_account_exhausted(
+                                                        db, "kaggle", k_acc.id
+                                                    )
+                                                    finished_job_ids.append(job_id)
+                                                    requeue_chapter_ids.extend(unfinished_ids)
+                                                    continue
+                                                logger.warning(
+                                                    "Re-push failed for %s: %s", track.kernel_ref, exc
+                                                )
+                                    else:
+                                        # Exhausted max re-push attempts on this congested Kaggle lane -> fail over
+                                        logger.warning(
+                                            "Kaggle lane %s stayed queued after %d re-push(es); failing over %d chapter(s) to next available account.",
+                                            track.kernel_ref,
+                                            MAX_KAGGLE_QUEUE_REPUSHES,
+                                            len(unfinished_ids),
+                                        )
+                                        finished_job_ids.append(job_id)
+                                        requeue_chapter_ids.extend(unfinished_ids)
                         continue
 
                     # Lane finished (completed or failed)
@@ -602,6 +761,10 @@ async def run_batch_coordinator(state: BatchCoordinatorState, poll_interval: flo
                         state.exhausted_account_keys.add((track.lane.provider, track.lane.account_id))
                         await _mark_account_exhausted(db, track.lane.provider, track.lane.account_id)
                         requeue_chapter_ids.extend(unfinished)
+
+                for old_jid, new_track in repushed_lanes:
+                    state.active_lanes.pop(old_jid, None)
+                    state.active_lanes[new_track.job_id] = new_track
 
                 for jid in finished_job_ids:
                     track = state.active_lanes.pop(jid, None)
@@ -688,6 +851,7 @@ async def run_batch_coordinator(state: BatchCoordinatorState, poll_interval: flo
                             lane=next_lane,
                             chapter_ids=[c.id for c in chapters],
                             colab_endpoint=disp.get("colab_endpoint"),
+                            kernel_ref=disp.get("kernel_ref"),
                         )
                     except Exception as exc:
                         if is_quota_exhaustion_error(exc):
