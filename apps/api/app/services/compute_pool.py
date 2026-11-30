@@ -585,6 +585,9 @@ async def check_kaggle_kernel_status(
     try:
         return await asyncio.to_thread(_sync_status)
     except Exception as exc:
+        err_l = str(exc).lower()
+        if "404" in err_l or "not found" in err_l:
+            return "not_found"
         logger.debug("Kaggle kernels_status check warning for %s: %s", kernel_ref, exc)
         return ""
 
@@ -656,7 +659,7 @@ async def run_batch_coordinator(
                             k_acc = await db.get(KaggleAccountModel, track.lane.account_id)
                             if k_acc:
                                 k_status = await check_kaggle_kernel_status(k_acc, track.kernel_ref)
-                                if k_status in ("error", "cancelled", "cancel_acknowledged", "complete"):
+                                if k_status in ("error", "cancelled", "cancel_acknowledged", "complete", "not_found"):
                                     unfinished_ids = [r[0] for r in ch_rows if r[1] != "complete"]
                                     logger.warning(
                                         "Kaggle lane job %s (%s) terminated with status '%s' (%d unfinished) — failing over to next available lane.",
