@@ -86,6 +86,28 @@ async def save_rule(
 
 
 @router.post(
+    "/projects/{project_id}/pronunciation/starter-pack",
+    response_model=ApiResponse[PronunciationRuleListResponse],
+    summary="Import curated CC0 fiction/fantasy/sci-fi pronunciation starter pack (opt-in)",
+)
+async def import_fiction_starter_pack(
+    project_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserModel = Depends(get_current_user),
+):
+    created = await PronunciationService.seed_fiction_starter_pack(project_id, db)
+    resp_rules = [PronunciationRuleResponseSchema.model_validate(r) for r in created]
+    return ApiResponse(
+        success=True,
+        data=PronunciationRuleListResponse(
+            rules=resp_rules,
+            total=len(resp_rules),
+        ),
+        message=f"Imported {len(resp_rules)} fiction starter pronunciation rules",
+    )
+
+
+@router.post(
     "/projects/{project_id}/pronunciation/extract",
     response_model=ApiResponse[PronunciationExtractResponseSchema],
     summary="Auto-extract pronunciation glossary suggestions using LLM",

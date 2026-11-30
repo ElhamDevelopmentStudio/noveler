@@ -15,6 +15,77 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = setup_logger("novelova.pronunciation")
 
+# Inline per-occurrence override syntax: e.g. "read{red}" or "tear{tare}"
+# Allows resolving English heteronyms cleanly on a single word without mutating global rules.
+INLINE_PRONUNCIATION_RE = re.compile(r"\b([A-Za-z0-9']+)\{([A-Za-z0-9 '\-]+)\}")
+_CMU_TOKEN_RE = re.compile(r"<[^|>\n]+\|[^>\n]+>")
+
+# Empirically verified Kokoro-82M mispronunciation fixes (from ScriptSpectre, CC0-1.0)
+KOKORO_PRONUNCIATION_FIXES: tuple[tuple[str, str], ...] = (
+    ("amuse", "a muse"),
+    ("cursed", "curst"),
+    ("eons", "eeons"),
+    ("prophesy", "prophesee"),
+    ("prophesies", "prophesees"),
+    ("ragged", "raggid"),
+    ("samurai", "samoorye"),
+    ("samurais", "samooryes"),
+    ("aye", "eye"),
+    ("ye", "yee"),
+)
+
+# Opt-in Fiction / Fantasy / Sci-Fi / Noir pronunciation starter pack (from ScriptSpectre, CC0-1.0).
+# Excludes ambiguous heteronyms (read/tear/wind/dove) which are best handled via inline {phonetic} overrides.
+FICTION_STARTER_PACK: tuple[tuple[str, str], ...] = (
+    ("algae", "algee"),
+    ("arboretum", "arbor'ee'tum"),
+    ("bas relief", "bah relief"),
+    ("bogeyman", "booggie man"),
+    ("bogeymen", "booggie men"),
+    ("buffet", "buffay"),
+    ("buffets", "buffays"),
+    ("charade", "shahraide"),
+    ("charades", "shahraides"),
+    ("cloche", "clohsh"),
+    ("coup", "coo"),
+    ("derringer", "derrinjer"),
+    ("derringers", "derrinjers"),
+    ("en garde", "on guard"),
+    ("en masse", "on masse"),
+    ("fillet", "fillay"),
+    ("fillets", "fillays"),
+    ("filleting", "fillaying"),
+    ("gaijin", "guyjeen"),
+    ("gnomish", "gnome'ish"),
+    ("golem", "gohlem"),
+    ("golems", "gohlems"),
+    ("gravitas", "grav'ih'tass"),
+    ("kraken", "crackin"),
+    ("macabre", "muh cob"),
+    ("manga", "monga"),
+    ("mannequin", "mannekin"),
+    ("mannequins", "mannekins"),
+    ("orichalcum", "oricalcum"),
+    ("penchant", "penshant"),
+    ("phlogiston", "flowjiston"),
+    ("plie", "plea eh"),
+    ("plies", "plea ehs"),
+    ("prophesied", "prophess eyed"),
+    ("rabid", "rabbid"),
+    ("regicide", "rejjicide"),
+    ("reneged", "ree'negged"),
+    ("rune", "roone"),
+    ("runes", "roones"),
+    ("ruse", "ruze"),
+    ("scythe", "scy'th"),
+    ("siccing", "sicking"),
+    ("tarry", "taree"),
+    ("topiary", "tope'ee'airy"),
+    ("vizier", "vizeer"),
+    ("wakizashi", "wockee'zashee"),
+    ("wakizashis", "wockee'zashees"),
+)
+
 
 class PronunciationService:
     @classmethod
@@ -158,6 +229,70 @@ class PronunciationService:
         await db.commit()
 
     @staticmethod
+    def strip_inline_overrides(text: str) -> str:
+        """Strip inline `word{phonetic}` annotations back to readable `word` for display or transcripts."""
+        if not text or "{" not in text:
+            return text
+        return INLINE_PRONUNCIATION_RE.sub(r"\1", text)
+
+    @staticmethod
+    def apply_kokoro_fixes(text: str) -> str:
+        """Apply empirically verified Kokoro-82M micro-pronunciation fixes without touching CMU tokens."""
+        if not text:
+            return text
+        protected: dict[str, str] = {}
+
+        def _protect(m: re.Match[str]) -> str:
+            key = f"__KFIX_{len(protected)}__"
+            protected[key] = m.group(0)
+            return key
+
+        out = _CMU_TOKEN_RE.sub(_protect, text)
+        for word, repl in KOKORO_PRONUNCIATION_FIXES:
+            out = re.sub(rf"\b{re.escape(word)}\b", repl, out, flags=re.IGNORECASE)
+        for key, val in protected.items():
+            out = out.replace(key, val)
+        return out
+
+    @classmethod
+    async def seed_fiction_starter_pack(
+        cls,
+        project_id: str,
+        db: AsyncSession,
+    ) -> list[PronunciationRuleModel]:
+        """
+        Opt-in helper: seed curated CC0 fiction/fantasy/sci-fi pronunciation rules into a project,
+        skipping any phrase that already has a rule in the project.
+        """
+        existing_rules = await cls.get_project_rules(project_id, db)
+        existing_phrases = {r.phrase.strip().lower() for r in existing_rules}
+
+        created: list[PronunciationRuleModel] = []
+        for phrase, replacement in FICTION_STARTER_PACK:
+            if phrase.lower() in existing_phrases:
+                continue
+            rule = PronunciationRuleModel(
+                id=str(uuid.uuid4()),
+                project_id=project_id,
+                phrase=phrase,
+                replacement=replacement,
+                match_case=False,
+                scope="project",
+                occurrences_count=0,
+                excluded_segment_ids=[],
+                is_active=True,
+            )
+            db.add(rule)
+            created.append(rule)
+            existing_phrases.add(phrase.lower())
+
+        if created:
+            await db.commit()
+            for r in created:
+                await db.refresh(r)
+        return created
+
+    @staticmethod
     def apply_rules_to_text(
         text: str,
         rules: list[PronunciationRuleModel],
@@ -165,9 +300,19 @@ class PronunciationService:
         chapter_id: str | None = None,
     ) -> str:
         """
-        Apply active pronunciation rules non-destructively in-memory for audio generation.
-        The visible manuscript text in the database remains untouched.
+        Apply inline `word{phonetic}` overrides and active pronunciation rules non-destructively
+        in-memory for audio generation. Visible manuscript text in the database remains untouched.
+
+        Ordering & safety guarantees:
+        1. Existing `<word|CMU_PHONEMES>` tokens are protected from modification.
+        2. Explicit inline `word{phonetic}` overrides are resolved first and protected from global rules.
+        3. Project/chapter rules run in deterministic priority order:
+           longest phrase first -> case-sensitive (proper nouns) before case-insensitive -> alphabetical.
+        4. Each substituted span is protected so later rules never clobber or double-substitute earlier matches.
         """
+        if not text:
+            return text
+
         from functools import lru_cache
 
         @lru_cache(maxsize=512)
@@ -175,17 +320,41 @@ class PronunciationService:
             flags = 0 if match_case else re.IGNORECASE
             return re.compile(rf"\b{re.escape(phrase)}\b", flags=flags)
 
-        result = text
-        for rule in rules:
-            if not rule.is_active:
-                continue
-            if chapter_id and rule.scope and rule.scope not in ("project", "global", chapter_id):
-                continue
-            if segment_id and segment_id in (rule.excluded_segment_ids or ()):
-                continue
+        protected: dict[str, str] = {}
 
+        def _stash(val: str) -> str:
+            key = f"__PRON_{len(protected)}__"
+            protected[key] = val
+            return key
+
+        # 1. Protect existing CMU phoneme tokens
+        result = _CMU_TOKEN_RE.sub(lambda m: _stash(m.group(0)), text)
+
+        # 2. Resolve inline per-occurrence overrides (`read{red}` -> `red`) and protect them
+        if "{" in result:
+            result = INLINE_PRONUNCIATION_RE.sub(lambda m: _stash(m.group(2)), result)
+
+        # 3. Filter and deterministically sort active rules (longest first, case-sensitive first)
+        eligible = [
+            rule
+            for rule in rules
+            if rule.is_active
+            and not (chapter_id and rule.scope and rule.scope not in ("project", "global", chapter_id))
+            and not (segment_id and segment_id in (rule.excluded_segment_ids or ()))
+            and rule.phrase
+        ]
+        eligible.sort(
+            key=lambda r: (-len(r.phrase), not bool(r.match_case), r.phrase.lower()),
+        )
+
+        # 4. Apply each rule while protecting its replacement from downstream clobbering
+        for rule in eligible:
             pattern = _compile_rule_pattern(rule.phrase, bool(rule.match_case))
             replacement = rule.replacement
-            result = pattern.sub(lambda _, r=replacement: r, result)
+            result = pattern.sub(lambda _, r=replacement: _stash(r), result)
+
+        # 5. Restore all protected spans
+        for key, val in protected.items():
+            result = result.replace(key, val)
 
         return result
