@@ -319,7 +319,7 @@ async def probe_available_compute_accounts(
 
         try:
             raw_json = decrypt_secret(acc.encrypted_credentials)
-            probe = await verify_colab_credentials(raw_json, label=acc.label)
+            probe = await verify_colab_credentials(label=acc.label, raw_json=raw_json)
             if not probe.get("success"):
                 if is_quota_exhaustion_error(probe.get("message")):
                     acc.status = "exhausted"
