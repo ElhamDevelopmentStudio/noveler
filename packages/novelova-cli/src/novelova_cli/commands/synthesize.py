@@ -205,7 +205,7 @@ def verify_file_md5_and_size(file_path: Path, expected_size: int | None = None, 
 def synthesize(
     project_id: str = typer.Argument(None, help="Target project ID (omitted = active project)"),
     chapters: str = typer.Option(None, "--chapters", "-c", help="Chapter numbers to synthesize (e.g. '1..100', '1,2,5-10')"),
-    model: str = typer.Option("cosyvoice-3", "--model", "-m", help="TTS synthesis model (cosyvoice-3, indextts-2.5, chatterbox-turbo, kokoro-82m)"),
+    model: str = typer.Option("qwen3-tts", "--model", "-m", help="TTS synthesis model (qwen3-tts, cosyvoice-3, indextts-2.5, chatterbox-turbo, kokoro-82m)"),
     backend: str = typer.Option("kaggle", "--backend", help="GPU execution backend: 'kaggle', 'colab', or 'hybrid' (Kaggle + Colab Pro in parallel)"),
     colab_gpu: str = typer.Option("T4", "--colab-gpu", help="Google Colab Pro GPU type (T4, L4, A100)"),
     colab_profiles: str = typer.Option("default", "--colab-profiles", help="Comma-separated Colab Pro profiles (e.g. 'default,acct2')"),

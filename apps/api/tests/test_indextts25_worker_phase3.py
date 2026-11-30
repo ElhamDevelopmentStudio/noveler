@@ -146,3 +146,29 @@ def test_build_kaggle_worker_script_for_cosyvoice3_compiles_and_includes_debump(
         preferred_tts_model = "cosyvoice-3"
 
     assert KaggleWorkerService.get_user_tts_model(_UserCV()) == "cosyvoice-3"
+
+
+def test_build_kaggle_worker_script_for_qwen3tts_compiles_and_resolves_default():
+    script = build_kaggle_worker_script(
+        job_id="job-q3",
+        project_id="proj-ss",
+        tts_model="qwen3-tts",
+        r2_endpoint="https://r2.example.com",
+        r2_bucket="novelova",
+        r2_access_key="ak",
+        r2_secret_key="sk",
+    )
+    compile(script, "<kaggle_worker_qwen3tts>", "exec")
+    assert "Qwen/Qwen3-TTS-12Hz-1.7B-Base" in script
+    assert "qwen3_tts_model.generate_voice_clone" in script
+    assert "create_voice_clone_prompt" in script
+    assert "_clean_and_level_audio" in script
+
+    class _UserQ3:
+        preferred_tts_model = "qwen3-tts"
+
+    class _UserDefault:
+        preferred_tts_model = None
+
+    assert KaggleWorkerService.get_user_tts_model(_UserQ3()) == "qwen3-tts"
+    assert KaggleWorkerService.get_user_tts_model(_UserDefault()) == "qwen3-tts"

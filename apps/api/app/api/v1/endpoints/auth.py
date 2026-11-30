@@ -45,7 +45,7 @@ def user_to_response(user: UserModel) -> UserResponse:
         social=user.social,
         avatar_attachment_id=user.avatar_attachment_id,
         avatar_url=avatar_url,
-        preferred_tts_model=getattr(user, "preferred_tts_model", "chatterbox-turbo") or "chatterbox-turbo",
+        preferred_tts_model=getattr(user, "preferred_tts_model", "qwen3-tts") or "qwen3-tts",
         preferences=dict(getattr(user, "preferences", None) or {}),
         created_at=user.created_at,
         updated_at=user.updated_at,

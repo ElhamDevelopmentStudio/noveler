@@ -14,7 +14,7 @@ class UserResponse(BaseSchema):
     social: str | None = None
     avatar_attachment_id: str | None = None
     avatar_url: str | None = None
-    preferred_tts_model: str = "chatterbox-turbo"
+    preferred_tts_model: str = "qwen3-tts"
     preferences: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime

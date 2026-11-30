@@ -109,7 +109,7 @@ export function GenerateAudioDialog({
 
   // Model & compute options
   const [selectedModel, setSelectedModel] = useState<string>(
-    user?.preferred_tts_model || TTS_MODELS[0]?.id || "cosyvoice-3",
+    user?.preferred_tts_model || TTS_MODELS[0]?.id || "qwen3-tts",
   );
   const [cacheToDataset, setCacheToDataset] = useState<boolean>(true);
   const [allowDevOffline, setAllowDevOffline] = useState<boolean>(false);

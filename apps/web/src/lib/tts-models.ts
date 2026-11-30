@@ -11,15 +11,26 @@ export interface TTSModelOption {
 
 const CORE_TTS_MODELS: TTSModelOption[] = [
   {
+    id: "qwen3-tts",
+    name: "Qwen3-TTS 1.7B Base",
+    badge: "Recommended Default",
+    description:
+      "High-fidelity 24 kHz zero-shot voice cloning (Qwen3-TTS-12Hz-1.7B-Base) with crisp English pronunciation, natural prosody, and uniform studio loudness.",
+    vram: "9.5 GB VRAM",
+    size: "4.6 GB",
+    isCloning: true,
+    highlight: "Default Studio Engine",
+  },
+  {
     id: "cosyvoice-3",
     name: "Fun-CosyVoice 3.0 Studio",
-    badge: "Recommended Audiobook",
+    badge: "Instruction-Guided",
     description:
       "Instruction-guided zero-shot voice cloning (24 kHz) with crisp English pronunciation, per-line style/tone control, matched pacing, and uniform studio loudness.",
     vram: "4.5 GB VRAM",
     size: "4.2 GB",
     isCloning: true,
-    highlight: "Best Overall Audiobook",
+    highlight: "Style & Tone Direction",
   },
   {
     id: "indextts-2.5",

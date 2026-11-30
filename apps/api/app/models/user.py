@@ -44,7 +44,7 @@ class UserModel(Base):
     # Developer / External Model Hub Credentials (Encrypted at rest)
     hf_token_encrypted: Mapped[str | None] = mapped_column(String(512), nullable=True)
     # Stage C Audio Model Configuration & Synced Studio Preferences
-    preferred_tts_model: Mapped[str] = mapped_column(String(50), default="chatterbox-turbo", nullable=False)
+    preferred_tts_model: Mapped[str] = mapped_column(String(50), default="qwen3-tts", nullable=False)
     preferences: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)
 
     api_tokens: Mapped[list["ApiTokenModel"]] = relationship(

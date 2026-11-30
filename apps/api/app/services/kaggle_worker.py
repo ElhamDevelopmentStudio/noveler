@@ -729,7 +729,44 @@ if "{tts_model}" == "cosyvoice-3":
         print("Fun-CosyVoice 3.0 load error:", e)
         raise RuntimeError(f"FATAL: Fun-CosyVoice 3.0 failed to initialize on worker: {{e}}")
 
-if "{tts_model}" not in ("chatterbox-turbo", "chatterbox", "indextts-2.5", "cosyvoice-3"):
+qwen3_tts_model = None
+qwen3_ref_texts_by_path = {{}}
+qwen3_voice_prompts = {{}}
+if "{tts_model}" == "qwen3-tts":
+    print("Initializing Qwen3-TTS 1.7B Base voice cloning engine (24 kHz)...")
+    os.environ["USE_TF"] = "0"
+    os.environ["USE_FLAX"] = "0"
+    os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
+    os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-q", "-U", "qwen-tts", "soundfile", "openai-whisper", "inflect"],
+            check=False,
+        )
+        import torch
+        from qwen_tts import Qwen3TTSModel
+        _q3_dtype = torch.float16
+        if torch.cuda.is_available():
+            _q3_major, _ = torch.cuda.get_device_capability(0)
+            if _q3_major >= 8:
+                _q3_dtype = torch.bfloat16
+        _q3_model_id = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+        for _cand in ("/kaggle/input/novelova-qwen3tts", "/kaggle/input/noveler-models/qwen3tts"):
+            if os.path.exists(os.path.join(_cand, "config.json")):
+                _q3_model_id = _cand
+                break
+        t_q3 = time.time()
+        qwen3_tts_model = Qwen3TTSModel.from_pretrained(
+            _q3_model_id,
+            device_map="cuda:0" if torch.cuda.is_available() else "cpu",
+            dtype=_q3_dtype,
+        )
+        print(f"Qwen3-TTS 1.7B Base ({{_q3_dtype}}) resident in VRAM in {{time.time() - t_q3:.2f}}s")
+    except Exception as e:
+        print("Qwen3-TTS 1.7B Base load error:", e)
+        raise RuntimeError(f"FATAL: Qwen3-TTS 1.7B Base failed to initialize on worker: {{e}}")
+
+if "{tts_model}" not in ("chatterbox-turbo", "chatterbox", "indextts-2.5", "cosyvoice-3", "qwen3-tts"):
     try:
         from kokoro_onnx import Kokoro
         import onnxruntime as ort
@@ -940,7 +977,7 @@ def _fetch_voice_asset(item):
                 tiled = np.tile(data, (repeat_count,) if data.ndim == 1 else (repeat_count, 1))
                 data = tiled
                 print(f"Padded reference sample '{{v_info.get('name', v_id)}}' from {{dur:.1f}}s to {{len(tiled)/float(sr):.1f}}s")
-            if "{tts_model}" == "cosyvoice-3":
+            if "{tts_model}" in ("cosyvoice-3", "qwen3-tts"):
                 try:
                     data = _clean_and_level_audio(data, sr, target_dbfs=-20.0, hp_hz=95.0, debump=False)
                 except Exception as cln_e:
@@ -957,6 +994,33 @@ if custom_voices_manifest:
         for res in dl_pool.map(_fetch_voice_asset, custom_voices_manifest.items()):
             if res:
                 local_voice_files[res[0]] = res[1]
+
+# Auto-transcribe any reference voice missing reference_text once on CPU for Qwen3-TTS Base
+if qwen3_tts_model and local_voice_files:
+    _missing_q3_refs = []
+    for _vid, _vpath in local_voice_files.items():
+        _vinfo = custom_voices_manifest.get(_vid, {{}})
+        _rtxt = (_vinfo.get("reference_text") or "").strip()
+        if _rtxt:
+            qwen3_ref_texts_by_path[_vpath] = _rtxt
+        else:
+            _missing_q3_refs.append((_vid, _vpath, _vinfo.get("name", _vid)))
+    if _missing_q3_refs:
+        print(f"Auto-transcribing {{len(_missing_q3_refs)}} reference voice(s) with Whisper base.en (CPU) for Qwen3-TTS...")
+        try:
+            import whisper as _q3_whisper
+            _q3_wh_model = _q3_whisper.load_model("base.en", device="cpu")
+            for _vid, _vpath, _vname in _missing_q3_refs:
+                try:
+                    _wres = _q3_wh_model.transcribe(_vpath, fp16=False, language="en")
+                    _rtxt = (_wres.get("text") or "").strip()
+                    qwen3_ref_texts_by_path[_vpath] = _rtxt
+                    print(f"Qwen3-TTS ref transcript [{{_vname}}]: {{_rtxt[:90]}}")
+                except Exception as _we:
+                    print(f"Qwen3-TTS ref transcribe notice for {{_vname}}:", _we)
+            del _q3_wh_model
+        except Exception as _wh_init_err:
+            print("Qwen3-TTS Whisper CPU fallback notice:", _wh_init_err)
 
 # Optional #7: Reference Voice Reverb Removal via Kanade / MioCodec Resynthesis (runs once per ref, unloaded before TTS)
 if manifest.get("clean_reference_voices") and local_voice_files:
@@ -2000,6 +2064,89 @@ for ch in chapters:
             except Exception as cv_err:
                 print(f"CosyVoice 3 take notice for seg {{seg_id}}:", cv_err)
 
+        # 0.65 Qwen3-TTS 1.7B Base (24 kHz zero-shot voice cloning + cached voice prompt + 90Hz HPF + -20dBFS leveling + edge de-bumper)
+        if not seg_frames and qwen3_tts_model and clean_text:
+            try:
+                import numpy as np
+                ct_q3 = _sanitize_indextts_text(clean_text).replace("[", "").replace("]", "")
+                if ct_q3 and not is_deterministic_silence(ct_q3):
+                    rp_q3 = _resolve_seg_ref_path(seg)
+                    if rp_q3 and os.path.exists(rp_q3):
+                        rt_q3 = (qwen3_ref_texts_by_path.get(rp_q3) or "").strip()
+                        _q3_prompt = qwen3_voice_prompts.get(rp_q3)
+                        if _q3_prompt is None and hasattr(qwen3_tts_model, "create_voice_clone_prompt"):
+                            try:
+                                if rt_q3:
+                                    _q3_prompt = qwen3_tts_model.create_voice_clone_prompt(
+                                        ref_audio=rp_q3,
+                                        ref_text=rt_q3,
+                                    )
+                                else:
+                                    _q3_prompt = qwen3_tts_model.create_voice_clone_prompt(
+                                        ref_audio=rp_q3,
+                                        x_vector_only_mode=True,
+                                    )
+                                qwen3_voice_prompts[rp_q3] = _q3_prompt
+                            except Exception as _pr_err:
+                                print("Qwen3-TTS prompt cache notice:", _pr_err)
+                                _q3_prompt = None
+
+                        _q3_text_chunks = _split_tts_chunks(ct_q3, max_chars=320)
+                        _q3_audio_chunks = []
+                        _q3_sr = sample_rate
+                        with torch.inference_mode():
+                            for _q3_chunk in _q3_text_chunks:
+                                if not _q3_chunk.strip():
+                                    continue
+                                if _q3_prompt is not None:
+                                    _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                        text=_q3_chunk,
+                                        language="English",
+                                        voice_clone_prompt=_q3_prompt,
+                                    )
+                                elif rt_q3:
+                                    _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                        text=_q3_chunk,
+                                        language="English",
+                                        ref_audio=rp_q3,
+                                        ref_text=rt_q3,
+                                    )
+                                else:
+                                    _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                        text=_q3_chunk,
+                                        language="English",
+                                        ref_audio=rp_q3,
+                                        x_vector_only_mode=True,
+                                    )
+                                if _wavs:
+                                    _w_np = np.asarray(_wavs[0], dtype=np.float32).squeeze()
+                                    if _w_np.ndim > 1:
+                                        _w_np = _w_np.mean(axis=0)
+                                    if len(_w_np) > 0:
+                                        _q3_audio_chunks.append(_w_np)
+                        if _q3_audio_chunks:
+                            if len(_q3_audio_chunks) > 1:
+                                _q3_gap = np.zeros(int(_q3_sr * 0.06), dtype=np.float32)
+                                _joined = []
+                                for _ci, _cwav in enumerate(_q3_audio_chunks):
+                                    _joined.append(_cwav)
+                                    if _ci < len(_q3_audio_chunks) - 1:
+                                        _joined.append(_q3_gap)
+                                _q3_wav = np.concatenate(_joined)
+                            else:
+                                _q3_wav = _q3_audio_chunks[0]
+                            if _q3_sr != sample_rate:
+                                import torchaudio
+                                _q3_wav = torchaudio.functional.resample(
+                                    torch.from_numpy(_q3_wav).unsqueeze(0), _q3_sr, sample_rate
+                                ).squeeze(0).numpy()
+                            _q3_wav = _clean_and_level_audio(_q3_wav, sample_rate, target_dbfs=-20.0, hp_hz=90.0, debump=True)
+                            _q3_i16 = (np.clip(_q3_wav, -1.0, 1.0) * 32767).astype(np.int16)
+                            seg_frames.extend(_q3_i16.tobytes())
+                            dur_ms = int((len(_q3_i16) / float(sample_rate)) * 1000)
+            except Exception as q3_err:
+                print(f"Qwen3-TTS take notice for seg {{seg_id}}:", q3_err)
+
         # 1. Chatterbox-Turbo Voice Cloning with In-Worker QC Defense
         if not seg_frames and chatterbox_model and clean_text:
             try:
@@ -2122,7 +2269,7 @@ for ch in chapters:
                 seg_frames = bytearray()
 
         # 2. Kokoro-82M High-Speed Neural Fallback with Distinct Character Casting
-        if not seg_frames and kokoro_model and clean_text and "{tts_model}" not in ("chatterbox-turbo", "chatterbox", "indextts-2.5", "cosyvoice-3"):
+        if not seg_frames and kokoro_model and clean_text and "{tts_model}" not in ("chatterbox-turbo", "chatterbox", "indextts-2.5", "cosyvoice-3", "qwen3-tts"):
             try:
                 import numpy as np
                 spk_lower = speaker.lower()
@@ -2543,18 +2690,22 @@ def scale_narrator_emotion_profile(
 class KaggleWorkerService:
     @staticmethod
     def get_user_tts_model(user: UserModel) -> str:
-        """Resolve the user's preferred Stage C TTS model with chatterbox-turbo as primary default."""
-        model = getattr(user, "preferred_tts_model", "chatterbox-turbo") or "chatterbox-turbo"
+        """Resolve the user's preferred Stage C TTS model with qwen3-tts as primary default."""
+        model = getattr(user, "preferred_tts_model", "qwen3-tts") or "qwen3-tts"
         clean = model.strip().lower()
+        if clean in ("qwen3-tts", "qwen3-tts-1.7b", "qwen3", "qwen-tts", "qwen"):
+            return "qwen3-tts"
         if clean in ("cosyvoice-3", "cosyvoice3", "cosyvoice", "fun-cosyvoice3"):
             return "cosyvoice-3"
         if clean in ("indextts-2.5", "indextts2.5", "indextts25", "indextts"):
             return "indextts-2.5"
+        if clean in ("chatterbox-turbo", "chatterbox"):
+            return "chatterbox-turbo"
         if clean in ("kokoro-82m", "kokoro"):
             return "kokoro-82m"
         if clean in ("system-native", "native", "local"):
             return "system-native"
-        return "chatterbox-turbo"
+        return "qwen3-tts"
 
     @classmethod
     async def create_job_manifest(

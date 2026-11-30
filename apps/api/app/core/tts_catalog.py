@@ -16,14 +16,30 @@ class TTSModelSpec:
 
 
 TTS_MODELS_CATALOG: dict[str, TTSModelSpec] = {
+    "qwen3-tts": TTSModelSpec(
+        id="qwen3-tts",
+        name="Qwen3-TTS 1.7B Base",
+        dataset_slug="novelova-qwen3tts",
+        size_mb=4600,
+        vram_mb=9500,
+        description="High-fidelity 24 kHz zero-shot voice cloning (Qwen3-TTS-12Hz-1.7B-Base) with crisp English pronunciation and expressive character fidelity. Default Studio engine.",
+        is_default=True,
+        wheels_needed=[
+            "boto3",
+            "soundfile",
+            "qwen-tts",
+            "openai-whisper",
+            "inflect",
+        ],
+    ),
     "kokoro-82m": TTSModelSpec(
         id="kokoro-82m",
         name="Kokoro-82M",
         dataset_slug="novelova-runtime-core",
         size_mb=360,
         vram_mb=1000,
-        description="Ultra-fast neural speech synthesis at ~50x real-time speed. Default Studio engine.",
-        is_default=True,
+        description="Ultra-fast neural speech synthesis at ~50x real-time speed.",
+        is_default=False,
         download_urls={
             "kokoro-v1.0.onnx": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.onnx",
             "voices-v1.0.bin": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin",
@@ -85,11 +101,13 @@ TTS_MODELS_CATALOG: dict[str, TTSModelSpec] = {
 
 
 def get_model_spec(model_id: str | None) -> TTSModelSpec:
-    """Retrieve model specification by ID or default to Kokoro-82M."""
+    """Retrieve model specification by ID or default to Qwen3-TTS 1.7B Base."""
     if not model_id:
-        return TTS_MODELS_CATALOG["kokoro-82m"]
+        return TTS_MODELS_CATALOG["qwen3-tts"]
     normalized = model_id.strip().lower()
-    return TTS_MODELS_CATALOG.get(normalized, TTS_MODELS_CATALOG["kokoro-82m"])
+    if normalized in ("qwen3-tts", "qwen3-tts-1.7b", "qwen3", "qwen-tts", "qwen"):
+        return TTS_MODELS_CATALOG["qwen3-tts"]
+    return TTS_MODELS_CATALOG.get(normalized, TTS_MODELS_CATALOG["qwen3-tts"])
 
 
 def list_supported_models() -> list[TTSModelSpec]:

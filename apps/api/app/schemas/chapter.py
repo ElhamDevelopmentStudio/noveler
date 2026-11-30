@@ -306,7 +306,7 @@ class PrepareWorkerJobSchema(BaseModel):
     )
     preferred_tts_model: str | None = Field(
         default=None,
-        description="Stage C TTS model override (cosyvoice-3, indextts-2.5, chatterbox-turbo, kokoro-82m)",
+        description="Stage C TTS model override (qwen3-tts, cosyvoice-3, indextts-2.5, chatterbox-turbo, kokoro-82m)",
     )
     worker_label: str = Field(
         default="colab-pro",

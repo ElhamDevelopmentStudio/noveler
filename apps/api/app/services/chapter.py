@@ -1517,7 +1517,7 @@ class ChapterService:
 
         user_stmt = select(UserModel).where(UserModel.id == user_id)
         user_obj = (await db.execute(user_stmt)).scalar_one_or_none()
-        chosen_model_id = payload.preferred_tts_model or (user_obj.preferred_tts_model if user_obj else "chatterbox-turbo") or "chatterbox-turbo"
+        chosen_model_id = payload.preferred_tts_model or (user_obj.preferred_tts_model if user_obj else "qwen3-tts") or "qwen3-tts"
         model_spec = get_model_spec(chosen_model_id)
 
         accounts_stmt = (
@@ -2339,7 +2339,7 @@ class ChapterService:
         tts_model = (
             payload.preferred_tts_model.strip().lower()
             if payload.preferred_tts_model
-            else (KaggleWorkerService.get_user_tts_model(user) if user else "cosyvoice-3")
+            else (KaggleWorkerService.get_user_tts_model(user) if user else "qwen3-tts")
         )
         job_id = str(uuid.uuid4())
         worker_label = (payload.worker_label or "colab-pro").strip()[:64]
