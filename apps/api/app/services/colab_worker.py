@@ -61,33 +61,71 @@ class ColabWorkerService:
             "authuser": "0",
         }
 
+        assign_data: dict[str, Any] | None = None
+        last_err: Exception | None = None
         async with httpx.AsyncClient(timeout=60.0) as client:
-            # 1. GET XSRF token
-            get_resp = await client.get(
-                assign_url,
-                params=params,
-                headers=cls._colab_headers(access_token),
-            )
-            if get_resp.status_code != 200:
-                raise ValidationError(
-                    f"Colab assign GET failed ({get_resp.status_code}): {get_resp.text[:200]}"
-                )
-            get_data = json.loads(strip_colab_xssi_prefix(get_resp.text))
-            xsrf_token = get_data.get("token")
-            if not xsrf_token:
-                raise ValidationError("Colab assign response did not include an XSRF token.")
+            for attempt in range(1, 5):
+                try:
+                    # 1. GET XSRF token
+                    get_resp = await client.get(
+                        assign_url,
+                        params=params,
+                        headers=cls._colab_headers(access_token),
+                    )
+                    if get_resp.status_code in (429, 500, 502, 503, 504) and attempt < 4:
+                        logger.warning(
+                            "Colab assign GET transient %s for '%s' (attempt %d/4); retrying...",
+                            get_resp.status_code,
+                            account.label,
+                            attempt,
+                        )
+                        await asyncio.sleep(3.0 * attempt)
+                        continue
+                    if get_resp.status_code != 200:
+                        raise ValidationError(
+                            f"Colab assign GET failed ({get_resp.status_code}): {get_resp.text[:200]}"
+                        )
+                    get_data = json.loads(strip_colab_xssi_prefix(get_resp.text))
+                    xsrf_token = get_data.get("token")
+                    if not xsrf_token:
+                        raise ValidationError("Colab assign response did not include an XSRF token.")
 
-            # 2. POST to provision runtime
-            post_resp = await client.post(
-                assign_url,
-                params=params,
-                headers=cls._colab_headers(access_token, {"X-Goog-Colab-Token": xsrf_token}),
-            )
-            if post_resp.status_code != 200:
-                raise ValidationError(
-                    f"Colab assign POST failed ({post_resp.status_code}): {post_resp.text[:250]}"
-                )
-            assign_data = json.loads(strip_colab_xssi_prefix(post_resp.text))
+                    # 2. POST to provision runtime
+                    post_resp = await client.post(
+                        assign_url,
+                        params=params,
+                        headers=cls._colab_headers(access_token, {"X-Goog-Colab-Token": xsrf_token}),
+                    )
+                    if post_resp.status_code in (429, 500, 502, 503, 504) and attempt < 4:
+                        logger.warning(
+                            "Colab assign POST transient %s for '%s' (attempt %d/4); retrying...",
+                            post_resp.status_code,
+                            account.label,
+                            attempt,
+                        )
+                        await asyncio.sleep(3.0 * attempt)
+                        continue
+                    if post_resp.status_code != 200:
+                        raise ValidationError(
+                            f"Colab assign POST failed ({post_resp.status_code}): {post_resp.text[:250]}"
+                        )
+                    assign_data = json.loads(strip_colab_xssi_prefix(post_resp.text))
+                    break
+                except httpx.RequestError as req_exc:
+                    last_err = req_exc
+                    if attempt < 4:
+                        logger.warning(
+                            "Colab assign network error for '%s' (attempt %d/4): %s; retrying...",
+                            account.label,
+                            attempt,
+                            req_exc,
+                        )
+                        await asyncio.sleep(3.0 * attempt)
+                        continue
+                    raise ValidationError(f"Colab assign network error: {req_exc}") from req_exc
+
+        if not assign_data:
+            raise ValidationError(f"Colab assign failed after retries: {last_err}")
 
         endpoint = assign_data.get("endpoint")
         proxy_info = assign_data.get("runtimeProxyInfo") or {}

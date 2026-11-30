@@ -2214,7 +2214,16 @@ class ChapterService:
                     await db.commit()
                     failed_dispatch_chapters.extend(lane_chapters)
                     continue
-                raise
+                logger.warning(
+                    "Transient lane dispatch error on %s lane %d (%s): %s — queueing %d chapter(s) for next wave.",
+                    lane.provider,
+                    lane.lane_index,
+                    lane.label,
+                    exc,
+                    len(lane_chapters),
+                )
+                failed_dispatch_chapters.extend(lane_chapters)
+                continue
 
             actual_job_id = dispatch_res.get("job_id") or job_id
             if actual_job_id != job_id:
