@@ -24,6 +24,7 @@ from sqlalchemy.orm import selectinload
 logger = setup_logger("novelova.compute_pool")
 
 MAX_LANES_PER_ACCOUNT = 2
+MAX_COLAB_LANES_PER_ACCOUNT = 1
 MAX_CHAPTERS_PER_LANE = 10
 KAGGLE_QUEUE_TIMEOUT_SECONDS = 300.0  # 5 minutes
 MAX_KAGGLE_QUEUE_REPUSHES = 2
@@ -124,10 +125,11 @@ def build_unified_lanes(
     kaggle_accounts: list[KaggleAccountModel],
     colab_accounts: list[ColabAccountModel],
     max_lanes_per_account: int = MAX_LANES_PER_ACCOUNT,
+    max_colab_lanes_per_account: int | None = None,
 ) -> list[ComputeLaneSlot]:
     """
     Build unified execution lanes in strict provider priority order:
-      Kaggle 1 (L1, L2) -> Kaggle 2 (L1, L2) -> ... -> Colab 1 (L1, L2) -> Colab 2 (L1, L2) -> ...
+      Kaggle 1 (L1, L2) -> Kaggle 2 (L1, L2) -> ... -> Colab 1 (L1..) -> Colab 2 (L1..) -> ...
     """
     ordered_accounts: list[ComputeAccountRef] = []
     for acc in kaggle_accounts:
@@ -151,10 +153,16 @@ def build_unified_lanes(
             )
         )
 
+    colab_cap = (
+        max_colab_lanes_per_account
+        if max_colab_lanes_per_account is not None
+        else max_lanes_per_account
+    )
     lanes: list[ComputeLaneSlot] = []
     lane_idx = 0
     for acc_ref in ordered_accounts:
-        for slot in range(max_lanes_per_account):
+        per_acc = colab_cap if acc_ref.provider == "colab" else max_lanes_per_account
+        for slot in range(per_acc):
             lanes.append(
                 ComputeLaneSlot(
                     lane_index=lane_idx,
@@ -497,7 +505,12 @@ async def _select_next_available_lane(
         allow_dev_offline=state.allow_dev_offline,
         exclude_keys=state.exhausted_account_keys,
     )
-    lanes = build_unified_lanes(avail_kaggle, avail_colab)
+    lanes = build_unified_lanes(
+        avail_kaggle,
+        avail_colab,
+        max_lanes_per_account=MAX_LANES_PER_ACCOUNT,
+        max_colab_lanes_per_account=MAX_COLAB_LANES_PER_ACCOUNT,
+    )
     # Count currently active lanes per (provider, account_id)
     active_counts: dict[tuple[str, str], int] = {}
     for t in state.active_lanes.values():
@@ -506,7 +519,8 @@ async def _select_next_available_lane(
 
     for lane in lanes:
         key = (lane.provider, lane.account_id)
-        if active_counts.get(key, 0) < MAX_LANES_PER_ACCOUNT:
+        cap = MAX_COLAB_LANES_PER_ACCOUNT if lane.provider == "colab" else MAX_LANES_PER_ACCOUNT
+        if active_counts.get(key, 0) < cap:
             return lane
     return None
 
@@ -865,15 +879,17 @@ async def run_batch_coordinator(
                             state.overflow_chapter_ids = batch_ids + state.overflow_chapter_ids
                             continue
                         logger.error(
-                            "Dispatch error on %s '%s': %s",
+                            "Transient dispatch error on %s '%s': %s — requeuing %d chapter(s) for retry on next poll.",
                             next_lane.provider,
                             next_lane.label,
                             exc,
+                            len(chapters),
                         )
                         for ch in chapters:
-                            ch.audio_job_status = "failed"
-                            ch.audio_job_error = str(exc)
+                            ch.audio_job_status = "queued"
+                            ch.audio_job_error = None
                         await db.commit()
+                        state.overflow_chapter_ids = batch_ids + state.overflow_chapter_ids
                         break
     except asyncio.CancelledError:
         state.cancelled = True

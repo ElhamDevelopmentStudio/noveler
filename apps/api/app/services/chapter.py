@@ -2100,6 +2100,7 @@ class ChapterService:
         # 1-2. Probe unified Kaggle + Colab compute pool in strict priority order:
         #      Kaggle 1 -> Kaggle 2 -> ... -> Colab 1 -> Colab 2 -> ...
         from app.services.compute_pool import (
+            MAX_COLAB_LANES_PER_ACCOUNT,
             ActiveLaneTrack,
             BatchCoordinatorState,
             build_unified_lanes,
@@ -2125,7 +2126,11 @@ class ChapterService:
                 "NO_KAGGLE_ACCOUNTS",
             )
 
-        unified_lanes = build_unified_lanes(available_kaggle, available_colab)
+        unified_lanes = build_unified_lanes(
+            available_kaggle,
+            available_colab,
+            max_colab_lanes_per_account=MAX_COLAB_LANES_PER_ACCOUNT,
+        )
         if not unified_lanes:
             reasons_summary = (
                 "; ".join(exhaustion_reasons)
@@ -2185,17 +2190,13 @@ class ChapterService:
         # Commit initial batch state to DB immediately so background workers never race against uncommitted state
         await db.commit()
 
-        for assignment, job_id in prepared_jobs:
-            lane = assignment.lane
-            lane_chapters = assignment.chapters
-            if (lane.provider, lane.account_id) in exhausted_keys:
-                failed_dispatch_chapters.extend(lane_chapters)
-                continue
-
-            try:
-                dispatch_res = await dispatch_single_lane(
-                    lane=lane,
-                    chapters=lane_chapters,
+        # Dispatch all Wave 1 lanes concurrently so HTTP response stays well under Cloudflare's 100s timeout
+        import asyncio as _asyncio
+        dispatch_results = await _asyncio.gather(
+            *(
+                dispatch_single_lane(
+                    lane=assignment.lane,
+                    chapters=assignment.chapters,
                     project=project,
                     user=effective_user,
                     allow_dev_offline=payload.allow_dev_offline,
@@ -2203,7 +2204,16 @@ class ChapterService:
                     cache_to_dataset=payload.cache_to_dataset,
                     job_id=job_id,
                 )
-            except Exception as exc:
+                for assignment, job_id in prepared_jobs
+            ),
+            return_exceptions=True,
+        )
+
+        for (assignment, job_id), dispatch_res in zip(prepared_jobs, dispatch_results):
+            lane = assignment.lane
+            lane_chapters = assignment.chapters
+            if isinstance(dispatch_res, Exception):
+                exc = dispatch_res
                 if is_quota_exhaustion_error(exc):
                     exhausted_keys.add((lane.provider, lane.account_id))
                     lane.account_obj.status = "exhausted"
