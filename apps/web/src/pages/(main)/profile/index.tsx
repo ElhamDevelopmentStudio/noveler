@@ -11,6 +11,7 @@ import { PreferencesTab } from "./components/preferences-tab";
 import { SecurityTab } from "./components/security-tab";
 import { TelegramTab } from "./components/telegram-tab";
 import { KaggleSettingsTab } from "./components/kaggle-settings-tab";
+import { ColabSettingsTab } from "./components/colab-settings-tab";
 import { DataExportsTab } from "./components/data-exports-tab";
 import { DeveloperSettingsTab } from "./components/developer-settings-tab";
 
@@ -37,6 +38,7 @@ export function ProfilePage() {
     "security",
     "telegram",
     "kaggle",
+    "colab",
     "exports",
     "developer",
   ];
@@ -199,6 +201,7 @@ export function ProfilePage() {
               <TabsTrigger value="preferences">Preferences</TabsTrigger>
               <TabsTrigger value="security">Security</TabsTrigger>
               <TabsTrigger value="kaggle">Kaggle GPU</TabsTrigger>
+              <TabsTrigger value="colab">Google Colab</TabsTrigger>
               <TabsTrigger value="telegram">Telegram</TabsTrigger>
               <TabsTrigger value="exports">Data &amp; Exports</TabsTrigger>
               <TabsTrigger value="developer">Developer</TabsTrigger>
@@ -219,6 +222,7 @@ export function ProfilePage() {
                   label: "Integrations",
                   items: [
                     { id: "kaggle", label: "Kaggle GPU Pool" },
+                    { id: "colab", label: "Google Colab GPU" },
                     { id: "telegram", label: "Telegram Delivery" },
                   ],
                 },
@@ -291,6 +295,10 @@ export function ProfilePage() {
 
               <TabsContent value="kaggle" className="mt-0 focus-visible:outline-hidden">
                 <KaggleSettingsTab />
+              </TabsContent>
+
+              <TabsContent value="colab" className="mt-0 focus-visible:outline-hidden">
+                <ColabSettingsTab />
               </TabsContent>
 
               <TabsContent value="exports" className="mt-0 focus-visible:outline-hidden">

@@ -315,6 +315,7 @@ export interface ChapterGenerateAudioResponse {
 
 export interface BatchAudioLane {
   lane_index: number;
+  provider?: "kaggle" | "colab" | string;
   account_username: string;
   account_id: string;
   job_id: string;
@@ -331,8 +332,12 @@ export interface BatchAudioStatusResponse {
   is_active: boolean;
   total_chapters: number;
   completed_chapters: number;
+  queued_chapters?: number;
   progress_percent: number;
   progress?: number;
+  quota_exhausted?: boolean;
+  remaining_chapters?: number;
+  error_message?: string | null;
   lanes: BatchAudioLane[];
 }
 
@@ -346,6 +351,7 @@ export interface GenerateBatchAudioDto {
 export interface GenerateBatchAudioResponse {
   project_id: string;
   total_chapters: number;
+  queued_chapters?: number;
   lanes: BatchAudioLane[];
   message: string;
 }
@@ -784,6 +790,60 @@ export interface KagglePoolSummary {
   in_use_accounts: number;
   exhausted_accounts: number;
   total_gpu_hours_available: number;
+}
+
+export type ColabGpuType = "T4" | "L4" | "A100" | "H100";
+
+export interface ColabAccount {
+  id: string;
+  label: string;
+  credentials_masked: string;
+  default_gpu: ColabGpuType;
+  priority: number;
+  is_active: boolean;
+  status: "available" | "in_use" | "exhausted" | "failed";
+  compute_units_balance?: number | null;
+  usage_rate?: number | null;
+  active_assignments: number;
+  last_used_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateColabAccountDto {
+  label: string;
+  credentials_json: string;
+  default_gpu?: ColabGpuType;
+  priority?: number;
+  is_active?: boolean;
+  verify_first?: boolean;
+}
+
+export interface UpdateColabAccountDto {
+  label?: string;
+  credentials_json?: string;
+  default_gpu?: ColabGpuType;
+  priority?: number;
+  is_active?: boolean;
+  verify_first?: boolean;
+}
+
+export interface ColabAccountTestResponse {
+  success: boolean;
+  label: string;
+  message: string;
+  compute_units_balance?: number | null;
+  usage_rate?: number | null;
+  active_assignments: number;
+}
+
+export interface ColabPoolSummary {
+  total_accounts: number;
+  active_accounts: number;
+  available_accounts: number;
+  in_use_accounts: number;
+  exhausted_accounts: number;
+  total_compute_units: number;
 }
 
 export interface Voice {
