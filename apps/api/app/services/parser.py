@@ -281,7 +281,24 @@ class ManuscriptParserService:
         if not text:
             return ""
 
-        protected_spans = [(m.start(), m.end()) for m in PROTECTED_NUMBER_RE.finditer(text)]
+        protected_spans = [
+            (m.start(), m.end()) for m in PROTECTED_NUMBER_RE.finditer(text)
+        ] + [
+            (m.start(), m.end())
+            for m in re.finditer(r"\b\d+-[A-Z]{2,}[A-Z0-9]*\b", text)
+        ]
+
+        def _number_token_to_words(token: str) -> str:
+            numeric_token = token.replace(",", "")
+            if "." in numeric_token:
+                parts = numeric_token.split(".", 1)
+                whole = _inflect_engine.number_to_words(int(parts[0]))
+                fraction = " ".join(_inflect_engine.number_to_words(int(d)) for d in parts[1])
+                return f"{whole} point {fraction}"
+            val = int(numeric_token)
+            if abs(val) > 999_999_999:
+                return token
+            return _inflect_engine.number_to_words(val)
 
         def replace_match(match: re.Match[str]) -> str:
             start = match.start()
@@ -289,19 +306,82 @@ class ManuscriptParserService:
                 return match.group(0)
 
             token = match.group(1)
-            numeric_token = token.replace(",", "")
             try:
-                if "." in numeric_token:
-                    parts = numeric_token.split(".", 1)
-                    whole = _inflect_engine.number_to_words(int(parts[0]))
-                    fraction = " ".join(_inflect_engine.number_to_words(int(d)) for d in parts[1])
-                    return f"{whole} point {fraction}"
-                val = int(numeric_token)
-                if abs(val) > 999_999_999:
-                    return token
-                return _inflect_engine.number_to_words(val)
+                return _number_token_to_words(token)
             except Exception:
                 return match.group(0)
+
+        def _recompute_protected_spans(src: str) -> list[tuple[int, int]]:
+            return [
+                (m.start(), m.end()) for m in PROTECTED_NUMBER_RE.finditer(src)
+            ] + [
+                (m.start(), m.end())
+                for m in re.finditer(r"\b\d+-[A-Z]{2,}[A-Z0-9]*\b", src)
+            ]
+
+        # Normalize `Lv. 0` / `Lv.10` -> `Level 0` / `Level 10` (strictly when followed by digits)
+        text = re.sub(r"\bLv\.?\s*(\d{1,6})\b", r"Level \1", text)
+
+        # Normalize compact LitRPG stat abbreviations ONLY on `Attributes:` lines (never in normal prose)
+        _STAT_ABBREV_MAP = {
+            "STR": "Strength",
+            "DEX": "Dexterity",
+            "END": "Endurance",
+            "INT": "Intelligence",
+            "MYS": "Mystery",
+            "CHA": "Charm",
+            "LUK": "Luck",
+        }
+
+        def _expand_attributes_line(match: re.Match[str]) -> str:
+            line = match.group(0)
+            for abbr, full in _STAT_ABBREV_MAP.items():
+                line = re.sub(rf"(?<=\d\s)\b{abbr}\b", full, line)
+            return line
+
+        text = re.sub(r"(?m)^Attributes\s*[:：][^\n]+$", _expand_attributes_line, text)
+        text = re.sub(r"(?m)^((?:Main|Sub)\s+Class\s*[:：]\s*)N\.A\.(?!\w)", r"\1None", text)
+        protected_spans = _recompute_protected_spans(text)
+
+        # Convert numeric tilde ranges (e.g. `1~2`, `3~4`) -> `one to two`, `three to four`
+        def replace_tilde_range(match: re.Match[str]) -> str:
+            start = match.start()
+            if any(p_start <= start < p_end for p_start, p_end in protected_spans):
+                return match.group(0)
+            try:
+                return f"{_number_token_to_words(match.group(1))} to {_number_token_to_words(match.group(2))}"
+            except Exception:
+                return match.group(0)
+
+        text = re.sub(r"(?<![\w])(\d{1,9}(?:\.\d+)?)\s*~\s*(\d{1,9}(?:\.\d+)?)(?![\w])", replace_tilde_range, text)
+        protected_spans = _recompute_protected_spans(text)
+
+        # Convert per-second rates (e.g. `1.1/s`, `20/s`) -> `one point one per second`
+        def replace_per_second(match: re.Match[str]) -> str:
+            start = match.start()
+            if any(p_start <= start < p_end for p_start, p_end in protected_spans):
+                return match.group(0)
+            try:
+                return f"{_number_token_to_words(match.group(1))} per second"
+            except Exception:
+                return match.group(0)
+
+        text = re.sub(r"(?<![\w/])(\d{1,9}(?:\.\d+)?)\s*/s\b", replace_per_second, text)
+        protected_spans = _recompute_protected_spans(text)
+
+        # Convert digit percentages (e.g. `10%`, `2.0%`) -> `ten percent`, `two point zero percent`
+        def replace_percent(match: re.Match[str]) -> str:
+            start = match.start()
+            if any(p_start <= start < p_end for p_start, p_end in protected_spans):
+                return match.group(0)
+            try:
+                prefix = "plus " if match.group(1) == "+" else ""
+                return f"{prefix}{_number_token_to_words(match.group(2))} percent"
+            except Exception:
+                return match.group(0)
+
+        text = re.sub(r"(?<![\w\]])(\+?)(\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.(\d+))?%", lambda m: replace_percent(m) if not m.group(3) else (f"{'plus ' if m.group(1) == '+' else ''}{_number_token_to_words(f'{m.group(2)}.{m.group(3)}')} percent"), text)
+        protected_spans = _recompute_protected_spans(text)
 
         # Convert LitRPG stat fractions (e.g. 10/10, 0/100, 14/ 30) to spoken "X out of Y"
         # while respecting protected spans (such as 3-part dates like 12/04/2024).
@@ -320,7 +400,7 @@ class ManuscriptParserService:
 
         text = re.sub(r"(?<![\w/])(\d{1,9})\s*/\s*(\d{1,9})(?![\w/])", replace_fraction, text)
         # Recompute protected spans after fraction expansion
-        protected_spans = [(m.start(), m.end()) for m in PROTECTED_NUMBER_RE.finditer(text)]
+        protected_spans = _recompute_protected_spans(text)
 
         # Convert explicit stat bonus modifiers (e.g. "+3", "+50") to "plus three", "plus fifty"
         def replace_plus(match: re.Match[str]) -> str:
@@ -336,7 +416,7 @@ class ManuscriptParserService:
                 return match.group(0)
 
         text = re.sub(r"(?<![\w\]])\+(\d{1,9})(?![\w\[])", replace_plus, text)
-        protected_spans = [(m.start(), m.end()) for m in PROTECTED_NUMBER_RE.finditer(text)]
+        protected_spans = _recompute_protected_spans(text)
 
         return UNAMBIGUOUS_NUMBER_RE.sub(replace_match, text)
 

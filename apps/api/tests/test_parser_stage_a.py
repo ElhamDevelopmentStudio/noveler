@@ -667,4 +667,30 @@ def test_footnotes_chapter_headings_and_scare_quotes_preserved():
     assert any("[1]" in s.text and s.delivery_type == "narration" for s in segs)
 
 
+def test_litrpg_tts_symbol_normalization_preserves_prose_and_model_codes():
+    sample = (
+        "Main Class: N.A.\n"
+        "Energy: 0 (Lv. 0)\n"
+        "Energy Rank: 3~4\n"
+        "Fire Rate: 1.1/s\n"
+        "Attributes: 3 STR, 3 DEX, 5 END, 4 INT, 1 MYS, 2 CHA, 1 LUK\n"
+        "[Concentration] gave him a 10% boost and +1500% affinity, progressing by 2.0%.\n"
+        "He assembled a 73-WASP pistol in 3-day silence at the END of the hall."
+    )
+    out = ManuscriptParserService.speak_unambiguous_numbers(sample)
+
+    assert "Main Class: None" in out
+    assert "Level zero" in out
+    assert "three to four" in out
+    assert "one point one per second" in out
+    assert "three Strength, three Dexterity, five Endurance, four Intelligence, one Mystery, two Charm, one Luck" in out
+    assert "ten percent" in out
+    assert "plus one thousand, five hundred percent" in out
+    assert "two point zero percent" in out
+    assert "73-WASP" in out
+    # Normal prose words like END outside Attributes: line must remain untouched
+    assert "at the END of the hall" in out
+
+
+
 
