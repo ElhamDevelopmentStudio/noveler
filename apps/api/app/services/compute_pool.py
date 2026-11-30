@@ -608,6 +608,7 @@ async def run_batch_coordinator(
     from app.services.kaggle_worker import KaggleWorkerService
 
     factory = get_session_factory()
+    gap_audit_passes = 0
     try:
         while not state.cancelled and (state.active_lanes or state.overflow_chapter_ids):
             await asyncio.sleep(poll_interval)
@@ -909,6 +910,46 @@ async def run_batch_coordinator(
                         await db.commit()
                         state.overflow_chapter_ids = batch_ids + state.overflow_chapter_ids
                         break
+
+                # Mandatory gap-audit pass: before the coordinator can exit as "complete",
+                # verify EVERY target chapter is actually `complete` in Postgres and auto-requeue any gaps.
+                if (
+                    not state.active_lanes
+                    and not state.overflow_chapter_ids
+                    and not state.cancelled
+                    and not state.quota_exhausted
+                    and state.all_target_chapter_ids
+                    and gap_audit_passes < 3
+                ):
+                    missing_rows = list(
+                        (
+                            await db.execute(
+                                select(ChapterModel)
+                                .where(
+                                    ChapterModel.id.in_(state.all_target_chapter_ids),
+                                    ChapterModel.audio_job_status != "complete",
+                                )
+                                .order_by(ChapterModel.chapter_number.asc())
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    if missing_rows:
+                        gap_audit_passes += 1
+                        missing_ids = [c.id for c in missing_rows]
+                        missing_nums = [c.chapter_number for c in missing_rows]
+                        logger.warning(
+                            "Gap audit (pass %d/3) detected %d missing chapter(s) %s — auto-requeuing for synthesis.",
+                            gap_audit_passes,
+                            len(missing_ids),
+                            missing_nums[:20],
+                        )
+                        for ch in missing_rows:
+                            ch.audio_job_status = "queued"
+                            ch.audio_job_error = None
+                        await db.commit()
+                        state.overflow_chapter_ids = missing_ids
     except asyncio.CancelledError:
         state.cancelled = True
         raise
