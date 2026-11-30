@@ -655,6 +655,18 @@ async def run_batch_coordinator(
                             k_acc = await db.get(KaggleAccountModel, track.lane.account_id)
                             if k_acc:
                                 k_status = await check_kaggle_kernel_status(k_acc, track.kernel_ref)
+                                if k_status in ("error", "cancelled", "cancel_acknowledged", "complete"):
+                                    unfinished_ids = [r[0] for r in ch_rows if r[1] != "complete"]
+                                    logger.warning(
+                                        "Kaggle lane job %s (%s) terminated with status '%s' (%d unfinished) — failing over to next available lane.",
+                                        job_id[:8],
+                                        track.kernel_ref,
+                                        k_status,
+                                        len(unfinished_ids),
+                                    )
+                                    finished_job_ids.append(job_id)
+                                    requeue_chapter_ids.extend(unfinished_ids)
+                                    continue
                                 if k_status == "queued":
                                     logger.warning(
                                         "Kaggle lane job %s (%s) stuck in 'queued' for %.0fs — cancelling and re-pushing (attempt %d/%d).",
@@ -739,8 +751,14 @@ async def run_batch_coordinator(
                                                     requeue_chapter_ids.extend(unfinished_ids)
                                                     continue
                                                 logger.warning(
-                                                    "Re-push failed for %s: %s", track.kernel_ref, exc
+                                                    "Re-push failed for %s: %s — failing over %d chapter(s) to next available lane.",
+                                                    track.kernel_ref,
+                                                    exc,
+                                                    len(unfinished_ids),
                                                 )
+                                                finished_job_ids.append(job_id)
+                                                requeue_chapter_ids.extend(unfinished_ids)
+                                                continue
                                     else:
                                         # Exhausted max re-push attempts on this congested Kaggle lane -> fail over
                                         logger.warning(
