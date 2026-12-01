@@ -692,5 +692,112 @@ def test_litrpg_tts_symbol_normalization_preserves_prose_and_model_codes():
     assert "at the END of the hall" in out
 
 
+def test_nested_system_figurehead_strip_and_200char_splitting():
+    """
+    Verify:
+      1. `[System: ...]` uses bracket-depth matching so inner `[...]` stays intact.
+      2. The figurehead `[System:` prefix and matching outer `]` are stripped cleanly.
+      3. Long status sheets (> 200 chars) preserve line structure and split into compact
+         `<= 200`-char (or <= 250-char consolidated) `system_prompt` segments instead of 1 mega-block.
+      4. Stage B tagger keeps stripped segments (even with `-` bullets or inner `[...]`) as `system_prompt`.
+    """
+    from types import SimpleNamespace
+    from app.services.tagger import StageBTaggingService
+
+    raw = (
+        "[System:\n"
+        "Name: Han Xiao\n\n"
+        "Race: Human/Carbon-based (Yellow)\n\n"
+        "Model: NPC (Countdown to Version 1.0 launch: 358 days 11 hours 03 minutes)\n\n"
+        "Level: 1\n\n"
+        "Experience: 0\n\n"
+        "Main Class: N.A.\n\n"
+        "Sub-class: Civilian Lv. 1 (0/50)\n\n"
+        "Attributes: Strength 2, Dexterity 2, Endurance 3, Intelligence 3, Mystery 1, Charm 2, Luck 1\n\n"
+        "Energy: 0 (Lv. 0)\n"
+        "Energy Rank: 1~2\n"
+        "Grade: F (Mortal)\n"
+        "[Piece of trash with a combat strength of 5!]\n\n"
+        "Abilities:\n"
+        "- \"Focus\": +10% crafting speed.\n"
+        "- Low Level Willpower: +3 Resistance\n\n"
+        "Equipment: None\n"
+        "]\n\n"
+        '"Virtual interface!" Han Xiao cheered.'
+    )
+
+    opts = ParseOptionsSchema(separate_sentence_wise=True, speak_unambiguous_numbers=True)
+    cleaned = ManuscriptParserService.clean_text(raw, opts)
+    segs = ManuscriptParserService.segment_text(cleaned, opts)
+
+    sys_segs = [s for s in segs if s.delivery_type == "system_prompt"]
+    non_sys = [s for s in segs if s.delivery_type != "system_prompt"]
+
+    assert len(sys_segs) >= 3
+    assert all(s.speaker == "System / Interface" for s in sys_segs)
+    assert all(len(s.text) <= 250 for s in sys_segs)
+    # Figurehead `[System:` must not be present in any segment text
+    assert not any(s.text.lstrip().startswith("[System:") for s in sys_segs)
+    # Inner brackets inside the status sheet remain intact
+    assert any("[Piece of trash with a combat strength of five!]" in s.text for s in sys_segs)
+    assert any("Abilities:" in s.text for s in sys_segs)
+    assert any("Equipment: None" in s.text for s in sys_segs)
+
+    assert len(non_sys) == 2
+    assert non_sys[0].delivery_type == "dialogue"
+    assert non_sys[1].delivery_type == "narration"
+
+    # Stage B offline/pre-filter fallback must preserve every child chunk as system_prompt,
+    # even chunks containing `-` bullets or inner `"..."` quotes
+    fake_db_segs = [
+        SimpleNamespace(
+            id=f"seg-{i}",
+            text=s.text,
+            is_dialogue=s.is_dialogue,
+            delivery_type=s.delivery_type,
+            parent_turn_id=None,
+            dialogue_chain_id=None,
+        )
+        for i, s in enumerate(sys_segs)
+    ]
+    decisions = StageBTaggingService.apply_local_heuristic_attribution(
+        fake_db_segs, project_settings=None, known_characters=[]
+    )
+    assert len(decisions) == len(sys_segs)
+    assert all(d["delivery_type"] == "system_prompt" for d in decisions)
+    assert all(d["speaker"] == "System / Interface" for d in decisions)
+
+
+def test_split_tts_chunks_splits_multiline_system_blocks_without_periods():
+    """Verify generated Kaggle worker `_split_tts_chunks` splits period-less system blocks on newlines & commas."""
+    from app.services.kaggle_worker import build_kaggle_worker_script
+
+    script = build_kaggle_worker_script(
+        job_id="test-job",
+        project_id="test-proj",
+        tts_model="qwen3-tts",
+        r2_endpoint=None,
+        r2_bucket="novelova",
+        r2_access_key=None,
+        r2_secret_key=None,
+    )
+    ns: dict = {"re": __import__("re")}
+    start = script.index("def _split_tts_chunks(")
+    end = script.index("# Bulk-index existing cached takes", start)
+    exec(script[start:end], ns)
+    splitter = ns["_split_tts_chunks"]
+
+    long_stat = (
+        "Name: Han Xiao\n"
+        "Attributes: Strength two, Dexterity two, Endurance three, Intelligence three, Mystery one, Charm two, Luck one\n"
+        "Energy Rank: one to two, Health points: twenty-three out of thirty, Stamina: thirty-six out of thirty-six\n"
+        "Equipment: None"
+    )
+    chunks = splitter(long_stat, max_chars=120)
+    assert len(chunks) >= 3
+    assert all(len(c) <= 120 for c in chunks)
+
+
+
 
 

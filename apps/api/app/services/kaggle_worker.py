@@ -1577,15 +1577,48 @@ def _split_tts_chunks(text, max_chars=260):
     # Protect common title/military/country abbreviations so periods never cause false sentence splits
     _abbr_re = re.compile(r"\\b(Adm|Capt|Cmdr|Col|Cpl|Dr|Esq|Gen|Lt|Maj|Mr|Mrs|Ms|Pfc|Pvt|Sgt|Spc|Mt|vs|U\\.S|U\\.K)\\.", re.IGNORECASE)
     _safe = _abbr_re.sub(lambda m: m.group(0).replace(".", "__ABBRDOT__"), text)
-    sentences = [s.replace("__ABBRDOT__", ".") for s in re.split(r"(?<=[.!?])\\s+", _safe)]
+
+    # First split on explicit newlines (`\\n+`) so multi-line system blocks never form mega-chunks,
+    # then split each line by sentence punctuation (`[.!?]`), then clauses (`,;:/`) & words if needed.
+    units = []
+    for raw_line in re.split(r"\\n+", _safe):
+        line = raw_line.strip()
+        if not line:
+            continue
+        for sent in re.split(r"(?<=[.!?])\\s+", line):
+            s = sent.replace("__ABBRDOT__", ".").strip()
+            if not s:
+                continue
+            if len(s) <= max_chars:
+                units.append(s)
+                continue
+            for clause in re.split(r"(?<=[,;:])\\s+", s):
+                cl = clause.strip()
+                if not cl:
+                    continue
+                if len(cl) <= max_chars:
+                    units.append(cl)
+                else:
+                    w_curr = ""
+                    for word in cl.split():
+                        if w_curr and len(w_curr) + 1 + len(word) <= max_chars:
+                            w_curr = f"{{w_curr}} {{word}}"
+                        elif w_curr:
+                            units.append(w_curr)
+                            w_curr = word
+                        else:
+                            w_curr = word
+                    if w_curr:
+                        units.append(w_curr)
+
     chunks = []
     curr = ""
-    for sent in sentences:
-        if curr and len(curr) + 1 + len(sent) > max_chars:
+    for unit in units:
+        if curr and len(curr) + 1 + len(unit) > max_chars:
             chunks.append(curr.strip())
-            curr = sent
+            curr = unit
         else:
-            curr = f"{{curr}} {{sent}}".strip() if curr else sent
+            curr = f"{{curr}} {{unit}}".strip() if curr else unit
     if curr:
         chunks.append(curr.strip())
     return chunks or [text]
@@ -2068,8 +2101,11 @@ for ch in chapters:
                                 _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}naturally and expressively at a brisk, clear conversational pace matching the narrator.<|endofprompt|>"
 
                         _cv_chunks = []
-                        for _, _cv_out in enumerate(cosyvoice_model.inference_instruct2(ct_cv, _cv_inst, rp_cv, stream=False, speed=_cv_spd)):
-                            _cv_chunks.append(_cv_out["tts_speech"].squeeze().cpu().numpy().astype(np.float32))
+                        for _cv_piece in _split_tts_chunks(ct_cv, max_chars=260):
+                            if not _cv_piece.strip():
+                                continue
+                            for _, _cv_out in enumerate(cosyvoice_model.inference_instruct2(_cv_piece, _cv_inst, rp_cv, stream=False, speed=_cv_spd)):
+                                _cv_chunks.append(_cv_out["tts_speech"].squeeze().cpu().numpy().astype(np.float32))
                         if _cv_chunks:
                             _cv_wav = np.concatenate(_cv_chunks)
                             _cv_sr = getattr(cosyvoice_model, "sample_rate", 24000)

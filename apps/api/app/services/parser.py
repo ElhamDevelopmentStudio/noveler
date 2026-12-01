@@ -437,6 +437,170 @@ class ManuscriptParserService:
         return res
 
     @classmethod
+    def collapse_bracket_newlines(cls, text: str, max_len: int = 3000) -> str:
+        """
+        Collapse internal double newlines (`\\n\\s*\\n`) inside bracketed status windows / skill cards.
+        Uses bracket-depth tracking for explicit system headers (e.g. `[System: ...]`) so inner
+        `[Skill]` / `[Reward]` tags do not prematurely close the outer wrapper.
+        """
+        if not text or "[" not in text:
+            return text
+
+        out: list[str] = []
+        i = 0
+        n = len(text)
+        _header_re = re.compile(
+            r"^\[\s*(?:System|Status|Notice|Alert|Quest|Notification)\s*[:：]",
+            re.IGNORECASE,
+        )
+
+        while i < n:
+            ch = text[i]
+            if ch == "[" and _header_re.match(text[i : i + 64]):
+                depth = 0
+                j = i
+                limit = min(n, i + max_len)
+                matched_end = -1
+                while j < limit:
+                    c = text[j]
+                    if c == "[":
+                        depth += 1
+                    elif c == "]":
+                        depth -= 1
+                        if depth == 0:
+                            matched_end = j
+                            break
+                    elif c == "\n" and text[j + 1 : j + 16].lstrip().lower().startswith("chapter "):
+                        break
+                    j += 1
+
+                if matched_end != -1:
+                    inner = text[i + 1 : matched_end]
+                    if not any(k in inner[:60].lower() for k in ("to my father", "to my mother")):
+                        collapsed = re.sub(r"\n\s*\n", "\n", inner)
+                        out.append(f"[{collapsed}]")
+                        i = matched_end + 1
+                        continue
+
+            out.append(ch)
+            i += 1
+
+        joined = "".join(out)
+
+        def _collapse_simple_bracket(m: re.Match[str]) -> str:
+            inner = m.group(1)
+            if len(inner) <= 2500 and not any(
+                k in inner[:60].lower() for k in ("to my father", "to my mother")
+            ):
+                collapsed = re.sub(r"\n\s*\n", "\n", inner)
+                return f"[{collapsed}]"
+            return m.group(0)
+
+        return re.sub(r"\[([^\[\]]+)\]", _collapse_simple_bracket, joined)
+
+    @staticmethod
+    def is_balanced_system_bracket_block(text: str) -> bool:
+        """Return True if `text` starts with a `SYSTEM_PROMPT_RE` `[Header:` and closes cleanly at the end."""
+        t = (text or "").strip()
+        if not t.startswith("[") or not t.endswith("]"):
+            return False
+        if not SYSTEM_PROMPT_RE.match(t):
+            return False
+        depth = 0
+        for idx, ch in enumerate(t):
+            if ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth -= 1
+                if depth == 0:
+                    return idx == len(t) - 1
+                if depth < 0:
+                    return False
+        return False
+
+    @classmethod
+    def strip_system_figurehead(cls, text: str) -> str:
+        """
+        If `text` is wrapped in a figurehead `[System: ...]` envelope (with balanced brackets),
+        strip ONLY the outer `[System:` prefix and its matching final `]`, preserving inner `[...]` tags.
+        """
+        t = (text or "").strip()
+        m = re.match(r"^\[\s*System\s*[:：][ \t]*\n?", t, re.IGNORECASE)
+        if m and cls.is_balanced_system_bracket_block(t):
+            inner = t[m.end() : -1].strip()
+            return inner or t
+        return t
+
+    @classmethod
+    def split_system_prompt_chunks(cls, text: str, max_chars: int = 200) -> list[str]:
+        """
+        Split an already-identified `system_prompt` block into TTS-safe chunks (<= `max_chars`),
+        preserving line breaks first and breaking oversized single lines on sentences / clauses / spaces.
+        """
+        cleaned = re.sub(r"\r\n|\r", "\n", (text or "").strip())
+        if not cleaned:
+            return []
+        if len(cleaned) <= max_chars:
+            return [cleaned]
+
+        def _split_long_line(line: str) -> list[str]:
+            if len(line) <= max_chars:
+                return [line]
+            parts: list[str] = []
+            # Split first by sentence boundaries, then clauses, then words
+            sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", line) if s.strip()]
+            for sent in sentences:
+                if len(sent) <= max_chars:
+                    parts.append(sent)
+                    continue
+                clauses = [c.strip() for c in re.split(r"(?<=[,;:])\s+", sent) if c.strip()]
+                curr = ""
+                for cl in clauses:
+                    if curr and len(curr) + 1 + len(cl) <= max_chars:
+                        curr = f"{curr} {cl}"
+                    elif len(cl) <= max_chars:
+                        if curr:
+                            parts.append(curr)
+                        curr = cl
+                    else:
+                        if curr:
+                            parts.append(curr)
+                            curr = ""
+                        words = cl.split()
+                        w_curr = ""
+                        for w in words:
+                            if w_curr and len(w_curr) + 1 + len(w) <= max_chars:
+                                w_curr = f"{w_curr} {w}"
+                            elif w_curr:
+                                parts.append(w_curr)
+                                w_curr = w
+                            else:
+                                w_curr = w
+                        if w_curr:
+                            parts.append(w_curr)
+                if curr:
+                    parts.append(curr)
+            return parts
+
+        raw_lines = [l.strip() for l in cleaned.splitlines() if l.strip()]
+        atomic_lines: list[str] = []
+        for rl in raw_lines:
+            atomic_lines.extend(_split_long_line(rl))
+
+        chunks: list[str] = []
+        curr = ""
+        for al in atomic_lines:
+            if curr and len(curr) + 1 + len(al) <= max_chars:
+                curr = f"{curr}\n{al}"
+            else:
+                if curr:
+                    chunks.append(curr)
+                curr = al
+        if curr:
+            chunks.append(curr)
+        return chunks
+
+    @classmethod
     def clean_text(cls, text: str, options: ParseOptionsSchema) -> str:
         """Apply configurable cleaning options to the raw text."""
         result = text
@@ -460,15 +624,8 @@ class ManuscriptParserService:
         )
 
         # 0c. Collapse internal double newlines inside bracketed status windows / skill cards
-        # so they remain coherent unified blocks rather than scattering into disjointed fragments.
-        def _collapse_bracket_newlines(m: re.Match[str]) -> str:
-            inner = m.group(1)
-            if len(inner) <= 2500 and not any(k in inner[:60].lower() for k in ["to my father", "to my mother"]):
-                collapsed = re.sub(r"\n\s*\n", "\n", inner)
-                return f"[{collapsed}]"
-            return m.group(0)
-
-        result = re.sub(r"\[([^\]]+)\]", _collapse_bracket_newlines, result)
+        # using depth-aware matching for `[System: ...]` so nested `[Skill]` tags stay inside.
+        result = cls.collapse_bracket_newlines(result)
 
         # 1. Remove extra whitespace
         if options.remove_whitespace:
@@ -1048,12 +1205,15 @@ class ManuscriptParserService:
 
     @classmethod
     def consolidate_contiguous_system_prompts(
-        cls, segments: list[ParsedSegment], max_words: int = 150
+        cls,
+        segments: list[ParsedSegment],
+        max_words: int = 45,
+        max_chars: int = 250,
     ) -> list[ParsedSegment]:
         """
-        Consolidate consecutive system/stat lines (e.g. status windows, skill trees,
-        box-drawing menus) into coherent multi-line system prompt segments.
-        Prevents status screens from fragmenting into dozens of tiny disjointed takes.
+        Consolidate consecutive system/stat lines (e.g. short status windows, skill trees,
+        box-drawing menus) into coherent multi-line system prompt segments capped to prevent
+        TTS hallucinations on long stat dumps.
         Only consolidates clusters that contain game stat / box-drawing markers.
         """
         if not segments:
@@ -1083,6 +1243,7 @@ class ManuscriptParserService:
         consolidated: list[ParsedSegment] = []
         current_sys_cluster: list[ParsedSegment] = []
         cluster_words = 0
+        cluster_chars = 0
 
         for seg in segments:
             is_sys = (
@@ -1091,19 +1252,28 @@ class ManuscriptParserService:
             ) and not seg.is_dialogue
 
             if is_sys:
-                seg_words = len(seg.text.split())
-                if current_sys_cluster and (cluster_words + seg_words > max_words):
+                seg_text = seg.text.strip()
+                seg_words = len(seg_text.split())
+                seg_chars = len(seg_text)
+                would_exceed = (
+                    (cluster_words + seg_words > max_words)
+                    or (cluster_chars + (1 if current_sys_cluster else 0) + seg_chars > max_chars)
+                )
+                if current_sys_cluster and would_exceed:
                     consolidated.extend(flush_cluster(current_sys_cluster))
                     current_sys_cluster = [seg]
                     cluster_words = seg_words
+                    cluster_chars = seg_chars
                 else:
                     current_sys_cluster.append(seg)
                     cluster_words += seg_words
+                    cluster_chars += (1 if len(current_sys_cluster) > 1 else 0) + seg_chars
             else:
                 if current_sys_cluster:
                     consolidated.extend(flush_cluster(current_sys_cluster))
                     current_sys_cluster = []
                     cluster_words = 0
+                    cluster_chars = 0
                 consolidated.append(seg)
 
         if current_sys_cluster:
@@ -1123,14 +1293,7 @@ class ManuscriptParserService:
         # Normalize inline scene breaks (* * *, ***, etc.) that are glued inside text/dialogue lines
         text = re.sub(r"(?<=\S)[ \t]*(\*(?:[ \t]*\*){2,9})[ \t]*(?=\S)", r"\n\n\1\n\n", text)
         # Collapse internal double newlines inside bracketed status windows / skill cards
-        def _collapse_bracket_newlines(m: re.Match[str]) -> str:
-            inner = m.group(1)
-            if len(inner) <= 2500 and not any(k in inner[:60].lower() for k in ["to my father", "to my mother"]):
-                collapsed = re.sub(r"\n\s*\n", "\n", inner)
-                return f"[{collapsed}]"
-            return m.group(0)
-
-        text = re.sub(r"\[([^\]]+)\]", _collapse_bracket_newlines, text)
+        text = cls.collapse_bracket_newlines(text)
         raw_paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
         paragraphs = cls.stitch_dangling_paragraphs(raw_paragraphs)
 
@@ -1177,13 +1340,14 @@ class ManuscriptParserService:
                 continue
 
             # A paragraph is a system prompt if it has explicit LitRPG headers, multi-line game stat markers,
-            # bracketed system announcements, or attribute/memory description headers:
+            # bracketed system announcements, nested [System: ...] blocks, or description headers:
             has_speech_marks = bool(QUOTE_SPAN_RE.search(para)) or cls.is_dash_dialogue(para)
             is_start_dialogue = bool(re.match(r'^[ \t]*["“「『─—–\-]', para))
             is_desc_header = bool(LITRPG_DESCRIPTION_HEADER_RE.match(para))
             is_stat_start = bool(GAME_STAT_LINE_RE.match(para)) and not is_start_dialogue
             is_sys_start = (
                 bool(SYSTEM_PROMPT_RE.match(para))
+                or cls.is_balanced_system_bracket_block(raw_para.strip())
                 or cls.is_short_bracket_system_prompt(para)
                 or cls.is_angle_bracket_system_prompt(para)
             ) and not is_start_dialogue
@@ -1198,15 +1362,19 @@ class ManuscriptParserService:
                 )
             )
             if is_para_sys:
-                segments.append(
-                    ParsedSegment(
-                        text=para,
-                        is_dialogue=False,
-                        delivery_type="system_prompt",
-                        speaker="System / Interface",
-                        speaker_gender="neutral",
+                # Preserve internal `\n` on system blocks, strip `[System:` figurehead + outer `]`,
+                # and split any oversized block (> 200 chars) into multiple <= 200-char system_prompt segments.
+                clean_sys = cls.strip_system_figurehead(raw_para.strip())
+                for sys_chunk in cls.split_system_prompt_chunks(clean_sys, max_chars=200):
+                    segments.append(
+                        ParsedSegment(
+                            text=sys_chunk,
+                            is_dialogue=False,
+                            delivery_type="system_prompt",
+                            speaker="System / Interface",
+                            speaker_gender="neutral",
+                        )
                     )
-                )
                 continue
 
             if not options.separate_sentence_wise:
@@ -1281,15 +1449,18 @@ class ManuscriptParserService:
                             )
                         )
                     elif is_sys:
-                        para_segments.append(
-                            ParsedSegment(
-                                text=clean_part,
-                                is_dialogue=False,
-                                delivery_type="system_prompt",
-                                speaker="System / Interface",
-                                speaker_gender="neutral",
+                        for sys_chunk in cls.split_system_prompt_chunks(
+                            cls.strip_system_figurehead(clean_part), max_chars=200
+                        ):
+                            para_segments.append(
+                                ParsedSegment(
+                                    text=sys_chunk,
+                                    is_dialogue=False,
+                                    delivery_type="system_prompt",
+                                    speaker="System / Interface",
+                                    speaker_gender="neutral",
+                                )
                             )
-                        )
                     elif is_thought:
                         para_segments.append(
                             ParsedSegment(
@@ -1350,15 +1521,18 @@ class ManuscriptParserService:
                                 )
                             )
                         elif is_sys:
-                            para_segments.append(
-                                ParsedSegment(
-                                    text=s_clean,
-                                    is_dialogue=False,
-                                    delivery_type="system_prompt",
-                                    speaker="System / Interface",
-                                    speaker_gender="neutral",
+                            for sys_chunk in cls.split_system_prompt_chunks(
+                                cls.strip_system_figurehead(s_clean), max_chars=200
+                            ):
+                                para_segments.append(
+                                    ParsedSegment(
+                                        text=sys_chunk,
+                                        is_dialogue=False,
+                                        delivery_type="system_prompt",
+                                        speaker="System / Interface",
+                                        speaker_gender="neutral",
+                                    )
                                 )
-                            )
                         elif is_dash_diag:
                             para_segments.append(
                                 ParsedSegment(

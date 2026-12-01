@@ -944,18 +944,20 @@ class StageBTaggingService:
 
         for idx, seg in enumerate(segments):
             text_stripped = seg.text.strip()
-            is_diag = seg.is_dialogue or cls.has_dialogue_quotes(seg.text) or ManuscriptParserService.is_dash_dialogue(text_stripped)
-
-            is_sys = (
-                not is_diag
-                and (
-                    getattr(seg, "delivery_type", "") == "system_prompt"
-                    or bool(SYSTEM_PROMPT_RE.search(text_stripped))
-                    or ManuscriptParserService.is_short_bracket_system_prompt(text_stripped)
-                    or ManuscriptParserService.is_angle_bracket_system_prompt(text_stripped)
-                    or bool(GAME_STAT_LINE_RE.search(text_stripped))
+            if getattr(seg, "delivery_type", "") == "system_prompt" and not seg.is_dialogue:
+                is_sys = True
+                is_diag = False
+            else:
+                is_diag = seg.is_dialogue or cls.has_dialogue_quotes(seg.text) or ManuscriptParserService.is_dash_dialogue(text_stripped)
+                is_sys = (
+                    not is_diag
+                    and (
+                        bool(SYSTEM_PROMPT_RE.search(text_stripped))
+                        or ManuscriptParserService.is_short_bracket_system_prompt(text_stripped)
+                        or ManuscriptParserService.is_angle_bracket_system_prompt(text_stripped)
+                        or bool(GAME_STAT_LINE_RE.search(text_stripped))
+                    )
                 )
-            )
             if is_sys:
                 decisions.append({
                     "segment_id": seg.id,
@@ -1314,12 +1316,13 @@ class StageBTaggingService:
             narrative_pov = cls.detect_narrative_pov(window_segments, project_settings, known_characters)
 
         def is_sys_segment(seg_m: ScriptSegmentModel) -> bool:
+            if getattr(seg_m, "delivery_type", "") == "system_prompt" and not seg_m.is_dialogue:
+                return True
             ts = seg_m.text.strip()
             if cls.has_dialogue_quotes(ts) or ManuscriptParserService.is_dash_dialogue(ts):
                 return False
             return (
-                getattr(seg_m, "delivery_type", "") == "system_prompt"
-                or bool(SYSTEM_PROMPT_RE.search(ts))
+                bool(SYSTEM_PROMPT_RE.search(ts))
                 or ManuscriptParserService.is_short_bracket_system_prompt(ts)
                 or ManuscriptParserService.is_angle_bracket_system_prompt(ts)
                 or bool(GAME_STAT_LINE_RE.search(ts))
