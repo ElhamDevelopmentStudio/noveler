@@ -24,6 +24,8 @@ import type {
   ScriptSegmentUpdateDto,
   SegmentRegenerateAudioDto,
   SegmentRegenerateAudioResponse,
+  SegmentTake,
+  SegmentTakeListResponse,
   TaggingJob,
   TaggingJobOptionsDto,
   TelegramSendBatchRequestDto,
@@ -307,6 +309,27 @@ export async function regenerateSegmentAudio(
   const response = await apiClient.post<ApiResponse<SegmentRegenerateAudioResponse>>(
     `/projects/${projectId}/segments/${segmentId}/regenerate-audio`,
     payload || {},
+  );
+  return response.data.data;
+}
+
+export async function listSegmentTakes(
+  projectId: string,
+  segmentId: string,
+): Promise<SegmentTakeListResponse> {
+  const response = await apiClient.get<ApiResponse<SegmentTakeListResponse>>(
+    `/projects/${projectId}/segments/${segmentId}/takes`,
+  );
+  return response.data.data;
+}
+
+export async function activateSegmentTake(
+  projectId: string,
+  segmentId: string,
+  takeId: string,
+): Promise<SegmentTake> {
+  const response = await apiClient.post<ApiResponse<SegmentTake>>(
+    `/projects/${projectId}/segments/${segmentId}/takes/${takeId}/activate`,
   );
   return response.data.data;
 }

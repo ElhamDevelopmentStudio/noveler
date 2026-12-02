@@ -10,8 +10,10 @@ import {
   RiInformationLine,
   RiDownload2Line,
   RiFileZipLine,
+  RiTimerLine,
+  RiRestartLine,
 } from "@remixicon/react";
-import type { Project } from "@novelova/shared-types";
+import type { AudioPacingConfig, Project } from "@novelova/shared-types";
 import {
   Dialog,
   DialogContent,
@@ -39,6 +41,15 @@ export const ALLOWED_PARALINGUISTIC_TAGS = [
   { key: "clear throat", tag: "[clear throat]", label: "Throat clearing sound", desc: "Deliberate throat clear" },
 ];
 
+export const DEFAULT_AUDIO_PACING: Required<AudioPacingConfig> = {
+  continuation_ms: 140,
+  same_speaker_ms: 240,
+  speaker_change_ms: 440,
+  scene_break_ms: 750,
+  chapter_title_ms: 900,
+  pacing_multiplier: 1.0,
+};
+
 export function ProjectSettingsDialog({
   project,
   open,
@@ -46,9 +57,10 @@ export function ProjectSettingsDialog({
   onUpdated,
   onDeleted,
 }: ProjectSettingsDialogProps) {
-  const [activeTab, setActiveTab] = useState<"tags" | "info">("tags");
+  const [activeTab, setActiveTab] = useState<"tags" | "pacing" | "info">("tags");
   const [enabled, setEnabled] = useState(true);
   const [activeTags, setActiveTags] = useState<Record<string, boolean>>({});
+  const [pacing, setPacing] = useState<Required<AudioPacingConfig>>(DEFAULT_AUDIO_PACING);
   const [saving, setSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -66,6 +78,15 @@ export function ProjectSettingsDialog({
         initialMap[t.key] = currentSettings.active_paralinguistic_tags?.[t.key] ?? true;
       }
       setActiveTags(initialMap);
+      const rawPacing = currentSettings.audio_pacing || {};
+      setPacing({
+        continuation_ms: rawPacing.continuation_ms ?? DEFAULT_AUDIO_PACING.continuation_ms,
+        same_speaker_ms: rawPacing.same_speaker_ms ?? DEFAULT_AUDIO_PACING.same_speaker_ms,
+        speaker_change_ms: rawPacing.speaker_change_ms ?? DEFAULT_AUDIO_PACING.speaker_change_ms,
+        scene_break_ms: rawPacing.scene_break_ms ?? DEFAULT_AUDIO_PACING.scene_break_ms,
+        chapter_title_ms: rawPacing.chapter_title_ms ?? DEFAULT_AUDIO_PACING.chapter_title_ms,
+        pacing_multiplier: rawPacing.pacing_multiplier ?? DEFAULT_AUDIO_PACING.pacing_multiplier,
+      });
       setEditTitle(project.title || "");
       setEditAuthor(project.author || "");
       setEditGenre(project.genre || "");
@@ -97,6 +118,11 @@ export function ProjectSettingsDialog({
           language: editLanguage.trim() || null,
         });
         toast.success("Project details updated.");
+      } else if (activeTab === "pacing") {
+        await updateProjectSettings(project.id, {
+          audio_pacing: pacing,
+        });
+        toast.success("Audio pacing defaults updated.");
       } else {
         await updateProjectSettings(project.id, {
           paralinguistic_tags_enabled: enabled,
@@ -190,6 +216,18 @@ export function ProjectSettingsDialog({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("pacing")}
+            className={`flex items-center gap-1.5 px-3 py-2 border-b-2 transition-colors cursor-pointer ${
+              activeTab === "pacing"
+                ? "border-neutral-900 dark:border-neutral-100 text-neutral-900 dark:text-neutral-100 font-semibold"
+                : "border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100"
+            }`}
+          >
+            <RiTimerLine className="h-3.5 w-3.5" />
+            <span>Audio Pacing</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("info")}
             className={`flex items-center gap-1.5 px-3 py-2 border-b-2 transition-colors cursor-pointer ${
               activeTab === "info"
@@ -275,6 +313,106 @@ export function ProjectSettingsDialog({
                     );
                   })}
                 </div>
+              </div>
+            </div>
+          ) : activeTab === "pacing" ? (
+            <div className="space-y-5 text-xs">
+              <div className="rounded-xl border border-border p-4 bg-muted/20 flex items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <h4 className="font-semibold text-foreground">Pacing Multiplier</h4>
+                  <p className="text-[11px] text-muted-foreground">
+                    Scales default pauses globally (explicit per-segment overrides, including 0 ms, are never scaled).
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={2.0}
+                    step={0.05}
+                    value={pacing.pacing_multiplier}
+                    onChange={(e) =>
+                      setPacing((prev) => ({
+                        ...prev,
+                        pacing_multiplier: Number(e.target.value),
+                      }))
+                    }
+                    className="w-28 accent-foreground"
+                  />
+                  <span className="font-mono font-semibold text-foreground w-12 text-right">
+                    {pacing.pacing_multiplier.toFixed(2)}x
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(
+                  [
+                    {
+                      key: "continuation_ms",
+                      label: "Split-Phrase Continuation",
+                      desc: "Between split dialogue halves",
+                    },
+                    {
+                      key: "same_speaker_ms",
+                      label: "Same Speaker",
+                      desc: "Consecutive lines by same speaker",
+                    },
+                    {
+                      key: "speaker_change_ms",
+                      label: "Speaker Change",
+                      desc: "Switching between speakers",
+                    },
+                    {
+                      key: "scene_break_ms",
+                      label: "Scene Break",
+                      desc: "Explicit scene transition beat",
+                    },
+                    {
+                      key: "chapter_title_ms",
+                      label: "Chapter Title Intro",
+                      desc: "Pause after chapter heading",
+                    },
+                  ] as const
+                ).map((field) => (
+                  <div
+                    key={field.key}
+                    className="rounded-xl border border-border p-3 bg-card flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <label className="block font-medium text-foreground">{field.label}</label>
+                      <p className="text-[11px] text-muted-foreground">{field.desc}</p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <input
+                        type="number"
+                        min={0}
+                        max={5000}
+                        step={10}
+                        value={pacing[field.key]}
+                        onChange={(e) =>
+                          setPacing((prev) => ({
+                            ...prev,
+                            [field.key]: Math.max(0, Math.min(5000, Number(e.target.value) || 0)),
+                          }))
+                        }
+                        className="w-20 h-8 px-2 rounded-lg border border-input bg-background text-foreground font-mono text-xs text-right"
+                      />
+                      <span className="text-[11px] text-muted-foreground">ms</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPacing(DEFAULT_AUDIO_PACING)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
+                >
+                  <RiRestartLine className="h-3.5 w-3.5" />
+                  <span>Reset to Balanced Defaults</span>
+                </button>
               </div>
             </div>
           ) : (

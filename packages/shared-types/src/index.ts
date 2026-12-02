@@ -113,9 +113,19 @@ export interface Project {
   updated_at: string;
 }
 
+export interface AudioPacingConfig {
+  continuation_ms?: number;
+  same_speaker_ms?: number;
+  speaker_change_ms?: number;
+  scene_break_ms?: number;
+  chapter_title_ms?: number;
+  pacing_multiplier?: number;
+}
+
 export interface ProjectSettings {
   paralinguistic_tags_enabled?: boolean;
   active_paralinguistic_tags?: Record<string, boolean>;
+  audio_pacing?: AudioPacingConfig;
 }
 
 export interface ProjectCounts {
@@ -255,6 +265,8 @@ export interface ScriptSegment {
   atmosphere_name?: string | null;
   atmosphere_volume?: number | null;
   voice_filter_id?: string | null;
+  pause_after_ms?: number | null;
+  active_take_id?: string | null;
 }
 
 export interface SegmentAlignment {
@@ -363,17 +375,50 @@ export interface CancelBatchAudioResponse {
   message: string;
 }
 
+export interface SegmentTake {
+  id: string;
+  segment_id: string;
+  chapter_id: string;
+  project_id: string;
+  take_number: number;
+  is_active: boolean;
+  seed?: number | null;
+  tts_model: string;
+  tts_model_version?: string | null;
+  tts_engine_version?: string | null;
+  voice_id?: string | null;
+  voice_audio_sha256?: string | null;
+  instruction_text?: string | null;
+  generation_config?: Record<string, unknown> | null;
+  audio_storage_key?: string | null;
+  audio_url?: string | null;
+  sample_rate?: number | null;
+  num_samples?: number | null;
+  duration_ms?: number | null;
+  created_at: string;
+}
+
+export interface SegmentTakeListResponse {
+  segment_id: string;
+  active_take_id?: string | null;
+  takes: SegmentTake[];
+}
+
 export interface SegmentRegenerateAudioDto {
   speed?: number;
   stability?: number;
   similarity?: number;
   character_voice_id?: string | null;
+  preferred_tts_model?: string | null;
+  seed?: number | null;
 }
 
 export interface SegmentRegenerateAudioResponse {
   segment: ScriptSegment;
   chapter_id: string;
   take_number: number;
+  seed?: number | null;
+  take?: SegmentTake | null;
   duration_ms: number;
   audio_url: string;
   message: string;
@@ -395,6 +440,7 @@ export interface ScriptSegmentUpdateDto {
   atmosphere_name?: string | null;
   atmosphere_volume?: number | null;
   voice_filter_id?: string | null;
+  pause_after_ms?: number | null;
 }
 
 export interface BatchAtmosphereDto {
@@ -875,6 +921,7 @@ export interface Voice {
   reference_text?: string | null;
   description?: string | null;
   duration_seconds?: number | null;
+  default_seed?: number | null;
   is_default?: boolean;
   default_for_gender?: "male" | "female" | null;
   created_at: string;
