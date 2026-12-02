@@ -21,6 +21,10 @@ from novelova_core.linguistics import (
     infer_name_gender,
     is_invalid_character_name,
 )
+from novelova_core.text_integrity import (
+    sanitize_vocal_direction,
+    verify_and_apply_segment_batch,
+)
 from novelova_core.logging import setup_logger
 from sqlalchemy import bindparam, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -129,15 +133,20 @@ Do NOT output decisions or JSON objects for narration, descriptive prose, or sys
      * Do NOT output, rewrite, or alter text strings; the engine deterministically concatenates the original manuscript text.
      * If no merging is needed in this window, provide an empty list: "merge_spans": [].
 
-10. Expressive Emotion Direction ("emotion_profile" & "scene_narration_emotion"):
-   - For EVERY item in "dialogue_attributions", include an "emotion_profile" object directing how the line should be acted by an 8-dimensional neural TTS engine:
+10. Expressive Emotion & Flexible Acoustic Direction ("emotion_profile" & "scene_narration_emotion"):
+   - For EVERY item in "dialogue_attributions", include an "emotion_profile" object directing how the line should be acted:
      * "label": concise snake_case mood tag (e.g. "bitter_frustrated", "quiet_sorrow", "fierce_resolve", "horrified_shock", "calm_warm").
      * "vector": 8 floats [happy, angry, sad, afraid, disgusted, melancholic, surprised, calm], each 0.0 to 1.0.
+     * "vocal_direction": concise, self-contained acoustic guidance (typically 2-12 words) describing ONLY how the voice sounds:
+       - Draw optionally from Tone/Emotion (furious, wry, tender), Delivery/Pacing (whispered, clipped, measured, urgent), and/or Vocal Quality (raspy, breathy, voice wavering).
+       - Do NOT force all three dimensions on every sentence—use only what the line genuinely needs (e.g. "Dry, clipped." or "Warm, gentle." for simple lines; "Shocked, breathless, wavering voice." for emotional peaks).
+       - NEVER write physical stage directions or body language ("He steps backward", "She looks away", "Leaning forward"). Convert physical cues into acoustic equivalents.
+       - Every line is synthesized in isolation: NEVER write relative cues ("still crying", "same angry tone").
      * STRICT ENGLISH ACOUSTIC GUARDRAILS:
        - Keep "happy" (index 0) <= 0.45 and whenever happy > 0.20, blend "calm" (index 7) >= 0.35 so English smiles sound natural rather than strained.
        - Keep dialogue "emo_alpha" between 0.35 and 0.75 (higher for emotional peaks like shouting/grief, lower for subdued lines).
        - Keep "duration_factor" between 0.92 and 1.12 (>1.0 slower/solemn/exhausted, <1.0 urgent/snappy).
-   - Also output a single top-level "scene_narration_emotion" object for the subtle ambient mood of the Narration and Internal Thoughts in this scene (keep its "emo_alpha" strictly subtle between 0.20 and 0.35).
+   - Also output a single top-level "scene_narration_emotion" object for the subtle ambient mood of the Narration and Internal Thoughts in this scene (keep its "emo_alpha" strictly subtle between 0.20 and 0.35, and keep its "vocal_direction" brief like "Calm narration." or "Tense, clipped narration.").
 
 JSON schema:
 {
@@ -261,12 +270,30 @@ class StageBTaggingService:
         raw_label = str(raw_profile.get("label") or "neutral").strip().lower()
         clean_label = re.sub(r"[^a-z0-9_\-\s]+", "", raw_label).strip().replace(" ", "_")[:80] or "neutral"
 
-        return {
+        result: dict[str, Any] = {
             "label": clean_label,
             "vector": vec,
             "emo_alpha": alpha,
             "duration_factor": dur,
         }
+        cleaned_dir = sanitize_vocal_direction(raw_profile.get("vocal_direction"))
+        if cleaned_dir:
+            result["vocal_direction"] = cleaned_dir
+        return result
+
+    @staticmethod
+    def verify_segment_updates(
+        original_segments: list[dict[str, Any]],
+        candidate_updates: list[dict[str, Any]],
+        *,
+        speaker_aliases_by_name: dict[str, list[str]] | None = None,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Validate candidate segment text updates per segment_id with automatic rollback."""
+        return verify_and_apply_segment_batch(
+            original_segments,
+            candidate_updates,
+            speaker_aliases_by_name=speaker_aliases_by_name,
+        )
 
     @staticmethod
     def _extract_attributions_from_truncated_json(content: str) -> list[dict[str, Any]]:

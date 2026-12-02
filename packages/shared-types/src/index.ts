@@ -238,6 +238,7 @@ export interface EmotionProfile {
   vector: number[];
   emo_alpha: number;
   duration_factor: number;
+  vocal_direction?: string | null;
 }
 
 export interface ScriptSegment {

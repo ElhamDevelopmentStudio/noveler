@@ -42,6 +42,11 @@ class EmotionProfileSchema(BaseModel):
         le=1.15,
         description="Speaking pacing multiplier (>1.0 slower, <1.0 faster)",
     )
+    vocal_direction: str | None = Field(
+        default=None,
+        max_length=160,
+        description="Concise, self-contained acoustic direction (tone, delivery, and/or vocal quality; never physical stage actions)",
+    )
 
     @field_validator("vector")
     @classmethod
