@@ -4,6 +4,7 @@ from app.models.chapter import ChapterModel
 from app.models.user import UserModel
 from app.schemas.audio_packaging import (
     CreatePackagingJobRequest,
+    ExportStemsRequest,
     PackageChaptersRequest,
     PackagePreviewResponse,
     PackagingJobListResponse,
@@ -1287,6 +1288,38 @@ async def download_packaging_volume(
         media_type=media_type,
         filename=filename,
         headers={"Access-Control-Expose-Headers": "Content-Disposition"},
+    )
+
+
+@router.post(
+    "/{project_id}/chapters/{chapter_id}/export-stems",
+)
+async def export_chapter_audacity_stems(
+    project_id: str,
+    chapter_id: str,
+    payload: ExportStemsRequest = ExportStemsRequest(),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Export a single synthesized chapter as a DAW-ready Audacity multi-track stems ZIP."""
+    from app.services.stems_export import AudacityStemsExportService
+    from fastapi.responses import FileResponse
+    from starlette.background import BackgroundTask
+
+    tmp_zip_path, zip_filename, _manifest = await AudacityStemsExportService.export_chapter_stems_zip(
+        project_id=project_id,
+        chapter_id=chapter_id,
+        db=db,
+        include_atmosphere=payload.include_atmosphere,
+        include_master=payload.include_master,
+        speaker_gains=payload.speaker_gains,
+    )
+    return FileResponse(
+        path=str(tmp_zip_path),
+        media_type="application/zip",
+        filename=zip_filename,
+        headers={"Access-Control-Expose-Headers": "Content-Disposition"},
+        background=BackgroundTask(lambda: tmp_zip_path.unlink(missing_ok=True)),
     )
 
 

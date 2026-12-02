@@ -103,6 +103,21 @@ class PackagingJobListResponse(BaseModel):
     total: int = 0
 
 
+class ExportStemsRequest(BaseModel):
+    include_atmosphere: bool = Field(
+        default=True,
+        description="Include separated 90_atmosphere.wav stem when atmosphere spans exist.",
+    )
+    include_master: bool = Field(
+        default=True,
+        description="Include original 00_master.wav reference mix alongside stems.",
+    )
+    speaker_gains: dict[str, float] | None = Field(
+        default=None,
+        description="Optional per-speaker linear gain adjustments (default 1.0 uniform).",
+    )
+
+
 class PackageChapterItem(BaseModel):
     id: str
     chapter_number: int
