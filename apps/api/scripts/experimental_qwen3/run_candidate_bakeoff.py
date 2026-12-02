@@ -220,7 +220,7 @@ def main() -> None:
 
         def _synth_b(line: BenchmarkLine):
             text_ids = cv_model._tokenize_texts([cv_model._build_assistant_text(line.text)])
-            inst_ids = [cv_model._tokenize_texts([cv_model._build_instruct_text(line.vocal_direction)[0]])]
+            inst_ids = [cv_model._tokenize_texts([cv_model._build_instruct_text(line.vocal_direction)])[0]]
             v_prompt = {
                 "ref_code": [None],
                 "ref_spk_embedding": [xvec],
@@ -235,7 +235,9 @@ def main() -> None:
                     languages=["English"],
                     non_streaming_mode=True,
                 )
-                wavs, sr = cv_model.model.speech_tokenizer.decode(codes)
+                wavs, sr = cv_model.model.speech_tokenizer.decode(
+                    [{"audio_codes": c} for c in codes]
+                )
             return wavs[0], sr
 
         results["candidate_b"] = _run_suite_and_score(
