@@ -1196,6 +1196,63 @@ export interface PackageChaptersRequest {
   range_end?: number;
 }
 
+export interface CreatePackagingJobRequest extends PackageChaptersRequest {
+  format: "mp3_zip" | "m4b";
+  split_strategy: "single" | "chapter_count" | "max_duration";
+  chapters_per_volume?: number | null;
+  max_duration_minutes?: number | null;
+  aac_bitrate?: "64k" | "96k" | "128k";
+}
+
+export interface PackagingVolume {
+  id: string;
+  job_id: string;
+  project_id: string;
+  volume_index: number;
+  status: "pending" | "encoding" | "verifying" | "publishing" | "completed" | "failed";
+  chapter_start: number;
+  chapter_end: number;
+  chapter_ids: string[];
+  volume_content_hash?: string | null;
+  expected_duration_ms: number;
+  actual_duration_ms: number;
+  exceeds_target_duration: boolean;
+  cache_hit: boolean;
+  filename: string;
+  size_bytes: number;
+  verification_report?: Record<string, unknown> | null;
+  error_message?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PackagingJob {
+  id: string;
+  project_id: string;
+  user_id: string;
+  status: "pending" | "running" | "completed" | "failed" | "cancelled";
+  format: "mp3_zip" | "m4b";
+  mode: "all_synthesized" | "selected" | "range";
+  split_strategy: "single" | "chapter_count" | "max_duration";
+  chapters_per_volume?: number | null;
+  max_duration_minutes?: number | null;
+  aac_bitrate: string;
+  total_volumes: number;
+  completed_volumes: number;
+  progress_percentage: number;
+  current_step?: string | null;
+  error_message?: string | null;
+  expires_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  volumes: PackagingVolume[];
+}
+
+export interface PackagingJobListResponse {
+  jobs: PackagingJob[];
+  total: number;
+}
+
 export interface ProjectArchivePreviewResponse {
   title: string;
   author: string | null;

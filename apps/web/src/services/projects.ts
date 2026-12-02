@@ -2,8 +2,11 @@ import { apiClient } from "./api-client";
 import type {
   ApiResponse,
   CreateProjectDto,
+  CreatePackagingJobRequest,
   PackageChaptersRequest,
   PackagePreviewResponse,
+  PackagingJob,
+  PackagingJobListResponse,
   PaginatedProjects,
   Project,
   ProjectArchivePreviewResponse,
@@ -280,3 +283,58 @@ export async function importProjectArchive(
 
 
 
+
+export async function createPackagingJob(
+  projectId: string,
+  payload: CreatePackagingJobRequest,
+): Promise<PackagingJob> {
+  const response = await apiClient.post<ApiResponse<PackagingJob>>(
+    `/projects/${projectId}/packaging-jobs`,
+    payload,
+  );
+  return response.data.data;
+}
+
+export async function listPackagingJobs(projectId: string): Promise<PackagingJobListResponse> {
+  const response = await apiClient.get<ApiResponse<PackagingJobListResponse>>(
+    `/projects/${projectId}/packaging-jobs`,
+  );
+  return response.data.data;
+}
+
+export async function resumePackagingJob(
+  projectId: string,
+  jobId: string,
+): Promise<PackagingJob> {
+  const response = await apiClient.post<ApiResponse<PackagingJob>>(
+    `/projects/${projectId}/packaging-jobs/${jobId}/resume`,
+  );
+  return response.data.data;
+}
+
+export async function deletePackagingJob(projectId: string, jobId: string): Promise<void> {
+  await apiClient.delete(`/projects/${projectId}/packaging-jobs/${jobId}`);
+}
+
+export async function downloadPackagingVolume(
+  projectId: string,
+  jobId: string,
+  volumeId: string,
+  fallbackFilename: string,
+  format: "mp3_zip" | "m4b",
+): Promise<void> {
+  const response = await apiClient.get<Blob>(
+    `/projects/${projectId}/packaging-jobs/${jobId}/volumes/${volumeId}/download`,
+    { responseType: "blob" },
+  );
+  const mime = format === "m4b" ? "audio/mp4" : "application/zip";
+  const blob = new Blob([response.data], { type: mime });
+  const downloadUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = downloadUrl;
+  link.setAttribute("download", fallbackFilename);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(downloadUrl);
+}

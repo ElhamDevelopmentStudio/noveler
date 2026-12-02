@@ -32,6 +32,7 @@ import {
   downloadPackagedChaptersArchive,
 } from "@/services/projects";
 import { generateChapterPackaging } from "@/services/voice-design";
+import { PackagingJobsPanel } from "./packaging-jobs-panel";
 import { cn } from "@/lib/utils";
 
 export interface PackageDownloadDialogProps {
@@ -636,6 +637,17 @@ export function PackageDownloadDialog({
                   )}
                 </Button>
               </div>
+
+              {/* Async Multi-Volume M4B & MP3 ZIP Packaging */}
+              <PackagingJobsPanel
+                projectId={project.id}
+                mode={mode}
+                selectedChapterIds={Array.from(selectedChapterIds)}
+                rangeStart={rangeStart}
+                rangeEnd={rangeEnd}
+                hasReadyAudio={hasReadyAudio}
+                open={open}
+              />
             </>
           )}
 
