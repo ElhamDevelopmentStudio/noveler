@@ -73,6 +73,7 @@ class VoiceService:
             reference_text=voice.reference_text,
             description=getattr(voice, "description", None),
             duration_seconds=voice.duration_seconds,
+            default_seed=getattr(voice, "default_seed", None),
             is_default=is_def,
             default_for_gender=def_gender,
             created_at=voice.created_at,
@@ -212,6 +213,8 @@ class VoiceService:
         project_id: str | None = None,
         reference_text: str | None = None,
         description: str | None = None,
+        default_seed: int | None = None,
+        clear_default_seed: bool = False,
         avatar_file: UploadFile | None = None,
         db: AsyncSession = None,  # type: ignore
     ) -> VoiceModel:
@@ -291,6 +294,8 @@ class VoiceService:
         is_global: bool | None = None,
         reference_text: str | None = None,
         description: str | None = None,
+        default_seed: int | None = None,
+        clear_default_seed: bool = False,
         avatar_file: UploadFile | None = None,
         db: AsyncSession = None,  # type: ignore
     ) -> VoiceModel:
@@ -318,6 +323,11 @@ class VoiceService:
 
         if description is not None:
             voice.description = description.strip() if description.strip() else None
+
+        if clear_default_seed:
+            voice.default_seed = None
+        elif default_seed is not None:
+            voice.default_seed = max(0, int(default_seed))
 
         if avatar_file and avatar_file.filename:
             avatar_ext = Path(avatar_file.filename).suffix.lower()

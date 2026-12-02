@@ -101,11 +101,13 @@ async def update_voice(
     is_global: bool | None = Form(None),
     reference_text: str | None = Form(None),
     description: str | None = Form(None),
+    default_seed: int | None = Form(None),
+    clear_default_seed: bool = Form(False),
     avatar_file: UploadFile | None = File(None),
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[VoiceResponseSchema]:
-    """Update metadata, scope, transcript, or avatar of a voice."""
+    """Update metadata, scope, transcript, seed, or avatar of a voice."""
     voice = await VoiceService.update_voice(
         voice_id=voice_id,
         user_id=current_user.id,
@@ -114,6 +116,8 @@ async def update_voice(
         is_global=is_global,
         reference_text=reference_text,
         description=description,
+        default_seed=default_seed,
+        clear_default_seed=clear_default_seed,
         avatar_file=avatar_file,
         db=db,
     )

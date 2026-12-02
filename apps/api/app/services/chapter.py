@@ -848,6 +848,12 @@ class ChapterService:
         if "voice_filter_id" in dump:
             segment.voice_filter_id = dump["voice_filter_id"] if dump["voice_filter_id"] else None
 
+        if "pause_after_ms" in dump:
+            # Explicit 0 is valid; None clears the override back to project defaults
+            segment.pause_after_ms = (
+                max(0, int(dump["pause_after_ms"])) if dump["pause_after_ms"] is not None else None
+            )
+
         await db.commit()
         await db.refresh(segment)
         return ScriptSegmentResponse.model_validate(segment)
@@ -1959,7 +1965,30 @@ class ChapterService:
             )
             allow_dev = True
 
-        # 2. Build surgical single-segment chapter manifest without mutating active session relationships
+        # 2. Resolve generation seed (explicit payload -> voice default -> random 31-bit int)
+        import hashlib
+        import random
+        from app.core.audio_pacing import resolve_pause_after_ms
+        from app.models.segment_take import SegmentTakeModel
+        from app.models.voice import VoiceModel
+        from app.schemas.chapter import SegmentTakeResponse
+
+        resolved_voice: VoiceModel | None = None
+        target_voice_id = getattr(payload, "character_voice_id", None) or (
+            segment.character.voice_id if segment.character else None
+        )
+        if target_voice_id:
+            resolved_voice = (
+                await db.execute(select(VoiceModel).where(VoiceModel.id == target_voice_id))
+            ).scalar_one_or_none()
+
+        resolved_seed = payload.seed
+        if resolved_seed is None and resolved_voice and resolved_voice.default_seed is not None:
+            resolved_seed = int(resolved_voice.default_seed)
+        if resolved_seed is None:
+            resolved_seed = random.randint(1, 2_147_483_647)
+
+        # Build surgical single-segment chapter manifest without mutating active session relationships
         surgical_seg = ScriptSegmentModel(
             id=segment.id,
             chapter_id=chapter.id,
@@ -1968,13 +1997,19 @@ class ChapterService:
             speaker=segment.speaker,
             speaker_gender=segment.speaker_gender,
             delivery_type=segment.delivery_type,
+            continuation_type=segment.continuation_type,
             emotion=segment.emotion,
+            emotion_profile=segment.emotion_profile,
             voice_filter_id=segment.voice_filter_id,
             sfx_cues=segment.sfx_cues,
             atmosphere_id=segment.atmosphere_id,
             atmosphere_name=segment.atmosphere_name,
             atmosphere_volume=segment.atmosphere_volume,
+            pause_after_ms=segment.pause_after_ms,
         )
+        # Attach requested seed ephemerally for manifest builder
+        setattr(surgical_seg, "_requested_seed", resolved_seed)
+
         surgical_chapter = ChapterModel(
             id=chapter.id,
             project_id=chapter.project_id,
@@ -1983,7 +2018,9 @@ class ChapterService:
             segments=[surgical_seg],
         )
 
-        preferred_model = getattr(payload, "preferred_tts_model", None)
+        preferred_model = getattr(payload, "preferred_tts_model", None) or (
+            getattr(user_obj, "preferred_tts_model", None) if user_obj else None
+        ) or "qwen3-tts"
 
         # 3. Dispatch Kaggle GPU worker with 1-segment workload (terminates immediately upon completion)
         dispatch_res = await KaggleWorkerService.dispatch_worker(
@@ -2005,22 +2042,78 @@ class ChapterService:
         )
 
         take_url = receipt.get("audio_url") if receipt else None
+        take_storage_key = receipt.get("storage_key") if receipt else None
         duration_ms = receipt.get("duration_ms", 1000) if receipt else 1000
+        receipt_seed = receipt.get("generation_seed", resolved_seed) if receipt else resolved_seed
+        sample_rate = receipt.get("sample_rate") if receipt else (22050 if preferred_model == "indextts-2.5" else 24000)
+        num_samples = receipt.get("num_samples") if receipt else None
 
+        if not take_storage_key:
+            take_storage_key = f"projects/{project_id}/audio/takes/{segment.id}.wav"
         if not take_url:
-            fallback_key = f"projects/{project_id}/audio/takes/{segment.id}.wav"
-            take_url = presign_r2_url_or_key(fallback_key) or fallback_key
+            take_url = presign_r2_url_or_key(take_storage_key) or take_storage_key
+
+        # 5. Record immutable SegmentTakeModel with full generation provenance
+        existing_takes = list(
+            (
+                await db.execute(
+                    select(SegmentTakeModel)
+                    .where(SegmentTakeModel.segment_id == segment.id)
+                    .order_by(SegmentTakeModel.take_number.desc())
+                )
+            ).scalars().all()
+        )
+        next_take_number = (existing_takes[0].take_number + 1) if existing_takes else 1
+        for prev in existing_takes:
+            prev.is_active = False
+
+        voice_ref_digest = None
+        if resolved_voice and resolved_voice.audio_storage_key:
+            ref_sig = f"{resolved_voice.audio_storage_key}|{resolved_voice.updated_at.isoformat() if resolved_voice.updated_at else ''}"
+            voice_ref_digest = hashlib.sha256(ref_sig.encode("utf-8")).hexdigest()
+
+        new_take = SegmentTakeModel(
+            segment_id=segment.id,
+            chapter_id=chapter.id,
+            project_id=project_id,
+            take_number=next_take_number,
+            is_active=True,
+            seed=receipt_seed,
+            tts_model=preferred_model,
+            tts_model_version=receipt.get("tts_model_version") if receipt else None,
+            tts_engine_version=receipt.get("tts_engine_version") if receipt else None,
+            voice_id=resolved_voice.id if resolved_voice else target_voice_id,
+            voice_audio_sha256=voice_ref_digest,
+            instruction_text=segment.emotion,
+            generation_config={
+                "speed": payload.speed,
+                "stability": payload.stability,
+                "similarity": payload.similarity,
+                "emotion_profile": segment.emotion_profile,
+                "voice_filter_id": segment.voice_filter_id,
+                "delivery_type": segment.delivery_type,
+            },
+            audio_storage_key=take_storage_key,
+            audio_url=take_url,
+            sample_rate=sample_rate,
+            num_samples=num_samples,
+            duration_ms=duration_ms,
+        )
+        db.add(new_take)
+        await db.flush()
 
         segment.audio_url = take_url
         segment.duration_ms = duration_ms
         segment.audio_status = "complete"
+        segment.active_take_id = new_take.id
 
-        # 5. Recalculate alignment_json for the chapter with updated take
+        # 6. Recalculate alignment_json for the chapter using project audio pacing defaults
         alignments_data = []
         current_ms = 0
         sorted_segs = sorted(chapter.segments, key=lambda s: s.order_index)
+        pacing_cfg = (project.settings or {}).get("audio_pacing") if project else None
 
-        for s in sorted_segs:
+        for idx_s, s in enumerate(sorted_segs):
             seg_dur = s.duration_ms or max(800, len(s.text.split()) * 387)
             start_ms = current_ms
             end_ms = start_ms + seg_dur
@@ -2035,22 +2128,121 @@ class ChapterService:
                     "audio_url": s.audio_url,
                 }
             )
-            current_ms = end_ms + 300
+            nxt = sorted_segs[idx_s + 1] if idx_s + 1 < len(sorted_segs) else None
+            pause_ms = resolve_pause_after_ms(
+                {
+                    "pause_after_ms": s.pause_after_ms,
+                    "speaker": s.speaker,
+                    "continuation_type": s.continuation_type,
+                },
+                (
+                    {
+                        "speaker": nxt.speaker,
+                        "continuation_type": nxt.continuation_type,
+                    }
+                    if nxt
+                    else None
+                ),
+                pacing_cfg,
+            )
+            current_ms = end_ms + pause_ms
 
         chapter.alignment_json = json.dumps(alignments_data)
         chapter.estimated_duration_seconds = max(1, current_ms // 1000)
 
         await db.commit()
         await db.refresh(segment)
+        await db.refresh(new_take)
 
         return SegmentRegenerateAudioResponse(
             segment=ScriptSegmentResponse.model_validate(segment),
             chapter_id=chapter.id,
-            take_number=1,
+            take_number=new_take.take_number,
+            seed=new_take.seed,
+            take=SegmentTakeResponse.model_validate(new_take),
             duration_ms=segment.duration_ms,
             audio_url=segment.audio_url,
-            message="Single-line take synthesized via Kaggle GPU worker",
+            message=f"Take #{new_take.take_number} synthesized (seed {new_take.seed})",
         )
+
+    @staticmethod
+    async def list_segment_takes(
+        project_id: str,
+        segment_id: str,
+        db: AsyncSession,
+    ) -> "SegmentTakeListResponse":
+        """List all immutable audio takes for a script segment."""
+        from app.models.segment_take import SegmentTakeModel
+        from app.schemas.chapter import SegmentTakeListResponse, SegmentTakeResponse
+
+        seg_stmt = (
+            select(ScriptSegmentModel)
+            .join(ChapterModel, ScriptSegmentModel.chapter_id == ChapterModel.id)
+            .where(ScriptSegmentModel.id == segment_id, ChapterModel.project_id == project_id)
+        )
+        segment = (await db.execute(seg_stmt)).scalar_one_or_none()
+        if not segment:
+            raise NotFoundError(f"Segment '{segment_id}' not found in project '{project_id}'")
+
+        takes = list(
+            (
+                await db.execute(
+                    select(SegmentTakeModel)
+                    .where(SegmentTakeModel.segment_id == segment_id)
+                    .order_by(SegmentTakeModel.take_number.desc())
+                )
+            ).scalars().all()
+        )
+        return SegmentTakeListResponse(
+            segment_id=segment.id,
+            active_take_id=segment.active_take_id,
+            takes=[SegmentTakeResponse.model_validate(t) for t in takes],
+        )
+
+    @staticmethod
+    async def activate_segment_take(
+        project_id: str,
+        segment_id: str,
+        take_id: str,
+        db: AsyncSession,
+    ) -> "SegmentTakeResponse":
+        """Switch a segment's active audio to a prior immutable take."""
+        from app.models.segment_take import SegmentTakeModel
+        from app.schemas.chapter import SegmentTakeResponse
+
+        seg_stmt = (
+            select(ScriptSegmentModel)
+            .join(ChapterModel, ScriptSegmentModel.chapter_id == ChapterModel.id)
+            .where(ScriptSegmentModel.id == segment_id, ChapterModel.project_id == project_id)
+        )
+        segment = (await db.execute(seg_stmt)).scalar_one_or_none()
+        if not segment:
+            raise NotFoundError(f"Segment '{segment_id}' not found in project '{project_id}'")
+
+        takes = list(
+            (
+                await db.execute(
+                    select(SegmentTakeModel).where(SegmentTakeModel.segment_id == segment_id)
+                )
+            ).scalars().all()
+        )
+        target = next((t for t in takes if t.id == take_id), None)
+        if not target:
+            raise NotFoundError(f"Take '{take_id}' not found for segment '{segment_id}'")
+
+        for t in takes:
+            t.is_active = t.id == target.id
+
+        segment.active_take_id = target.id
+        if target.audio_url:
+            segment.audio_url = target.audio_url
+        if target.duration_ms is not None:
+            segment.duration_ms = target.duration_ms
+        segment.audio_status = "complete"
+
+        await db.commit()
+        await db.refresh(target)
+        return SegmentTakeResponse.model_validate(target)
 
     @staticmethod
     async def generate_batch_audio(

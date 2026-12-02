@@ -270,8 +270,9 @@ def build_segment_take_cache_hash(
     emotion_profile: dict[str, Any] | None,
     voice_filter_id: str | None,
     sfx_cues: list[dict[str, Any]] | None,
+    seed: int | None = None,
 ) -> str:
-    """Compute a deterministic 24-char SHA-256 take cache key covering model, voice ref, and emotion."""
+    """Compute a deterministic 24-char SHA-256 take cache key covering model, voice ref, emotion, and seed."""
     import hashlib
 
     normalized_profile = None
@@ -285,20 +286,21 @@ def build_segment_take_cache_hash(
             "narrator_speed": round(float(emotion_profile.get("narrator_speed", 1.0)), 2),
         }
 
-    hash_payload = json.dumps(
-        {
-            "text": text,
-            "tts_model": tts_model,
-            "voice_id": voice_id,
-            "voice_ref_version": voice_ref_version,
-            "speaker_gender": speaker_gender or "male",
-            "emotion": emotion,
-            "emotion_profile": normalized_profile,
-            "voice_filter_id": voice_filter_id,
-            "sfx_cues": sfx_cues or [],
-        },
-        sort_keys=True,
-    )
+    payload_dict: dict[str, Any] = {
+        "text": text,
+        "tts_model": tts_model,
+        "voice_id": voice_id,
+        "voice_ref_version": voice_ref_version,
+        "speaker_gender": speaker_gender or "male",
+        "emotion": emotion,
+        "emotion_profile": normalized_profile,
+        "voice_filter_id": voice_filter_id,
+        "sfx_cues": sfx_cues or [],
+    }
+    if seed is not None:
+        payload_dict["seed"] = int(seed)
+
+    hash_payload = json.dumps(payload_dict, sort_keys=True)
     return hashlib.sha256(hash_payload.encode("utf-8")).hexdigest()[:24]
 
 
@@ -1979,7 +1981,43 @@ for ch in chapters:
                 if best_pcm:
                     indextts_pregen_pcm[seg_obj.get("id")] = best_pcm
 
+    audio_pacing_cfg = manifest.get("audio_pacing") or {{}}
+    def _resolve_pause_after_ms(cur_s, nxt_s, cfg):
+        explicit = cur_s.get("pause_after_ms")
+        if explicit is not None:
+            return max(0, min(10000, int(explicit)))
+        if nxt_s is None:
+            return 0
+        mult = max(0.5, min(2.0, float(cfg.get("pacing_multiplier", 1.0) or 1.0)))
+        if cur_s.get("is_chapter_title"):
+            base = int(cfg.get("chapter_title_ms", 900) if cfg.get("chapter_title_ms") is not None else 900)
+        elif cur_s.get("continuation_type") == "starts_phrase" or nxt_s.get("continuation_type") == "completes_phrase":
+            base = int(cfg.get("continuation_ms", 140) if cfg.get("continuation_ms") is not None else 140)
+        elif cur_s.get("is_scene_break"):
+            base = int(cfg.get("scene_break_ms", 750) if cfg.get("scene_break_ms") is not None else 750)
+        else:
+            c_spk = (cur_s.get("speaker") or "Narrator").strip().lower()
+            n_spk = (nxt_s.get("speaker") or "Narrator").strip().lower()
+            if c_spk == n_spk:
+                base = int(cfg.get("same_speaker_ms", 240) if cfg.get("same_speaker_ms") is not None else 240)
+            else:
+                base = int(cfg.get("speaker_change_ms", 440) if cfg.get("speaker_change_ms") is not None else 440)
+        return max(0, int(round(base * mult)))
+
     for seg_idx, seg in enumerate(segments):
+        seg_seed = seg.get("seed")
+        if seg_seed is not None:
+            try:
+                seg_seed = int(seg_seed)
+                import random as _seg_rng
+                _seg_rng.seed(seg_seed)
+                if "torch" in sys.modules:
+                    _t_mod = sys.modules["torch"]
+                    _t_mod.manual_seed(seg_seed)
+                    if _t_mod.cuda.is_available():
+                        _t_mod.cuda.manual_seed_all(seg_seed)
+            except Exception:
+                pass
         if seg_idx > 0 and seg_idx % 20 == 0:
             if _is_job_cancelled():
                 print(f"Shutdown signal detected mid-chapter {{ch_num}} at segment {{seg_idx}}. Exiting immediately.")
@@ -2602,6 +2640,10 @@ for ch in chapters:
                 "start_ms": start_ms,
                 "end_ms": end_ms,
                 "duration_ms": dur_ms,
+                "sample_rate": sample_rate,
+                "num_samples": len(final_seg_pcm) // 2,
+                "generation_seed": seg_seed,
+                "tts_model": "{tts_model}",
                 "storage_key": seg_take_key,
                 "audio_url": seg_audio_url,
                 "status": "complete",
@@ -2627,11 +2669,13 @@ for ch in chapters:
                 "audio_url": seg_audio_url,
             }})
 
-        # Inter-segment silence padding (900ms after chapter title intro, 300ms between segments)
-        pause_after_ms = int(seg.get("pause_after_ms") or (900 if seg.get("is_chapter_title") else 300))
+        # Inter-segment silence padding (context-aware project pacing defaults; explicit 0ms preserved)
+        next_seg = segments[seg_idx + 1] if seg_idx + 1 < len(segments) else None
+        pause_after_ms = _resolve_pause_after_ms(seg, next_seg, audio_pacing_cfg)
         last_pause_after_ms = pause_after_ms
         current_ms = end_ms + pause_after_ms
-        full_audio_frames.extend(b"\\x00" * (int(sample_rate * (pause_after_ms / 1000.0)) * 2))
+        if pause_after_ms > 0:
+            full_audio_frames.extend(b"\\x00" * (int(sample_rate * (pause_after_ms / 1000.0)) * 2))
 
     # Ensure ACX-compliant chapter lead-out silence (at least 2.0s tail)
     if segments and full_audio_frames:
@@ -2966,6 +3010,7 @@ class KaggleWorkerService:
                         "audio_storage_key": v.audio_storage_key,
                         "updated_at": v.updated_at.isoformat() if getattr(v, "updated_at", None) else None,
                         "reference_text": v.reference_text,
+                        "default_seed": getattr(v, "default_seed", None),
                     }
         except Exception as exc:
             logger.warning("Could not query voices from DB for manifest: %s. Using project.voices fallback.", exc)
@@ -2985,6 +3030,7 @@ class KaggleWorkerService:
                     "gender": v.gender,
                     "audio_url": audio_url,
                     "reference_text": v.reference_text,
+                    "default_seed": getattr(v, "default_seed", None),
                 }
 
         sfx_library_map: dict[str, Any] = {}
@@ -3135,6 +3181,9 @@ class KaggleWorkerService:
                     speaker=s.speaker,
                     delivery_type=s.delivery_type,
                 )
+                seg_seed = getattr(s, "_requested_seed", None)
+                if seg_seed is None and seg_voice_meta.get("default_seed") is not None:
+                    seg_seed = int(seg_voice_meta["default_seed"])
                 content_hash = build_segment_take_cache_hash(
                     text=raw_text,
                     tts_model=tts_model,
@@ -3145,6 +3194,7 @@ class KaggleWorkerService:
                     emotion_profile=seg_emotion_profile,
                     voice_filter_id=seg_filter_id,
                     sfx_cues=seg_sfx,
+                    seed=seg_seed,
                 )
                 cache_key = f"projects/{project.id}/audio/cache/{content_hash}.wav"
 
@@ -3156,6 +3206,7 @@ class KaggleWorkerService:
                         "speaker": s.speaker,
                         "speaker_gender": s.speaker_gender or "male",
                         "delivery_type": s.delivery_type or "dialogue",
+                        "continuation_type": getattr(s, "continuation_type", "none") or "none",
                         "emotion": s.emotion,
                         "emotion_profile": seg_emotion_profile,
                         "voice_id": seg_voice_id,
@@ -3165,6 +3216,8 @@ class KaggleWorkerService:
                         "atmosphere_id": s.atmosphere_id,
                         "atmosphere_name": s.atmosphere_name,
                         "atmosphere_volume": s.atmosphere_volume,
+                        "pause_after_ms": getattr(s, "pause_after_ms", None),
+                        "seed": seg_seed,
                         "content_hash": content_hash,
                         "cache_key": cache_key,
                     }
@@ -3178,6 +3231,8 @@ class KaggleWorkerService:
                 }
             )
 
+        from app.core.audio_pacing import normalize_audio_pacing
+
         project_cfg = project.settings or {}
         manifest = {
             "job_id": job_id,
@@ -3186,6 +3241,7 @@ class KaggleWorkerService:
             "tts_model": tts_model,
             "lane_index": lane_index,
             "created_at": datetime.now(UTC).isoformat(),
+            "audio_pacing": normalize_audio_pacing(project_cfg.get("audio_pacing")),
             "clean_reference_voices": bool(project_cfg.get("clean_reference_voices", False)),
             "enable_neural_denoise": bool(project_cfg.get("enable_neural_denoise", False)),
             "chatterbox_pacing_ellipsis": bool(project_cfg.get("chatterbox_pacing_ellipsis", False)),

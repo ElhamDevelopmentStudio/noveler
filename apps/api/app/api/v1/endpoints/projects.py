@@ -37,6 +37,8 @@ from app.schemas.chapter import (
     ScriptSegmentUpdateSchema,
     SegmentRegenerateAudioResponse,
     SegmentRegenerateAudioSchema,
+    SegmentTakeListResponse,
+    SegmentTakeResponse,
 )
 from app.schemas.parse_job import ParseJobResponse
 from app.schemas.project import (
@@ -163,7 +165,9 @@ async def update_project_settings(
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Update project settings such as paralinguistic tag toggles."""
+    """Update project settings such as paralinguistic tag toggles and audio pacing defaults."""
+    from app.core.audio_pacing import normalize_audio_pacing
+
     project = await ProjectService.get_project_by_id(project_id, db)
     current_settings = dict(project.settings or {})
     if payload.paralinguistic_tags_enabled is not None:
@@ -172,6 +176,11 @@ async def update_project_settings(
         active = dict(current_settings.get("active_paralinguistic_tags", {}))
         active.update(payload.active_paralinguistic_tags)
         current_settings["active_paralinguistic_tags"] = active
+    if payload.audio_pacing is not None:
+        existing_pacing = normalize_audio_pacing(current_settings.get("audio_pacing"))
+        pacing_updates = payload.audio_pacing.model_dump(exclude_none=True)
+        existing_pacing.update(pacing_updates)
+        current_settings["audio_pacing"] = normalize_audio_pacing(existing_pacing)
     project.settings = current_settings
     await db.commit()
     await db.refresh(project)
@@ -861,6 +870,43 @@ async def regenerate_segment_audio(
     return ApiResponse(
         data=data,
         message=data.message,
+    )
+
+
+@router.get(
+    "/{project_id}/segments/{segment_id}/takes",
+    response_model=ApiResponse[SegmentTakeListResponse],
+)
+async def list_segment_takes(
+    project_id: str,
+    segment_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List all immutable audio takes and generation provenance for a segment."""
+    data = await ChapterService.list_segment_takes(project_id, segment_id, db)
+    return ApiResponse(
+        data=data,
+        message="Segment takes retrieved successfully",
+    )
+
+
+@router.post(
+    "/{project_id}/segments/{segment_id}/takes/{take_id}/activate",
+    response_model=ApiResponse[SegmentTakeResponse],
+)
+async def activate_segment_take(
+    project_id: str,
+    segment_id: str,
+    take_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Activate a prior immutable take as the segment's active audio."""
+    data = await ChapterService.activate_segment_take(project_id, segment_id, take_id, db)
+    return ApiResponse(
+        data=data,
+        message="Segment take activated successfully",
     )
 
 
