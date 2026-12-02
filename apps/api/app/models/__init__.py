@@ -5,6 +5,7 @@ from app.models.character import CharacterModel
 from app.models.colab_account import ColabAccountModel
 from app.models.job_log import JobLogModel
 from app.models.kaggle_account import KaggleAccountModel
+from app.models.packaging_job import PackagingJobModel, PackagingVolumeModel
 from app.models.parse_job import ParseJobModel
 from app.models.project import DEFAULT_PROJECT_SETTINGS, STATUS_LABELS, ProjectModel, ProjectStatus
 from app.models.pronunciation import PronunciationRuleModel
@@ -26,6 +27,8 @@ __all__ = [
     "ScriptSegmentModel",
     "JobLogModel",
     "KaggleAccountModel",
+    "PackagingJobModel",
+    "PackagingVolumeModel",
     "ParseJobModel",
     "ProjectModel",
     "ProjectStatus",
