@@ -120,11 +120,15 @@ async def init_db() -> None:
             logger.error("Failed to initialize database: %s", exc)
             raise
 
-    # Ensure newly added optional columns exist on pre-existing dev databases
+    # Ensure newly added optional columns exist on pre-existing databases
     for ddl in (
         "ALTER TABLE users ADD COLUMN preferences JSON",
         "ALTER TABLE users ADD COLUMN hf_token_encrypted VARCHAR(512)",
         "ALTER TABLE script_segments ADD COLUMN emotion_profile JSON",
+        "ALTER TABLE script_segments ADD COLUMN pause_after_ms INTEGER",
+        "ALTER TABLE script_segments ADD COLUMN active_take_id VARCHAR(36)",
+        "CREATE INDEX IF NOT EXISTS ix_script_segments_active_take_id ON script_segments (active_take_id)",
+        "ALTER TABLE voices ADD COLUMN default_seed INTEGER",
     ):
         try:
             async with get_engine().begin() as conn:
