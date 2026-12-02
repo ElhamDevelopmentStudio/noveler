@@ -1649,6 +1649,163 @@ def test_detect_narrative_pov_third_person_with_embedded_first_person_thoughts()
     assert pov["mode"] == "third_person"
 
 
+@pytest.mark.asyncio
+async def test_stage_b_compact_sequential_ids_and_overlap_revisions(monkeypatch):
+    """
+    Verify that:
+    1. Long UUID segment IDs (> 8 chars) are compacted to sequential S1..Sn in the prompt
+       and mapped back deterministically for dialogue_attributions, overlap_revisions, and merge_spans.
+    2. dialogue_targets omits duplicated text (referencing scene_transcript by segment_id).
+    3. Same-scene overlap dialogue segments include prior_speaker inline and can be revised
+       via overlap_revisions while preserving their existing emotion_profile and paralinguistic_tag.
+    """
+    monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+    monkeypatch.setattr(settings, "DEEPSEEK_MODEL", "deepseek-chat")
+
+    uid_frozen_overlap = "00000000-0000-0000-0000-000000000000"
+    uid_overlap_diag = "11111111-1111-1111-1111-111111111111"
+    uid_narr = "22222222-2222-2222-2222-222222222222"
+    uid_new_diag = "33333333-3333-3333-3333-333333333333"
+    uid_narr_2 = "44444444-4444-4444-4444-444444444444"
+
+    segs = [
+        ScriptSegmentModel(id=uid_frozen_overlap, chapter_id="c1", order_index=0, text='"I already locked the gate."', is_dialogue=True, delivery_type="dialogue"),
+        ScriptSegmentModel(id=uid_overlap_diag, chapter_id="c1", order_index=1, text='"Wait for me at the gate."', is_dialogue=True, delivery_type="dialogue"),
+        ScriptSegmentModel(id=uid_narr, chapter_id="c1", order_index=2, text="Penia called out from behind him.", is_dialogue=False, delivery_type="narration"),
+        ScriptSegmentModel(id=uid_new_diag, chapter_id="c1", order_index=3, text='"Fine, hurry up."', is_dialogue=True, delivery_type="dialogue"),
+        ScriptSegmentModel(id=uid_narr_2, chapter_id="c1", order_index=4, text="Ed sighed and stopped.", is_dialogue=False, delivery_type="narration"),
+    ]
+
+    prior_decisions = [
+        {
+            "segment_id": uid_frozen_overlap,
+            "delivery_type": "dialogue",
+            "is_dialogue": True,
+            "is_internal_thought": False,
+            "speaker": "Ed Rothstaylor",
+            "raw_speaker_tag": None,
+            "gender": "male",
+            "paralinguistic_tag": None,
+            "confidence": 0.95,
+        },
+        {
+            "segment_id": uid_overlap_diag,
+            "delivery_type": "dialogue",
+            "is_dialogue": True,
+            "is_internal_thought": False,
+            "speaker": "General Male",
+            "raw_speaker_tag": None,
+            "gender": "male",
+            "paralinguistic_tag": "[gasp]",
+            "emotion_profile": {"label": "urgent", "vector": [0, 0, 0, 0.2, 0, 0, 0.1, 0.2], "emo_alpha": 0.5, "duration_factor": 0.96},
+            "confidence": 0.65,
+        },
+    ]
+
+    sent_body: dict = {}
+
+    class MockResponse:
+        status_code = 200
+        headers: dict = {}
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": json.dumps({
+                                "dialogue_attributions": [
+                                    {"segment_id": "S2", "speaker": "Penia Elias Kroel", "gender": "female", "confidence": 0.96},
+                                    {"segment_id": "S4", "speaker": "Ed Rothstaylor", "gender": "male", "confidence": 0.95},
+                                ],
+                                "merge_spans": [
+                                    {"start_segment_id": "S3", "end_segment_id": "S5", "target_speaker": "Narrator", "target_delivery_type": "narration"}
+                                ],
+                            })
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 40, "total_tokens": 140},
+            }
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, json=None, headers=None):
+            sent_body.update(json or {})
+            return MockResponse()
+
+    monkeypatch.setattr("app.services.tagger.httpx.AsyncClient", MockAsyncClient)
+
+    decisions, _usage, merge_spans = await StageBTaggingService.tag_window_with_deepseek(
+        window_segments=segs,
+        prior_decisions=prior_decisions,
+        project_settings={},
+        known_characters=[
+            {"canonical_name": "Ed Rothstaylor", "aliases": ["Ed"], "gender": "male"},
+            {"canonical_name": "Penia Elias Kroel", "aliases": ["Penia"], "gender": "female"},
+        ],
+        target_segment_ids={uid_narr, uid_new_diag, uid_narr_2},
+        return_merge_spans=True,
+    )
+
+    user_payload = json.loads(sent_body["messages"][1]["content"])
+    # 1. UUIDs compacted to S1..S5; high-confidence S1 stays frozen (only prior_speaker context),
+    #    unresolved S2 ("General Male") is included in dialogue_targets alongside new target S4.
+    assert [s["segment_id"] for s in user_payload["scene_transcript"]] == ["S1", "S2", "S3", "S4", "S5"]
+    assert user_payload["scene_transcript"][0]["prior_speaker"] == "Ed Rothstaylor"
+    assert user_payload["scene_transcript"][1]["prior_speaker"] == "General Male"
+    assert user_payload["dialogue_targets"] == [{"segment_id": "S2"}, {"segment_id": "S4"}]
+
+    # 2. Decisions mapped back to real UUIDs; frozen S1 preserved, S2 revised while preserving emotion & tag
+    dec_map = {d["segment_id"]: d for d in decisions}
+    assert dec_map[uid_frozen_overlap]["speaker"] == "Ed Rothstaylor"
+    assert dec_map[uid_overlap_diag]["speaker"] == "Penia Elias Kroel"
+    assert dec_map[uid_overlap_diag]["gender"] == "female"
+    assert dec_map[uid_overlap_diag]["paralinguistic_tag"] == "[gasp]"
+    assert dec_map[uid_overlap_diag]["emotion_profile"]["label"] == "urgent"
+    assert dec_map[uid_narr]["speaker"] == "Narrator"
+    assert dec_map[uid_new_diag]["speaker"] == "Ed Rothstaylor"
+
+    # 3. Merge spans mapped back to real UUIDs
+    assert len(merge_spans) == 1
+    assert merge_spans[0]["start_segment_id"] == uid_narr
+    assert merge_spans[0]["end_segment_id"] == uid_narr_2
+
+
+def test_classify_attribution_difficulty():
+    """Verify explicit / anaphoric / implicit difficulty classification."""
+    explicit_segs = [
+        ScriptSegmentModel(id="s0", chapter_id="c1", order_index=0, text='"Watch out!"', is_dialogue=True),
+        ScriptSegmentModel(id="s1", chapter_id="c1", order_index=1, text="Klein shouted loudly.", is_dialogue=False),
+    ]
+    anaphoric_segs = [
+        ScriptSegmentModel(id="s2", chapter_id="c1", order_index=0, text='"I saw it."', is_dialogue=True),
+        ScriptSegmentModel(id="s3", chapter_id="c1", order_index=1, text="He whispered back.", is_dialogue=False),
+    ]
+    implicit_segs = [
+        ScriptSegmentModel(id="s4", chapter_id="c1", order_index=0, text="The wind howled outside.", is_dialogue=False),
+        ScriptSegmentModel(id="s5", chapter_id="c1", order_index=1, text='"Then move!"', is_dialogue=True),
+        ScriptSegmentModel(id="s6", chapter_id="c1", order_index=2, text="Rain hammered the glass.", is_dialogue=False),
+    ]
+    assert StageBTaggingService.classify_attribution_difficulty(explicit_segs, 0) == "explicit"
+    assert StageBTaggingService.classify_attribution_difficulty(anaphoric_segs, 0) == "anaphoric"
+    assert StageBTaggingService.classify_attribution_difficulty(implicit_segs, 1) == "implicit"
+
+
+
 
 
 

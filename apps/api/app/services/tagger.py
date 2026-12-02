@@ -148,6 +148,10 @@ Do NOT output decisions or JSON objects for narration, descriptive prose, or sys
        - Keep "duration_factor" between 0.92 and 1.12 (>1.0 slower/solemn/exhausted, <1.0 urgent/snappy).
    - Also output a single top-level "scene_narration_emotion" object for the subtle ambient mood of the Narration and Internal Thoughts in this scene (keep its "emo_alpha" strictly subtle between 0.20 and 0.35, and keep its "vocal_direction" brief like "Calm narration." or "Tense, clipped narration.").
 
+11. Overlap Boundary Re-evaluation (Incremental Context):
+   - Some earlier dialogue segments at the start of "scene_transcript" may include a "prior_speaker" field from the previous window's tail (which lacked following right-hand context).
+   - These overlap segments are included in "dialogue_targets" so you can confirm or correct them using the newly revealed right-hand context (e.g., a trailing speech tag, character entrance, vocative reply, or turn-taking parity). Keep "prior_speaker" if still accurate, or update it to the true speaker if the new context clarifies who spoke.
+
 JSON schema:
 {
   "scene_narration_emotion": {
@@ -479,6 +483,37 @@ class StageBTaggingService:
                 if candidate and not cls.is_invalid_character_name(candidate):
                     return candidate
         return None
+
+    ANAPHORIC_SPEECH_RE = re.compile(
+        rf"\b(?:he|she|they|i|we|the\s+(?:man|woman|boy|girl|old\s+man|young\s+man|professor|master|teacher|student|knight|guard|maid|servant|attendant|voice))\s+(?:[a-z]+\s+){{0,3}}(?:{SPEECH_VERBS})\b"
+        rf"|\b(?:{SPEECH_VERBS})\s+(?:he|she|they|i|we|the\s+(?:man|woman|boy|girl|old\s+man|young\s+man|professor|master|teacher|student|knight|guard|maid|servant|attendant|voice))\b",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def classify_attribution_difficulty(
+        cls,
+        segments: list[ScriptSegmentModel],
+        idx: int,
+    ) -> str:
+        """
+        Classify a dialogue segment into explicit / anaphoric / implicit attribution difficulty:
+        - explicit: named speech tag in the segment or ±1 adjacent non-dialogue narration beat.
+        - anaphoric: pronoun or common-noun speech verb without a proper character name.
+        - implicit: untagged dialogue requiring discourse or turn-taking inference.
+        """
+        if not segments or idx < 0 or idx >= len(segments):
+            return "implicit"
+        ctx = segments[idx].text or ""
+        if idx > 0 and not segments[idx - 1].is_dialogue:
+            ctx = (segments[idx - 1].text or "") + " " + ctx
+        if idx + 1 < len(segments) and not segments[idx + 1].is_dialogue:
+            ctx = ctx + " " + (segments[idx + 1].text or "")
+        if cls.find_textual_speaker_tag(ctx):
+            return "explicit"
+        if cls.ANAPHORIC_SPEECH_RE.search(ctx):
+            return "anaphoric"
+        return "implicit"
 
     @classmethod
     def has_dialogue_quotes(cls, text: str) -> bool:
@@ -1398,21 +1433,44 @@ class StageBTaggingService:
                 return True
             return False
 
-        # Identify dialogue segments that require attribution (excluding system prompts and internal thoughts)
+        prior_by_id = {d["segment_id"]: d for d in (prior_decisions or []) if "segment_id" in d}
+        overlap_dialogue_ids: set[str] = set()
+        revisable_overlap_ids: set[str] = set()
+        if target_segment_ids is not None:
+            for s in window_segments:
+                if s.id not in target_segment_ids and s.id in prior_by_id and prior_by_id[s.id].get("is_dialogue"):
+                    overlap_dialogue_ids.add(s.id)
+                    p_dec = prior_by_id[s.id]
+                    p_spk = p_dec.get("speaker")
+                    try:
+                        p_conf = float(p_dec.get("confidence", 0.9))
+                    except (TypeError, ValueError):
+                        p_conf = 0.9
+                    # Only re-evaluate unresolved or low-confidence tail quotes with new right-hand context;
+                    # high-confidence named speakers anchored by Window k's left-hand context stay frozen.
+                    if p_spk in {None, "", "General Male", "General Female"} or p_conf < 0.85:
+                        revisable_overlap_ids.add(s.id)
+
+        # Identify dialogue segments that require attribution (including unresolved/low-confidence
+        # same-scene overlap dialogue so Window k+1 can resolve them with newly revealed right-hand context)
         dialogue_segs = []
+        has_new_target_dialogue = False
         for w_idx, s in enumerate(window_segments):
-            if target_segment_ids is not None and s.id not in target_segment_ids:
+            is_revisable_overlap = s.id in revisable_overlap_ids
+            if target_segment_ids is not None and s.id not in target_segment_ids and not is_revisable_overlap:
                 continue
             if is_sys_segment(s):
                 continue
             if is_thought_segment(w_idx, s):
                 continue
-            if s.is_dialogue or cls.has_dialogue_quotes(s.text):
+            if is_revisable_overlap or s.is_dialogue or cls.has_dialogue_quotes(s.text):
                 dialogue_segs.append(s)
+                if not is_revisable_overlap:
+                    has_new_target_dialogue = True
 
-        # Optimization: If the window has NO dialogue segments at all (pure narration/system prompts/thoughts),
+        # Optimization: If the window has NO new dialogue segments at all (and no revisable overlap),
         # return deterministic narration/system/thought attributions immediately without burning LLM tokens.
-        if not dialogue_segs:
+        if not dialogue_segs or (target_segment_ids is not None and not has_new_target_dialogue and not revisable_overlap_ids):
             prior_by_id = {d["segment_id"]: d for d in prior_decisions if "segment_id" in d}
             clean_decisions: list[dict[str, Any]] = []
             for w_idx, s in enumerate(window_segments):
@@ -1460,20 +1518,46 @@ class StageBTaggingService:
                 return clean_decisions, {}, []
             return clean_decisions, {}
 
-        # Build full narrative transcript for contextual inference
-        scene_transcript = [
-            {
-                "segment_id": s.id,
-                "type": "dialogue" if s in dialogue_segs else ("system_prompt" if is_sys_segment(s) else ("internal_thought" if is_thought_segment(w_idx, s) else "narration")),
+        # Map long UUID segment IDs (> 8 chars) to compact sequential IDs ("S1", "S2", ...)
+        # to save input/output tokens and eliminate UUID typo/omission errors, while preserving
+        # short IDs (e.g. unit test mocks "d1", "n1") for compatibility.
+        real_to_prompt_id: dict[str, str] = {}
+        prompt_to_real_id: dict[str, str] = {}
+        for w_idx, s in enumerate(window_segments, start=1):
+            real_id = str(s.id)
+            p_id = f"S{w_idx}" if len(real_id) > 8 else real_id
+            real_to_prompt_id[real_id] = p_id
+            prompt_to_real_id[p_id] = real_id
+            prompt_to_real_id[real_id] = real_id
+
+        # Build full narrative transcript for contextual inference, including prior_speaker on same-scene overlap quotes
+        dialogue_seg_ids = {s.id for s in dialogue_segs}
+        scene_transcript: list[dict[str, Any]] = []
+        for w_idx, s in enumerate(window_segments):
+            is_diag_entry = s.id in dialogue_seg_ids or s.id in overlap_dialogue_ids
+            entry: dict[str, Any] = {
+                "segment_id": real_to_prompt_id[str(s.id)],
+                "type": (
+                    "dialogue"
+                    if is_diag_entry
+                    else (
+                        "system_prompt"
+                        if is_sys_segment(s)
+                        else ("internal_thought" if is_thought_segment(w_idx, s) else "narration")
+                    )
+                ),
                 "text": s.text,
             }
-            for w_idx, s in enumerate(window_segments)
-        ]
+            if s.id in overlap_dialogue_ids:
+                prior_spk = prior_by_id[s.id].get("speaker")
+                if prior_spk:
+                    entry["prior_speaker"] = prior_spk
+            scene_transcript.append(entry)
 
+        # Reference targets by compact segment_id only (full text is already present in scene_transcript)
         dialogue_targets = [
             {
-                "segment_id": s.id,
-                "text": s.text,
+                "segment_id": real_to_prompt_id[str(s.id)],
             }
             for s in dialogue_segs
         ]
@@ -1731,9 +1815,11 @@ class StageBTaggingService:
                         if isinstance(raw_merge_spans, list):
                             for ms in raw_merge_spans:
                                 if isinstance(ms, dict) and ms.get("start_segment_id") and ms.get("end_segment_id"):
+                                    raw_start = str(ms["start_segment_id"]).strip()
+                                    raw_end = str(ms["end_segment_id"]).strip()
                                     clean_merge_spans.append({
-                                        "start_segment_id": str(ms["start_segment_id"]).strip(),
-                                        "end_segment_id": str(ms["end_segment_id"]).strip(),
+                                        "start_segment_id": prompt_to_real_id.get(raw_start, raw_start),
+                                        "end_segment_id": prompt_to_real_id.get(raw_end, raw_end),
                                         "target_speaker": str(ms.get("target_speaker") or "Narrator").strip(),
                                         "target_delivery_type": str(ms.get("target_delivery_type") or "narration").strip(),
                                     })
@@ -1763,17 +1849,22 @@ class StageBTaggingService:
                     if isinstance(raw_attributions, list):
                         for d in raw_attributions:
                             if isinstance(d, dict) and d.get("segment_id"):
-                                attr_by_id[str(d["segment_id"]).strip()] = d
+                                raw_sid = str(d["segment_id"]).strip()
+                                real_sid = prompt_to_real_id.get(raw_sid, raw_sid)
+                                attr_by_id[real_sid] = d
 
                     dialogue_set = {s.id for s in dialogue_segs}
                     clean_decisions: list[dict[str, Any]] = []
-                    prior_by_id = {d["segment_id"]: d for d in prior_decisions if "segment_id" in d}
 
                     for w_idx, seg_obj in enumerate(window_segments):
                         seg_id = seg_obj.id
                         if target_segment_ids is not None and seg_id not in target_segment_ids and seg_id in prior_by_id:
-                            clean_decisions.append(prior_by_id[seg_id])
-                            continue
+                            # Non-dialogue and high-confidence named overlap segments stay frozen;
+                            # unresolved/low-confidence overlap dialogue segments are re-evaluated below
+                            # via attr_by_id (falling back to prior_by_id if omitted by the LLM).
+                            if seg_id not in revisable_overlap_ids or seg_id not in attr_by_id:
+                                clean_decisions.append(prior_by_id[seg_id])
+                                continue
 
                         if is_sys_segment(seg_obj):
                             clean_decisions.append({
@@ -1931,6 +2022,19 @@ class StageBTaggingService:
 
                         tag = cls.filter_paralinguistic_tag(d.get("paralinguistic_tag"), project_settings)
                         emo_prof = cls.sanitize_emotion_profile(d.get("emotion_profile"), delivery_type="dialogue")
+                        if seg_id in revisable_overlap_ids and seg_id in prior_by_id:
+                            prior_dec = prior_by_id[seg_id]
+                            if tag is None:
+                                tag = prior_dec.get("paralinguistic_tag")
+                            if emo_prof is None:
+                                emo_prof = prior_dec.get("emotion_profile")
+                            if speaker != prior_dec.get("speaker"):
+                                logger.info(
+                                    "Overlap boundary revision on segment %s: %s -> %s",
+                                    seg_id,
+                                    prior_dec.get("speaker"),
+                                    speaker,
+                                )
                         clean_decisions.append({
                             "segment_id": seg_id,
                             "delivery_type": "dialogue",
