@@ -2611,78 +2611,103 @@ for ch in chapters:
         if not final_seg_pcm:
             final_seg_pcm.extend(b"\\x00" * int(sample_rate * 0.3 * 2))
 
-        dur_ms = int((len(final_seg_pcm) / 2 / float(sample_rate)) * 1000)
+        # Sample-exact placement coordinates (zero cumulative sub-ms rounding drift)
+        start_sample = len(full_audio_frames) // 2
+        num_samples = len(final_seg_pcm) // 2
+        end_sample = start_sample + num_samples
         full_audio_frames.extend(final_seg_pcm)
 
-        start_ms = current_ms
-        end_ms = start_ms + dur_ms
+        start_ms = int(round((start_sample / float(sample_rate)) * 1000.0))
+        end_ms = int(round((end_sample / float(sample_rate)) * 1000.0))
+        dur_ms = max(0, end_ms - start_ms)
 
-        if not seg.get("is_chapter_title"):
-            seg_take_key = f"projects/{project_id}/audio/takes/" + str(seg_id) + ".wav"
-            seg_audio_url = f"{r2_endpoint}/{r2_bucket}/" + seg_take_key if "{r2_endpoint}" else None
+        is_title_seg = bool(seg.get("is_chapter_title"))
+        seg_take_key = (
+            f"projects/{project_id}/audio/takes/" + str(ch.get("id")) + "_title.wav"
+            if is_title_seg
+            else f"projects/{project_id}/audio/takes/" + str(seg_id) + ".wav"
+        )
+        seg_audio_url = f"{r2_endpoint}/{r2_bucket}/" + seg_take_key if "{r2_endpoint}" else None
 
-            seg_wav_buf = io.BytesIO()
-            with wave.open(seg_wav_buf, "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(sample_rate)
-                wf.writeframes(final_seg_pcm)
-            seg_wav_bytes = seg_wav_buf.getvalue()
+        seg_wav_buf = io.BytesIO()
+        with wave.open(seg_wav_buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(final_seg_pcm)
+        seg_wav_bytes = seg_wav_buf.getvalue()
 
-            # Submit take and receipt asynchronously to upload bus (0ms stall on generation loop)
-            seg_receipt_key = f"jobs/{job_id}/segments/" + str(seg_id) + ".json"
-            seg_receipt_data = {{
-                "job_id": "{job_id}",
-                "chapter_id": ch.get("id"),
-                "chapter_number": ch_num,
-                "segment_id": seg_id,
-                "order_index": seg.get("order_index", 0),
-                "start_ms": start_ms,
-                "end_ms": end_ms,
-                "duration_ms": dur_ms,
-                "sample_rate": sample_rate,
-                "num_samples": len(final_seg_pcm) // 2,
-                "generation_seed": seg_seed,
-                "tts_model": "{tts_model}",
-                "storage_key": seg_take_key,
-                "audio_url": seg_audio_url,
-                "status": "complete",
-            }}
-            seg_receipt_bytes = json.dumps(seg_receipt_data).encode("utf-8")
-            new_cache_key = cache_key if (cache_key and not cache_hit) else None
-            if new_cache_key:
-                existing_cache_keys.add(new_cache_key)
-            chapter_upload_futures.append(
-                upload_pool.submit(_async_upload_segment, seg_take_key, seg_wav_bytes, seg_receipt_key, seg_receipt_bytes, new_cache_key)
-            )
+        # Submit take and receipt asynchronously to upload bus (0ms stall on generation loop)
+        seg_receipt_key = (
+            f"jobs/{job_id}/segments/" + str(ch.get("id")) + "_title.json"
+            if is_title_seg
+            else f"jobs/{job_id}/segments/" + str(seg_id) + ".json"
+        )
+        seg_receipt_data = {{
+            "job_id": "{job_id}",
+            "chapter_id": ch.get("id"),
+            "chapter_number": ch_num,
+            "segment_id": seg_id,
+            "order_index": seg.get("order_index", -1 if is_title_seg else 0),
+            "speaker": seg.get("speaker") or "Narrator",
+            "is_chapter_title": is_title_seg,
+            "start_ms": start_ms,
+            "end_ms": end_ms,
+            "duration_ms": dur_ms,
+            "start_sample": start_sample,
+            "end_sample": end_sample,
+            "num_samples": num_samples,
+            "sample_rate": sample_rate,
+            "generation_seed": seg_seed,
+            "tts_model": "{tts_model}",
+            "storage_key": seg_take_key,
+            "audio_url": seg_audio_url,
+            "status": "complete",
+        }}
+        seg_receipt_bytes = json.dumps(seg_receipt_data).encode("utf-8")
+        new_cache_key = cache_key if (cache_key and not cache_hit) else None
+        if new_cache_key:
+            existing_cache_keys.add(new_cache_key)
+        chapter_upload_futures.append(
+            upload_pool.submit(_async_upload_segment, seg_take_key, seg_wav_bytes, seg_receipt_key, seg_receipt_bytes, new_cache_key)
+        )
 
-            alignments.append({{
-                "segment_id": seg_id,
-                "order_index": seg.get("order_index", 0),
-                "atmosphere_id": seg.get("atmosphere_id"),
-                "atmosphere_name": seg.get("atmosphere_name"),
-                "atmosphere_volume": seg.get("atmosphere_volume"),
-                "start_ms": start_ms,
-                "end_ms": end_ms,
-                "duration_ms": dur_ms,
-                "storage_key": seg_take_key,
-                "audio_url": seg_audio_url,
-            }})
+        alignments.append({{
+            "segment_id": seg_id,
+            "order_index": seg.get("order_index", -1 if is_title_seg else 0),
+            "speaker": seg.get("speaker") or "Narrator",
+            "is_chapter_title": is_title_seg,
+            "atmosphere_id": seg.get("atmosphere_id"),
+            "atmosphere_name": seg.get("atmosphere_name"),
+            "atmosphere_volume": seg.get("atmosphere_volume"),
+            "start_ms": start_ms,
+            "end_ms": end_ms,
+            "duration_ms": dur_ms,
+            "start_sample": start_sample,
+            "end_sample": end_sample,
+            "num_samples": num_samples,
+            "sample_rate": sample_rate,
+            "storage_key": seg_take_key,
+            "audio_url": seg_audio_url,
+        }})
 
         # Inter-segment silence padding (context-aware project pacing defaults; explicit 0ms preserved)
         next_seg = segments[seg_idx + 1] if seg_idx + 1 < len(segments) else None
         pause_after_ms = _resolve_pause_after_ms(seg, next_seg, audio_pacing_cfg)
         last_pause_after_ms = pause_after_ms
-        current_ms = end_ms + pause_after_ms
         if pause_after_ms > 0:
-            full_audio_frames.extend(b"\\x00" * (int(sample_rate * (pause_after_ms / 1000.0)) * 2))
+            full_audio_frames.extend(b"\\x00" * (int(round(sample_rate * (pause_after_ms / 1000.0))) * 2))
+        current_ms = int(round(((len(full_audio_frames) // 2) / float(sample_rate)) * 1000.0))
 
     # Ensure ACX-compliant chapter lead-out silence (at least 2.0s tail)
     if segments and full_audio_frames:
         extra_tail_ms = max(0, CHAPTER_LEAD_OUT_MS - last_pause_after_ms)
         if extra_tail_ms > 0:
-            full_audio_frames.extend(b"\\x00" * (int(sample_rate * (extra_tail_ms / 1000.0)) * 2))
-            current_ms += extra_tail_ms
+            full_audio_frames.extend(b"\\x00" * (int(round(sample_rate * (extra_tail_ms / 1000.0))) * 2))
+        chapter_total_samples = len(full_audio_frames) // 2
+        current_ms = int(round((chapter_total_samples / float(sample_rate)) * 1000.0))
+        for _al in alignments:
+            _al["chapter_total_samples"] = chapter_total_samples
 
     # Overlay Scene Atmosphere Beds across chapter timeline using vectorized NumPy (100-500x faster, 14x less RAM)
     atmo_spans = build_atmosphere_spans(alignments)

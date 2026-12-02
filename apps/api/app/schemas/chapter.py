@@ -203,9 +203,16 @@ class ChapterDetailResponse(ChapterSummaryResponse):
 class SegmentAlignmentSchema(BaseModel):
     segment_id: str
     order_index: int
+    speaker: str | None = None
+    is_chapter_title: bool = False
     start_ms: int
     end_ms: int
     duration_ms: int
+    start_sample: int | None = None
+    end_sample: int | None = None
+    num_samples: int | None = None
+    sample_rate: int | None = None
+    chapter_total_samples: int | None = None
     storage_key: str | None = None
     audio_url: str | None = None
 

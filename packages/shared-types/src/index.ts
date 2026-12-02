@@ -273,9 +273,16 @@ export interface ScriptSegment {
 export interface SegmentAlignment {
   segment_id: string;
   order_index: number;
+  speaker?: string | null;
+  is_chapter_title?: boolean;
   start_ms: number;
   end_ms: number;
   duration_ms: number;
+  start_sample?: number | null;
+  end_sample?: number | null;
+  num_samples?: number | null;
+  sample_rate?: number | null;
+  chapter_total_samples?: number | null;
   storage_key?: string | null;
   audio_url?: string | null;
 }

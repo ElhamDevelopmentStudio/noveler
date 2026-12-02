@@ -1435,9 +1435,16 @@ class ChapterService:
                             SegmentAlignmentSchema(
                                 segment_id=item.get("segment_id", ""),
                                 order_index=int(item.get("order_index", 0)),
+                                speaker=item.get("speaker"),
+                                is_chapter_title=bool(item.get("is_chapter_title", False)),
                                 start_ms=s_ms,
                                 end_ms=e_ms,
                                 duration_ms=max(0, e_ms - s_ms),
+                                start_sample=item.get("start_sample"),
+                                end_sample=item.get("end_sample"),
+                                num_samples=item.get("num_samples"),
+                                sample_rate=item.get("sample_rate"),
+                                chapter_total_samples=item.get("chapter_total_samples"),
                                 storage_key=storage_k,
                                 audio_url=take_u,
                             )
