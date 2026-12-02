@@ -3,8 +3,11 @@ from app.db.session import get_db
 from app.models.chapter import ChapterModel
 from app.models.user import UserModel
 from app.schemas.audio_packaging import (
+    CreatePackagingJobRequest,
     PackageChaptersRequest,
     PackagePreviewResponse,
+    PackagingJobListResponse,
+    PackagingJobResponse,
 )
 from app.schemas.chapter import (
     BatchAtmosphereSchema,
@@ -1151,6 +1154,139 @@ async def import_project_archive(
     return ApiResponse(
         data=ProjectService.project_to_response(imported_project),
         message=f"Project '{imported_project.title}' imported successfully",
+    )
+
+
+@router.post(
+    "/{project_id}/packaging-jobs",
+    response_model=ApiResponse[PackagingJobResponse],
+    status_code=202,
+)
+async def create_packaging_job(
+    project_id: str,
+    payload: CreatePackagingJobRequest = CreatePackagingJobRequest(),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Start an async, resumable multi-volume packaging job (MP3 ZIP or chaptered M4B)."""
+    from app.services.packaging_jobs import PackagingJobService
+
+    job = await PackagingJobService.create_and_start_job(
+        project_id=project_id,
+        user_id=current_user.id,
+        payload=payload,
+        db=db,
+    )
+    return ApiResponse(
+        data=PackagingJobResponse.model_validate(job),
+        message=f"Packaging job started ({job.total_volumes} volume(s), {job.format.upper()})",
+    )
+
+
+@router.get(
+    "/{project_id}/packaging-jobs",
+    response_model=ApiResponse[PackagingJobListResponse],
+)
+async def list_packaging_jobs(
+    project_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List recent async packaging jobs and volumes for a project."""
+    from app.services.packaging_jobs import PackagingJobService
+
+    jobs = await PackagingJobService.list_jobs(project_id, db)
+    return ApiResponse(
+        data=PackagingJobListResponse(
+            jobs=[PackagingJobResponse.model_validate(j) for j in jobs],
+            total=len(jobs),
+        ),
+        message="Packaging jobs retrieved successfully",
+    )
+
+
+@router.get(
+    "/{project_id}/packaging-jobs/{job_id}",
+    response_model=ApiResponse[PackagingJobResponse],
+)
+async def get_packaging_job(
+    project_id: str,
+    job_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Retrieve status and per-volume progress of an async packaging job."""
+    from app.services.packaging_jobs import PackagingJobService
+
+    job = await PackagingJobService.get_job(project_id, job_id, db)
+    return ApiResponse(
+        data=PackagingJobResponse.model_validate(job),
+        message="Packaging job retrieved successfully",
+    )
+
+
+@router.post(
+    "/{project_id}/packaging-jobs/{job_id}/resume",
+    response_model=ApiResponse[PackagingJobResponse],
+)
+async def resume_packaging_job(
+    project_id: str,
+    job_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Resume a failed or interrupted packaging job without re-encoding completed volumes."""
+    from app.services.packaging_jobs import PackagingJobService
+
+    job = await PackagingJobService.resume_job(project_id, job_id, db)
+    return ApiResponse(
+        data=PackagingJobResponse.model_validate(job),
+        message="Packaging job resumed",
+    )
+
+
+@router.delete(
+    "/{project_id}/packaging-jobs/{job_id}",
+    response_model=ApiResponse[dict],
+)
+async def delete_packaging_job(
+    project_id: str,
+    job_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete a packaging job and remove all generated volume artifacts."""
+    from app.services.packaging_jobs import PackagingJobService
+
+    await PackagingJobService.delete_job(project_id, job_id, db)
+    return ApiResponse(
+        data={"deleted": True, "id": job_id},
+        message="Packaging job deleted successfully",
+    )
+
+
+@router.get(
+    "/{project_id}/packaging-jobs/{job_id}/volumes/{volume_id}/download",
+)
+async def download_packaging_volume(
+    project_id: str,
+    job_id: str,
+    volume_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Stream a completed packaged volume file directly from disk."""
+    from app.services.packaging_jobs import PackagingJobService
+    from fastapi.responses import FileResponse
+
+    file_path, filename, media_type = await PackagingJobService.get_volume_download_info(
+        project_id, job_id, volume_id, db
+    )
+    return FileResponse(
+        path=str(file_path),
+        media_type=media_type,
+        filename=filename,
+        headers={"Access-Control-Expose-Headers": "Content-Disposition"},
     )
 
 

@@ -17,11 +17,17 @@ async def sample_heartbeat_job():
 
 
 async def sample_cleanup_job():
-    """Sample scheduled job to clean up temporary resources."""
+    """Scheduled job to clean up temporary resources and expired packaging artifacts."""
     logger.info(
         "[Scheduler] Periodic maintenance/cleanup executed at %s",
         datetime.now(UTC).isoformat(),
     )
+    try:
+        from app.services.packaging_jobs import PackagingJobService
+
+        await PackagingJobService.sweep_expired_packaging_artifacts()
+    except Exception as exc:
+        logger.warning("[Scheduler] Packaging artifact sweep error: %s", exc)
 
 
 async def sync_in_flight_kaggle_jobs():
