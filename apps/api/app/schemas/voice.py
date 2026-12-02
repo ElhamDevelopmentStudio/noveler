@@ -10,6 +10,7 @@ class VoiceCreateSchema(BaseModel):
     project_id: str | None = None
     reference_text: str | None = None
     description: str | None = None
+    default_seed: int | None = Field(default=None, ge=0, le=2147483647)
 
 
 class VoiceUpdateSchema(BaseModel):
@@ -18,6 +19,7 @@ class VoiceUpdateSchema(BaseModel):
     is_global: bool | None = None
     reference_text: str | None = None
     description: str | None = None
+    default_seed: int | None = Field(default=None, ge=0, le=2147483647)
 
 
 class VoiceResponseSchema(BaseModel):
@@ -36,6 +38,7 @@ class VoiceResponseSchema(BaseModel):
     reference_text: str | None = None
     description: str | None = None
     duration_seconds: float | None = None
+    default_seed: int | None = None
     is_default: bool = False
     default_for_gender: str | None = None
     created_at: datetime

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 if TYPE_CHECKING:
     from app.models.character import CharacterModel
     from app.models.project import ProjectModel
+    from app.models.segment_take import SegmentTakeModel
 
 
 def utc_now() -> datetime:
@@ -97,6 +98,8 @@ class ScriptSegmentModel(Base):
     atmosphere_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     atmosphere_volume: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.2)
     voice_filter_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    pause_after_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    active_take_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
@@ -110,6 +113,14 @@ class ScriptSegmentModel(Base):
     )
     character: Mapped["CharacterModel | None"] = relationship(
         "CharacterModel", back_populates="segments", lazy="select"
+    )
+    takes: Mapped[list["SegmentTakeModel"]] = relationship(
+        "SegmentTakeModel",
+        foreign_keys="SegmentTakeModel.segment_id",
+        back_populates="segment",
+        cascade="all, delete-orphan",
+        order_by="SegmentTakeModel.take_number.desc()",
+        lazy="select",
     )
 
     __table_args__ = (

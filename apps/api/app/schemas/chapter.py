@@ -118,6 +118,8 @@ class ScriptSegmentResponse(BaseModel):
     atmosphere_name: str | None = None
     atmosphere_volume: float | None = None
     voice_filter_id: str | None = None
+    pause_after_ms: int | None = None
+    active_take_id: str | None = None
 
 
 class ScriptSegmentUpdateSchema(BaseModel):
@@ -136,6 +138,12 @@ class ScriptSegmentUpdateSchema(BaseModel):
     atmosphere_name: str | None = None
     atmosphere_volume: float | None = None
     voice_filter_id: str | None = None
+    pause_after_ms: int | None = Field(
+        default=None,
+        ge=0,
+        le=10000,
+        description="Explicit pause after segment in ms (0 is valid; null clears override)",
+    )
 
 
 class BatchAtmosphereSchema(BaseModel):
@@ -369,12 +377,44 @@ class ChapterTextSaveSchema(BaseModel):
     text: str = Field(..., description="Raw text content to populate chapter with")
 
 
+class SegmentTakeResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    segment_id: str
+    chapter_id: str
+    project_id: str
+    take_number: int
+    is_active: bool
+    seed: int | None = None
+    tts_model: str
+    tts_model_version: str | None = None
+    tts_engine_version: str | None = None
+    voice_id: str | None = None
+    voice_audio_sha256: str | None = None
+    instruction_text: str | None = None
+    generation_config: dict | None = None
+    audio_storage_key: str | None = None
+    audio_url: str | None = None
+    sample_rate: int | None = None
+    num_samples: int | None = None
+    duration_ms: int | None = None
+    created_at: datetime
+
+
+class SegmentTakeListResponse(BaseModel):
+    segment_id: str
+    active_take_id: str | None = None
+    takes: list[SegmentTakeResponse] = Field(default_factory=list)
+
+
 class SegmentRegenerateAudioSchema(BaseModel):
     speed: float | None = Field(default=1.0, ge=0.5, le=2.0, description="Speech rate multiplier")
     stability: float | None = Field(default=0.5, ge=0.0, le=1.0, description="Voice pitch stability")
     similarity: float | None = Field(default=0.75, ge=0.0, le=1.0, description="Clarity & similarity boost")
     character_voice_id: str | None = Field(default=None, description="Target character voice identifier")
     preferred_tts_model: str | None = Field(default=None, description="Preferred neural TTS model (e.g. kokoro-82m, chatterbox-turbo)")
+    seed: int | None = Field(default=None, ge=0, le=2147483647, description="Optional explicit RNG seed for reproducible take generation")
     allow_dev_offline: bool = Field(default=False, description="Run local offline simulation if in development mode")
 
 
@@ -382,6 +422,8 @@ class SegmentRegenerateAudioResponse(BaseModel):
     segment: ScriptSegmentResponse
     chapter_id: str
     take_number: int = 1
+    seed: int | None = None
+    take: SegmentTakeResponse | None = None
     duration_ms: int
     audio_url: str
     message: str

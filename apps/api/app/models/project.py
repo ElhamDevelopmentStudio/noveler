@@ -5,6 +5,7 @@ from enum import StrEnum
 
 from typing import Any
 
+from app.core.audio_pacing import DEFAULT_AUDIO_PACING
 from app.db.base import Base
 from sqlalchemy import JSON, DateTime, ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -27,6 +28,7 @@ DEFAULT_PROJECT_SETTINGS: dict[str, Any] = {
         "shush": True,
         "clear_throat": True,
     },
+    "audio_pacing": copy.deepcopy(DEFAULT_AUDIO_PACING),
 }
 
 

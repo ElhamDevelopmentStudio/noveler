@@ -60,9 +60,19 @@ class ProjectResponse(BaseModel):
     updated_at: datetime
 
 
+class AudioPacingConfigSchema(BaseModel):
+    continuation_ms: int | None = Field(default=None, ge=0, le=5000)
+    same_speaker_ms: int | None = Field(default=None, ge=0, le=5000)
+    speaker_change_ms: int | None = Field(default=None, ge=0, le=5000)
+    scene_break_ms: int | None = Field(default=None, ge=0, le=5000)
+    chapter_title_ms: int | None = Field(default=None, ge=0, le=5000)
+    pacing_multiplier: float | None = Field(default=None, ge=0.5, le=2.0)
+
+
 class ProjectSettingsUpdate(BaseModel):
     paralinguistic_tags_enabled: bool | None = None
     active_paralinguistic_tags: dict[str, bool] | None = None
+    audio_pacing: AudioPacingConfigSchema | None = None
 
 
 class ProjectCounts(BaseModel):
