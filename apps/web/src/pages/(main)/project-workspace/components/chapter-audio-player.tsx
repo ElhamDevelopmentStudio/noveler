@@ -16,11 +16,13 @@ import {
   RiTelegram2Line,
   RiCheckLine,
   RiExternalLinkLine,
+  RiEqualizerLine,
 } from "@remixicon/react";
+import { toast } from "sonner";
 import type { UseChapterAudioReturn } from "./use-chapter-audio";
 import type { ChapterPreflightAudioResponse, ScriptSegment } from "@novelova/shared-types";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { sendChapterToTelegram } from "@/services/chapters";
+import { downloadChapterAudacityStems, sendChapterToTelegram } from "@/services/chapters";
 import { ModelCacheModal } from "./model-cache-modal";
 
 interface ChapterAudioPlayerProps {
@@ -59,6 +61,7 @@ export function ChapterAudioPlayer({
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [hoverPosition, setHoverPosition] = useState<number>(0);
   const [isSendingTelegram, setIsSendingTelegram] = useState(false);
+  const [isExportingStems, setIsExportingStems] = useState(false);
   const [telegramStatus, setTelegramStatus] = useState<{
     type: "success" | "error" | "unconfigured";
     message: string;
@@ -611,6 +614,39 @@ export function ChapterAudioPlayer({
                 <RiCloseLine className="h-3.5 w-3.5" />
               </button>
             </div>
+          )}
+
+          {/* Audacity Multi-Track Stems Export Button */}
+          {projectId && chapterId && (
+            <button
+              type="button"
+              onClick={async () => {
+                setIsExportingStems(true);
+                try {
+                  const fallback = `Chapter-${chapterNumber ?? 1}-Stems.zip`;
+                  await downloadChapterAudacityStems(projectId, chapterId, fallback);
+                  toast.success("Audacity stems exported! Unzip and open project.lof in Audacity.");
+                } catch (err) {
+                  toast.error(
+                    err instanceof Error ? err.message : "Failed to export Audacity stems.",
+                  );
+                } finally {
+                  setIsExportingStems(false);
+                }
+              }}
+              disabled={isExportingStems}
+              className="inline-flex items-center gap-1.5 p-1.5 xl:px-2.5 xl:py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors duration-150 cursor-pointer border shadow-2xs bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-neutral-800 hover:border-violet-300 dark:hover:border-violet-700 hover:text-violet-600 dark:hover:text-violet-400 disabled:opacity-50 disabled:cursor-not-allowed"
+              title="Export lossless 32-bit float multi-track stems + project.lof + labels.txt for Audacity"
+            >
+              {isExportingStems ? (
+                <RiLoader4Line className="h-3.5 w-3.5 animate-spin text-violet-500 shrink-0" />
+              ) : (
+                <RiEqualizerLine className="h-3.5 w-3.5 text-violet-500 shrink-0" />
+              )}
+              <span className="hidden xl:inline">
+                {isExportingStems ? "Exporting..." : "Stems"}
+              </span>
+            </button>
           )}
 
           {/* Telegram Drop Button */}

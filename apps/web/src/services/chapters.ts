@@ -429,3 +429,39 @@ export async function importUrlText(
 
 
 
+
+export async function downloadChapterAudacityStems(
+  projectId: string,
+  chapterId: string,
+  fallbackFilename: string = "chapter-stems.zip",
+  options?: {
+    include_atmosphere?: boolean;
+    include_master?: boolean;
+    speaker_gains?: Record<string, number>;
+  },
+): Promise<void> {
+  const response = await apiClient.post<Blob>(
+    `/projects/${projectId}/chapters/${chapterId}/export-stems`,
+    options || {},
+    { responseType: "blob" },
+  );
+  let filename = fallbackFilename;
+  const disposition =
+    response.headers?.["content-disposition"] ||
+    (typeof response.headers?.get === "function" ? response.headers.get("content-disposition") : undefined);
+  if (disposition && typeof disposition === "string") {
+    const match = disposition.match(/filename\*?=['"]?(?:UTF-\d['"]*)?([^;\r\n"']*)['"]?/i);
+    if (match && match[1]) {
+      filename = decodeURIComponent(match[1]);
+    }
+  }
+  const blob = new Blob([response.data], { type: "application/zip" });
+  const downloadUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = downloadUrl;
+  link.setAttribute("download", filename);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(downloadUrl);
+}
