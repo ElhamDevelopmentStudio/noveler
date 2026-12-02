@@ -782,6 +782,20 @@ if "{tts_model}" == "qwen3-tts":
                 device_map="cuda:0" if torch.cuda.is_available() else "cpu",
                 dtype=qwen3_dtype,
             )
+            if bool(manifest.get("enable_qwen3_codec_compile", False)) and torch.cuda.is_available():
+                try:
+                    _cmaj, _cmin = torch.cuda.get_device_capability(0)
+                    _total_q3_segs = sum(len(c.get("segments") or []) for c in manifest.get("chapters") or [])
+                    import triton as _triton_chk  # noqa: F401
+                    if (_cmaj, _cmin) >= (7, 5) and _total_q3_segs >= int(manifest.get("qwen3_compile_min_segments", 40)):
+                        qwen3_tts_model.model.speech_tokenizer.model = torch.compile(
+                            qwen3_tts_model.model.speech_tokenizer.model,
+                            mode="max-autotune",
+                            dynamic=True,
+                        )
+                        print(f"Qwen3-TTS 12Hz codec compiled (SM {{_cmaj}}.{{_cmin}}, {{_total_q3_segs}} segs)")
+                except Exception as _cmp_err:
+                    print("Qwen3-TTS codec compile skipped (non-fatal):", _cmp_err)
             print(f"Qwen3-TTS 1.7B Base ({{qwen3_dtype}}, stock PyTorch) resident in VRAM in {{time.time() - t_q3:.2f}}s")
     except Exception as e:
         print("Qwen3-TTS 1.7B Base load error:", e)
@@ -2254,17 +2268,25 @@ for ch in chapters:
                                         else:
                                             raise
                                 elif _q3_prompt is not None:
+                                    _q3_tok = getattr(getattr(qwen3_tts_model, "processor", None), "tokenizer", None)
+                                    _q3_ntok = len(_q3_tok.encode(_q3_chunk, add_special_tokens=False)) if (_q3_tok and hasattr(_q3_tok, "encode")) else max(1, int(round(len(_q3_chunk.split()) * 1.4)))
+                                    _q3_max_new = max(64, min(2048, int(round(_q3_ntok * 14.0 * 1.35))))
                                     _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
                                         text=_q3_chunk,
                                         language="English",
                                         voice_clone_prompt=_q3_prompt,
+                                        max_new_tokens=_q3_max_new,
                                     )
                                 elif rt_q3:
+                                    _q3_tok = getattr(getattr(qwen3_tts_model, "processor", None), "tokenizer", None)
+                                    _q3_ntok = len(_q3_tok.encode(_q3_chunk, add_special_tokens=False)) if (_q3_tok and hasattr(_q3_tok, "encode")) else max(1, int(round(len(_q3_chunk.split()) * 1.4)))
+                                    _q3_max_new = max(64, min(2048, int(round(_q3_ntok * 14.0 * 1.35))))
                                     _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
                                         text=_q3_chunk,
                                         language="English",
                                         ref_audio=rp_q3,
                                         ref_text=rt_q3,
+                                        max_new_tokens=_q3_max_new,
                                     )
                                 else:
                                     _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
@@ -3267,6 +3289,8 @@ class KaggleWorkerService:
             "lane_index": lane_index,
             "created_at": datetime.now(UTC).isoformat(),
             "audio_pacing": normalize_audio_pacing(project_cfg.get("audio_pacing")),
+            "enable_qwen3_codec_compile": bool(project_cfg.get("enable_qwen3_codec_compile", False)),
+            "qwen3_compile_min_segments": int(project_cfg.get("qwen3_compile_min_segments", 40)),
             "clean_reference_voices": bool(project_cfg.get("clean_reference_voices", False)),
             "enable_neural_denoise": bool(project_cfg.get("enable_neural_denoise", False)),
             "chatterbox_pacing_ellipsis": bool(project_cfg.get("chatterbox_pacing_ellipsis", False)),
