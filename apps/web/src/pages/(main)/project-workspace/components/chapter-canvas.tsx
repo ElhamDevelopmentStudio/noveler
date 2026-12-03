@@ -2685,7 +2685,14 @@ export function ChapterCanvas({
           chapterTitle={chapter.title}
           chapterNumber={chapter.chapter_number}
           segments={localSegments}
-          onOpenGenerateModal={() => setGenerateModalOpen(true)}
+          onOpenGenerateModal={() => {
+            setGenerateSegmentScope("all");
+            setGenerateModalOpen(true);
+          }}
+          onResumeRemaining={() => {
+            setGenerateSegmentScope("missing_and_stale");
+            setGenerateModalOpen(true);
+          }}
         />
       )}
 

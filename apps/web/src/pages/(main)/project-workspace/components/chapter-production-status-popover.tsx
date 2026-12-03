@@ -14,7 +14,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
-import { verifyChapterTakes } from "@/services/chapters";
+import { rebuildChapterMaster, verifyChapterTakes } from "@/services/chapters";
 import { cn } from "@/lib/utils";
 
 interface ChapterProductionStatusPopoverProps {
@@ -131,6 +131,7 @@ export function ChapterProductionStatusPopover({
 }: ChapterProductionStatusPopoverProps) {
   const [open, setOpen] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
+  const [isRebuilding, setIsRebuilding] = useState(false);
 
   const pill = getPillSummary(status);
   const { speech, speech_qa, waveform_edits, foley_and_mixing, final_master } = status;
@@ -215,6 +216,21 @@ export function ChapterProductionStatusPopover({
       toast.error(err instanceof Error ? err.message : "Failed to verify chapter takes.");
     } finally {
       setIsVerifying(false);
+    }
+  };
+
+  const handleRebuildMaster = async () => {
+    if (isRebuilding) return;
+    setIsRebuilding(true);
+    try {
+      await rebuildChapterMaster(projectId, chapterId);
+      toast.success("Chapter master rebuilt from active takes.");
+      onVerified?.();
+      setOpen(false);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to rebuild chapter master.");
+    } finally {
+      setIsRebuilding(false);
     }
   };
 
@@ -329,20 +345,24 @@ export function ChapterProductionStatusPopover({
             </Button>
           )}
 
-          {missingAndStaleCount === 0 && final_master.state === "needs_rebuild" && (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="w-full h-8 text-xs font-medium justify-center gap-1.5"
-              onClick={() => {
-                setOpen(false);
-                onOpenGenerateAll();
-              }}
-            >
-              <RiRefreshLine className="h-3.5 w-3.5" />
-              Rebuild Final Master
-            </Button>
-          )}
+          {missingAndStaleCount === 0 &&
+            (final_master.state === "needs_rebuild" || final_master.state === "missing") &&
+            speech.total_segments > 0 && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={isRebuilding}
+                className="w-full h-8 text-xs font-medium justify-center gap-1.5"
+                onClick={handleRebuildMaster}
+              >
+                {isRebuilding ? (
+                  <RiLoader4Line className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RiRefreshLine className="h-3.5 w-3.5" />
+                )}
+                Rebuild Final Master (CPU)
+              </Button>
+            )}
 
           {(speech.unverified_count > 0 || final_master.state === "unverified") && (
             <Button

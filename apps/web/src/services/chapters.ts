@@ -192,6 +192,16 @@ export async function verifyChapterTakes(
   return response.data.data;
 }
 
+export async function rebuildChapterMaster(
+  projectId: string,
+  chapterId: string,
+): Promise<Chapter> {
+  const response = await apiClient.post<ApiResponse<Chapter>>(
+    `/projects/${projectId}/chapters/${chapterId}/rebuild-master`,
+  );
+  return response.data.data;
+}
+
 export async function generateBatchAudio(
   projectId: string,
   payload?: GenerateBatchAudioDto,

@@ -33,6 +33,7 @@ interface ChapterAudioPlayerProps {
   chapterNumber?: number;
   segments?: ScriptSegment[];
   onOpenGenerateModal?: () => void;
+  onResumeRemaining?: () => void;
 }
 
 function formatTime(seconds: number): string {
@@ -50,6 +51,7 @@ export function ChapterAudioPlayer({
   chapterNumber,
   segments,
   onOpenGenerateModal,
+  onResumeRemaining,
 }: ChapterAudioPlayerProps) {
   const progressBarRef = useRef<HTMLDivElement>(null);
   const confirm = useConfirm();
@@ -323,12 +325,26 @@ export function ChapterAudioPlayer({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {onResumeRemaining && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearGenerationError();
+                    onResumeRemaining();
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-neutral-950 hover:bg-amber-300 font-semibold transition-colors text-[11px] cursor-pointer"
+                >
+                  <RiSparklingLine className="h-3 w-3" />
+                  <span>Resume Remaining</span>
+                </button>
+              )}
+
               <Link
                 to="/profile?tab=kaggle"
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 dark:bg-neutral-900/10 hover:bg-white/20 dark:hover:bg-neutral-900/20 font-semibold transition-colors text-[11px]"
               >
                 <RiSettings4Line className="h-3 w-3" />
-                <span>Kaggle Settings</span>
+                <span>Compute Settings</span>
               </Link>
 
               <button
