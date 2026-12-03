@@ -289,6 +289,8 @@ export function StudioPage() {
           {/* Bottom Half: Multi-Track Chapter Timeline */}
           <ResizablePanel defaultSize={38} minSize={22} maxSize={60}>
             <StudioTimeline
+              projectId={project.id}
+              audioCache={audioCacheRef.current}
               segments={segments}
               alignments={parsedAlignments}
               masterAudioUrl={chapter.audio_url}

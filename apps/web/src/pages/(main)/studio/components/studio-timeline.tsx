@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  RiEqualizerLine,
   RiFocus3Line,
   RiPauseFill,
   RiPlayFill,
   RiSkipBackLine,
   RiSkipForwardLine,
+  RiVolumeMuteLine,
+  RiVolumeUpLine,
   RiZoomInLine,
   RiZoomOutLine,
 } from "@remixicon/react";
@@ -12,18 +15,20 @@ import type { ScriptSegment, SegmentAlignment } from "@novelova/shared-types";
 import {
   resolveSemanticPauseMs,
   type AudioPacingDefaults,
+  type StudioAudioCache,
 } from "./studio-audio-cache";
+import {
+  DEFAULT_MIXER_STATE,
+  StudioMixEngine,
+  type MixTimelineClip,
+  type MixTrackId,
+  type StudioMixerState,
+} from "./studio-mix-engine";
 import { cn } from "@/lib/utils";
 
-interface TimelineClip {
-  segment: ScriptSegment;
-  index: number;
-  startSec: number;
-  durationSec: number;
-  pauseAfterSec: number;
-}
-
 interface StudioTimelineProps {
+  projectId: string;
+  audioCache: StudioAudioCache;
   segments: ScriptSegment[];
   alignments: SegmentAlignment[];
   masterAudioUrl?: string | null;
@@ -35,6 +40,8 @@ interface StudioTimelineProps {
   onActivePlaybackSegmentChange?: (segmentId: string | null) => void;
 }
 
+type PlaybackMode = "live_mix" | "master_wav";
+
 function formatTimecode(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "00:00.0";
   const mins = Math.floor(sec / 60);
@@ -43,11 +50,16 @@ function formatTimecode(sec: number): string {
 }
 
 /**
- * Multi-Track Chapter Timeline (ElevenLabs Dubbing + Descript + Riverside style):
- * - Transport bar with Master WAV playback, speed toggle, zoom, and Follow Playhead.
- * - Speech lane (clickable clips + clickable Join gap markers), Foley/SFX lane, and Atmosphere lane.
+ * Multi-Track Chapter Timeline + Tone.js Live Mix Preview (Phase 2A + 2C):
+ * - Dual playback modes:
+ *   1. Live Mix (Tone.js): real-time Speech + Foley/SFX + Atmosphere mixing with Solo/Mute,
+ *      volume sliders, auto-ducking, and Phase 2B non-destructive edits heard live.
+ *   2. Master WAV: direct playback of the stitched chapter master WAV.
+ * - Track headers (ElevenLabs Dubbing + Riverside pattern) with M (Mute), S (Solo), and Volume.
  */
 export function StudioTimeline({
+  projectId,
+  audioCache,
   segments,
   alignments,
   masterAudioUrl,
@@ -60,17 +72,28 @@ export function StudioTimeline({
 }: StudioTimelineProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const mixEngineRef = useRef<StudioMixEngine | null>(null);
+
+  if (!mixEngineRef.current) {
+    mixEngineRef.current = new StudioMixEngine();
+  }
+
+  useEffect(() => {
+    return () => {
+      mixEngineRef.current?.dispose();
+    };
+  }, []);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1.0);
   const [pxPerSec, setPxPerSec] = useState(32);
   const [followPlayhead, setFollowPlayhead] = useState(true);
+  const [playbackMode, setPlaybackMode] = useState<PlaybackMode>("live_mix");
+  const [mixerState, setMixerState] = useState<StudioMixerState>(DEFAULT_MIXER_STATE);
+  const [meterDb, setMeterDb] = useState(-60);
 
   // Build deterministic, strictly non-overlapping timeline coordinates.
-  // Only trust alignment_json timestamps directly when it covers all segments in monotonic order;
-  // partial runs (e.g. missing_and_stale before Rebuild Master) fall back to sequential layout
-  // using each clip's actual duration + semantic pause so clips can never stack on top of each other.
   const { clips, totalSec, isPartialAlignment } = useMemo(() => {
     const alignMap = new Map<string, SegmentAlignment>();
     for (const a of alignments) {
@@ -90,7 +113,7 @@ export function StudioTimeline({
       }
     }
 
-    const out: TimelineClip[] = [];
+    const out: MixTimelineClip[] = [];
     let cursorSec = 1.0; // 1s lead-in
 
     for (let i = 0; i < segments.length; i++) {
@@ -98,22 +121,21 @@ export function StudioTimeline({
       const nextSeg = segments[i + 1];
       const a = alignMap.get(seg.id);
 
-      const durationSec = a && a.duration_ms > 0
-        ? Math.max(0.2, a.duration_ms / 1000)
-        : Math.max(
-            0.4,
-            (seg.duration_ms || Math.max(800, seg.text.split(/\s+/).length * 380)) / 1000,
-          );
+      const durationSec =
+        a && a.duration_ms > 0
+          ? Math.max(0.2, a.duration_ms / 1000)
+          : Math.max(
+              0.4,
+              (seg.duration_ms || Math.max(800, seg.text.split(/\s+/).length * 380)) / 1000,
+            );
 
-      const startSec = canTrustAlignmentStarts && a
-        ? Math.max(cursorSec, a.start_ms / 1000)
-        : cursorSec;
+      const startSec =
+        canTrustAlignmentStarts && a ? Math.max(cursorSec, a.start_ms / 1000) : cursorSec;
 
       let pauseAfterSec = nextSeg
         ? resolveSemanticPauseMs(seg, nextSeg, pacingConfig).pauseMs / 1000
         : 0;
 
-      // When alignment is complete and monotonic, derive the actual rendered gap to the next clip
       if (canTrustAlignmentStarts && nextSeg) {
         const nextAlign = alignMap.get(nextSeg.id);
         if (nextAlign && nextAlign.start_ms / 1000 >= startSec + durationSec) {
@@ -143,6 +165,21 @@ export function StudioTimeline({
     };
   }, [segments, alignments, pacingConfig]);
 
+  // Apply live mixer changes immediately to Tone.js channels
+  useEffect(() => {
+    mixEngineRef.current?.applyMixerState(mixerState);
+  }, [mixerState]);
+
+  // Stop playback cleanly if chapter changes
+  useEffect(() => {
+    mixEngineRef.current?.stop();
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    setIsPlaying(false);
+    setCurrentTime(0);
+  }, [projectId, masterAudioUrl]);
+
   // Notify parent which segment the playhead is currently over
   useEffect(() => {
     if (!onActivePlaybackSegmentChange) return;
@@ -151,7 +188,9 @@ export function StudioTimeline({
       return;
     }
     const active = clips.find(
-      (c) => currentTime >= c.startSec && currentTime <= c.startSec + c.durationSec + c.pauseAfterSec,
+      (c) =>
+        currentTime >= c.startSec &&
+        currentTime <= c.startSec + c.durationSec + c.pauseAfterSec,
     );
     onActivePlaybackSegmentChange(active ? active.segment.id : null);
   }, [currentTime, isPlaying, clips, onActivePlaybackSegmentChange]);
@@ -178,22 +217,57 @@ export function StudioTimeline({
     }
   }, [selectedSegmentId, clips, pxPerSec]);
 
+  const stopPlayback = () => {
+    mixEngineRef.current?.stop();
+    if (audioRef.current) audioRef.current.pause();
+    setIsPlaying(false);
+    setMeterDb(-60);
+  };
+
+  const startLiveMixAt = async (startSec: number) => {
+    if (audioRef.current) audioRef.current.pause();
+    setIsPlaying(true);
+    await mixEngineRef.current?.play({
+      startSec,
+      totalSec,
+      playbackRate,
+      projectId,
+      clips,
+      mixerState,
+      audioCache,
+      onTimeUpdate: (sec) => setCurrentTime(sec),
+      onMeterUpdate: (db) => setMeterDb(db),
+      onEnded: () => setIsPlaying(false),
+    });
+  };
+
   const togglePlay = () => {
-    const audio = audioRef.current;
-    if (!audio || !masterAudioUrl) return;
-    if (audio.paused) {
+    if (isPlaying) {
+      stopPlayback();
+      return;
+    }
+
+    if (playbackMode === "master_wav" && masterAudioUrl && !isPartialAlignment) {
+      const audio = audioRef.current;
+      if (!audio) return;
+      audio.currentTime = currentTime;
       audio.playbackRate = playbackRate;
       void audio.play();
-    } else {
-      audio.pause();
+      return;
     }
+
+    // Default / Live Multi-Track Mix (Tone.js)
+    const startAt = currentTime >= totalSec - 0.1 ? 0 : currentTime;
+    void startLiveMixAt(startAt);
   };
 
   const seekTo = (sec: number) => {
     const clamped = Math.max(0, Math.min(totalSec, sec));
     setCurrentTime(clamped);
-    if (audioRef.current) {
+    if (playbackMode === "master_wav" && audioRef.current) {
       audioRef.current.currentTime = clamped;
+    } else if (isPlaying) {
+      void startLiveMixAt(clamped);
     }
   };
 
@@ -202,6 +276,7 @@ export function StudioTimeline({
     const next = speeds[(speeds.indexOf(playbackRate) + 1) % speeds.length];
     setPlaybackRate(next);
     if (audioRef.current) audioRef.current.playbackRate = next;
+    mixEngineRef.current?.setPlaybackRate(next);
   };
 
   const skipRelative = (delta: number) => {
@@ -214,15 +289,45 @@ export function StudioTimeline({
     }
   };
 
-  const timelineWidthPx = Math.max(600, Math.ceil(totalSec * pxPerSec));
+  const updateTrack = (
+    track: MixTrackId,
+    updater: (prev: StudioMixerState[MixTrackId]) => StudioMixerState[MixTrackId],
+  ) => {
+    // Adjusting mixer controls automatically switches to Live Mix mode
+    if (playbackMode !== "live_mix") {
+      if (isPlaying) {
+        stopPlayback();
+      }
+      setPlaybackMode("live_mix");
+    }
+    setMixerState((prev) => ({
+      ...prev,
+      [track]: updater(prev[track]),
+    }));
+  };
 
-  // Build time ruler ticks
+  const anySolo =
+    mixerState.speech.solo || mixerState.foley.solo || mixerState.atmosphere.solo;
+  const isTrackAudible = (track: MixTrackId) => {
+    const t = mixerState[track];
+    if (t.muted || t.volume <= 0.001) return false;
+    if (anySolo) return t.solo;
+    return true;
+  };
+
+  const hasAnySpeechAudio = clips.some((c) => Boolean(c.segment.audio_url));
+  const hasAnyFoley = clips.some((c) => (c.segment.sfx_cues?.length ?? 0) > 0);
+  const hasAnyAtmosphere = clips.some((c) => Boolean(c.segment.atmosphere_id));
+  const canPlay =
+    playbackMode === "live_mix" ? hasAnySpeechAudio || hasAnyFoley || hasAnyAtmosphere : Boolean(masterAudioUrl);
+
+  const timelineWidthPx = Math.max(600, Math.ceil(totalSec * pxPerSec));
   const tickStepSec = pxPerSec >= 60 ? 2 : pxPerSec >= 25 ? 5 : 15;
   const ticks: number[] = [];
   for (let t = 0; t <= totalSec; t += tickStepSec) ticks.push(t);
 
-  const hasAnyFoley = clips.some((c) => (c.segment.sfx_cues?.length ?? 0) > 0);
-  const hasAnyAtmosphere = clips.some((c) => Boolean(c.segment.atmosphere_id));
+  // Normalized 0..100% level bar from dB (-48dB .. 0dB)
+  const meterPct = Math.max(0, Math.min(100, ((meterDb + 48) / 48) * 100));
 
   return (
     <div className="h-full flex flex-col bg-background select-none">
@@ -230,17 +335,23 @@ export function StudioTimeline({
         ref={audioRef}
         src={masterAudioUrl || undefined}
         onTimeUpdate={() => {
-          if (audioRef.current) setCurrentTime(audioRef.current.currentTime);
+          if (playbackMode === "master_wav" && audioRef.current) {
+            setCurrentTime(audioRef.current.currentTime);
+          }
         }}
         onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
-        onEnded={() => setIsPlaying(false)}
+        onPause={() => {
+          if (playbackMode === "master_wav") setIsPlaying(false);
+        }}
+        onEnded={() => {
+          if (playbackMode === "master_wav") setIsPlaying(false);
+        }}
         className="hidden"
       />
 
-      {/* Transport & Zoom Bar */}
+      {/* Transport, Mode Switch, Meter & Zoom Bar */}
       <div className="h-10 px-3 border-b border-border/70 flex items-center justify-between gap-3 bg-muted/20 shrink-0">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
             onClick={() => skipRelative(-1)}
@@ -251,10 +362,18 @@ export function StudioTimeline({
           </button>
           <button
             type="button"
-            disabled={!masterAudioUrl}
+            disabled={!canPlay}
             onClick={togglePlay}
-            className="h-7 w-7 rounded-full bg-foreground text-background flex items-center justify-center hover:opacity-90 disabled:opacity-35 cursor-pointer transition-opacity"
-            title={masterAudioUrl ? (isPlaying ? "Pause master" : "Play chapter master") : "Rebuild master to play full timeline"}
+            className="h-7 w-7 rounded-full bg-foreground text-background flex items-center justify-center hover:opacity-90 disabled:opacity-35 cursor-pointer transition-opacity shrink-0"
+            title={
+              playbackMode === "live_mix"
+                ? isPlaying
+                  ? "Pause live multi-track mix"
+                  : "Play live multi-track mix (Tone.js)"
+                : isPlaying
+                  ? "Pause chapter master WAV"
+                  : "Play chapter master WAV"
+            }
           >
             {isPlaying ? <RiPauseFill className="h-4 w-4" /> : <RiPlayFill className="h-4 w-4 ml-0.5" />}
           </button>
@@ -267,7 +386,7 @@ export function StudioTimeline({
             <RiSkipForwardLine className="h-4 w-4" />
           </button>
 
-          <span className="ml-2 text-xs font-mono text-foreground tabular-nums">
+          <span className="ml-1.5 text-xs font-mono text-foreground tabular-nums shrink-0">
             {formatTimecode(currentTime)}
             <span className="text-muted-foreground"> / {formatTimecode(totalSec)}</span>
           </span>
@@ -275,23 +394,83 @@ export function StudioTimeline({
           <button
             type="button"
             onClick={cycleSpeed}
-            className="ml-1 px-1.5 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground hover:bg-muted/80 cursor-pointer"
+            className="ml-1 px-1.5 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground hover:bg-muted/80 cursor-pointer shrink-0"
             title="Playback speed"
           >
             {playbackRate.toFixed(1)}x
           </button>
 
+          {/* Live Mix vs Master WAV mode switch */}
+          <div className="ml-2 inline-flex items-center rounded-md border border-border/70 bg-background p-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (isPlaying) stopPlayback();
+                setPlaybackMode("live_mix");
+              }}
+              className={cn(
+                "px-2 py-0.5 rounded text-[10px] font-medium transition-colors cursor-pointer flex items-center gap-1",
+                playbackMode === "live_mix"
+                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              title="Real-time Tone.js mix of Speech (with edits) + Foley + Atmosphere"
+            >
+              <RiEqualizerLine className="h-3 w-3" />
+              <span>Live Mix</span>
+            </button>
+            <button
+              type="button"
+              disabled={!masterAudioUrl || isPartialAlignment}
+              onClick={() => {
+                if (isPlaying) stopPlayback();
+                setPlaybackMode("master_wav");
+              }}
+              className={cn(
+                "px-2 py-0.5 rounded text-[10px] font-medium transition-colors cursor-pointer disabled:opacity-35",
+                playbackMode === "master_wav"
+                  ? "bg-foreground text-background"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              title={
+                isPartialAlignment
+                  ? "Rebuild Master to enable synced Master WAV playback"
+                  : "Play stitched chapter Master WAV"
+              }
+            >
+              Master
+            </button>
+          </div>
+
+          {/* Subtle Live Output Level Meter */}
+          {playbackMode === "live_mix" && (
+            <div
+              className="hidden md:flex items-center gap-1 ml-1.5 shrink-0"
+              title="Live Tone.js output level"
+            >
+              <div className="w-14 h-1.5 rounded-full bg-muted overflow-hidden">
+                <div
+                  className={cn(
+                    "h-full transition-[width] duration-75",
+                    meterPct > 88 ? "bg-red-500" : meterPct > 70 ? "bg-amber-500" : "bg-emerald-500",
+                  )}
+                  style={{ width: `${isPlaying ? meterPct : 0}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {isPartialAlignment && (
             <span
-              className="ml-2 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[10px] font-medium"
-              title="Master audio alignment only covers part of this chapter. Click Rebuild Master in the top bar to stitch all clips into a synced master WAV."
+              className="ml-1.5 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[10px] font-medium truncate"
+              title="Master audio alignment only covers part of this chapter. Live Mix plays all takes cleanly; click Rebuild Master to sync Master WAV."
             >
-              Master out of sync ({alignments.length}/{segments.length}) — Rebuild Master
+              Master out of sync ({alignments.length}/{segments.length})
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setFollowPlayhead((f) => !f)}
@@ -337,26 +516,205 @@ export function StudioTimeline({
         </div>
       </div>
 
-      {/* Multi-Track Body: Fixed Track Headers + Horizontally Scrollable Lanes */}
+      {/* Multi-Track Body: Fixed Mixer Track Headers + Horizontally Scrollable Lanes */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left Track Headers */}
-        <div className="w-32 shrink-0 border-r border-border/70 bg-muted/15 flex flex-col">
-          <div className="h-6 border-b border-border/60 px-2.5 flex items-center text-[10px] font-mono text-muted-foreground">
-            TIME
+        {/* Left Mixer Track Headers (Solo / Mute / Volume) */}
+        <div className="w-48 shrink-0 border-r border-border/70 bg-muted/15 flex flex-col">
+          <div className="h-6 border-b border-border/60 px-2.5 flex items-center justify-between text-[10px] font-mono text-muted-foreground">
+            <span>TRACKS</span>
+            <span>M / S / VOL</span>
           </div>
-          <div className="h-14 border-b border-border/50 px-2.5 flex flex-col justify-center">
-            <span className="text-[11px] font-semibold text-foreground">Speech</span>
-            <span className="text-[10px] text-muted-foreground tabular-nums">
-              {clips.length} clips
-            </span>
+
+          {/* Speech Track Header */}
+          <div className="h-14 border-b border-border/50 px-2.5 py-1 flex flex-col justify-center gap-1">
+            <div className="flex items-center justify-between gap-1">
+              <div className="min-w-0 flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+                <span className="text-[11px] font-semibold text-foreground truncate">Speech</span>
+                <span className="text-[9px] text-muted-foreground tabular-nums">
+                  ({clips.length})
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => updateTrack("speech", (t) => ({ ...t, muted: !t.muted }))}
+                  className={cn(
+                    "h-4 w-4 rounded text-[9px] font-bold flex items-center justify-center cursor-pointer transition-colors",
+                    mixerState.speech.muted
+                      ? "bg-amber-500 text-white"
+                      : "bg-muted text-muted-foreground hover:text-foreground",
+                  )}
+                  title="Mute Speech"
+                >
+                  M
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateTrack("speech", (t) => ({ ...t, solo: !t.solo }))}
+                  className={cn(
+                    "h-4 w-4 rounded text-[9px] font-bold flex items-center justify-center cursor-pointer transition-colors",
+                    mixerState.speech.solo
+                      ? "bg-emerald-600 text-white"
+                      : "bg-muted text-muted-foreground hover:text-foreground",
+                  )}
+                  title="Solo Speech"
+                >
+                  S
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {mixerState.speech.muted || mixerState.speech.volume <= 0.01 ? (
+                <RiVolumeMuteLine className="h-3 w-3 text-muted-foreground shrink-0" />
+              ) : (
+                <RiVolumeUpLine className="h-3 w-3 text-muted-foreground shrink-0" />
+              )}
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={mixerState.speech.volume}
+                onChange={(e) =>
+                  updateTrack("speech", (t) => ({ ...t, volume: Number(e.target.value) }))
+                }
+                className="flex-1 h-1 accent-emerald-500 cursor-pointer"
+                aria-label="Speech volume"
+              />
+              <span className="text-[9px] font-mono text-muted-foreground w-7 text-right tabular-nums">
+                {Math.round(mixerState.speech.volume * 100)}%
+              </span>
+            </div>
           </div>
-          <div className="h-9 border-b border-border/50 px-2.5 flex items-center justify-between">
-            <span className="text-[11px] font-medium text-muted-foreground">Foley / SFX</span>
-            {!hasAnyFoley && <span className="text-[9px] text-muted-foreground/60">Empty</span>}
+
+          {/* Foley / SFX Track Header */}
+          <div className="h-12 border-b border-border/50 px-2.5 py-1 flex flex-col justify-center gap-1">
+            <div className="flex items-center justify-between gap-1">
+              <div className="min-w-0 flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-violet-500 shrink-0" />
+                <span className="text-[11px] font-medium text-foreground truncate">Foley / SFX</span>
+                {!hasAnyFoley && <span className="text-[9px] text-muted-foreground/60">Empty</span>}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => updateTrack("foley", (t) => ({ ...t, muted: !t.muted }))}
+                  className={cn(
+                    "h-4 w-4 rounded text-[9px] font-bold flex items-center justify-center cursor-pointer transition-colors",
+                    mixerState.foley.muted
+                      ? "bg-amber-500 text-white"
+                      : "bg-muted text-muted-foreground hover:text-foreground",
+                  )}
+                  title="Mute Foley / SFX"
+                >
+                  M
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateTrack("foley", (t) => ({ ...t, solo: !t.solo }))}
+                  className={cn(
+                    "h-4 w-4 rounded text-[9px] font-bold flex items-center justify-center cursor-pointer transition-colors",
+                    mixerState.foley.solo
+                      ? "bg-violet-600 text-white"
+                      : "bg-muted text-muted-foreground hover:text-foreground",
+                  )}
+                  title="Solo Foley / SFX"
+                >
+                  S
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={mixerState.foley.volume}
+                onChange={(e) =>
+                  updateTrack("foley", (t) => ({ ...t, volume: Number(e.target.value) }))
+                }
+                className="flex-1 h-1 accent-violet-500 cursor-pointer"
+                aria-label="Foley volume"
+              />
+              <span className="text-[9px] font-mono text-muted-foreground w-7 text-right tabular-nums">
+                {Math.round(mixerState.foley.volume * 100)}%
+              </span>
+            </div>
           </div>
-          <div className="h-9 border-b border-border/50 px-2.5 flex items-center justify-between">
-            <span className="text-[11px] font-medium text-muted-foreground">Atmosphere</span>
-            {!hasAnyAtmosphere && <span className="text-[9px] text-muted-foreground/60">Empty</span>}
+
+          {/* Atmosphere Track Header */}
+          <div className="h-12 border-b border-border/50 px-2.5 py-1 flex flex-col justify-center gap-1">
+            <div className="flex items-center justify-between gap-1">
+              <div className="min-w-0 flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-sky-500 shrink-0" />
+                <span className="text-[11px] font-medium text-foreground truncate">Atmosphere</span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMixerState((prev) => ({
+                      ...prev,
+                      autoDuckAtmosphere: !prev.autoDuckAtmosphere,
+                    }))
+                  }
+                  className={cn(
+                    "px-1 h-4 rounded text-[8px] font-semibold cursor-pointer transition-colors",
+                    mixerState.autoDuckAtmosphere
+                      ? "bg-sky-500/20 text-sky-700 dark:text-sky-300"
+                      : "bg-muted text-muted-foreground",
+                  )}
+                  title="Auto-duck Atmosphere under Speech"
+                >
+                  Duck
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateTrack("atmosphere", (t) => ({ ...t, muted: !t.muted }))}
+                  className={cn(
+                    "h-4 w-4 rounded text-[9px] font-bold flex items-center justify-center cursor-pointer transition-colors",
+                    mixerState.atmosphere.muted
+                      ? "bg-amber-500 text-white"
+                      : "bg-muted text-muted-foreground hover:text-foreground",
+                  )}
+                  title="Mute Atmosphere"
+                >
+                  M
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateTrack("atmosphere", (t) => ({ ...t, solo: !t.solo }))}
+                  className={cn(
+                    "h-4 w-4 rounded text-[9px] font-bold flex items-center justify-center cursor-pointer transition-colors",
+                    mixerState.atmosphere.solo
+                      ? "bg-sky-600 text-white"
+                      : "bg-muted text-muted-foreground hover:text-foreground",
+                  )}
+                  title="Solo Atmosphere"
+                >
+                  S
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={mixerState.atmosphere.volume}
+                onChange={(e) =>
+                  updateTrack("atmosphere", (t) => ({ ...t, volume: Number(e.target.value) }))
+                }
+                className="flex-1 h-1 accent-sky-500 cursor-pointer"
+                aria-label="Atmosphere volume"
+              />
+              <span className="text-[9px] font-mono text-muted-foreground w-7 text-right tabular-nums">
+                {Math.round(mixerState.atmosphere.volume * 100)}%
+              </span>
+            </div>
           </div>
         </div>
 
@@ -383,7 +741,12 @@ export function StudioTimeline({
             </div>
 
             {/* Lane 1: Speech Clips + Clickable Join Gaps */}
-            <div className="h-14 border-b border-border/50 relative">
+            <div
+              className={cn(
+                "h-14 border-b border-border/50 relative transition-opacity",
+                !isTrackAudible("speech") && "opacity-35",
+              )}
+            >
               {clips.map((c, idx) => {
                 const nextClip = clips[idx + 1];
                 const left = c.startSec * pxPerSec;
@@ -452,7 +815,12 @@ export function StudioTimeline({
             </div>
 
             {/* Lane 2: Foley / SFX Cue Markers */}
-            <div className="h-9 border-b border-border/50 relative">
+            <div
+              className={cn(
+                "h-12 border-b border-border/50 relative transition-opacity",
+                !isTrackAudible("foley") && "opacity-35",
+              )}
+            >
               {clips.map((c) => {
                 const cues = c.segment.sfx_cues || [];
                 if (cues.length === 0) return null;
@@ -465,7 +833,7 @@ export function StudioTimeline({
                       left: c.startSec * pxPerSec,
                       width: Math.max(24, c.durationSec * pxPerSec),
                     }}
-                    className="absolute top-1.5 bottom-1.5 rounded bg-violet-500/15 border border-violet-500/40 px-1.5 flex items-center text-[9px] font-medium text-violet-700 dark:text-violet-300 truncate cursor-pointer hover:bg-violet-500/25"
+                    className="absolute top-2 bottom-2 rounded bg-violet-500/15 border border-violet-500/40 px-1.5 flex items-center text-[9px] font-medium text-violet-700 dark:text-violet-300 truncate cursor-pointer hover:bg-violet-500/25"
                     title={cues.map((q) => q.sfx_name || q.target_text || "Foley").join(", ")}
                   >
                     {cues[0]?.sfx_name || cues[0]?.target_text || "SFX"}
@@ -475,7 +843,12 @@ export function StudioTimeline({
             </div>
 
             {/* Lane 3: Background Atmosphere Spans */}
-            <div className="h-9 border-b border-border/50 relative">
+            <div
+              className={cn(
+                "h-12 border-b border-border/50 relative transition-opacity",
+                !isTrackAudible("atmosphere") && "opacity-35",
+              )}
+            >
               {clips.map((c) => {
                 if (!c.segment.atmosphere_id) return null;
                 return (
@@ -487,7 +860,7 @@ export function StudioTimeline({
                       left: c.startSec * pxPerSec,
                       width: Math.max(16, (c.durationSec + c.pauseAfterSec) * pxPerSec),
                     }}
-                    className="absolute top-1.5 bottom-1.5 rounded bg-sky-500/15 border border-sky-500/35 px-1.5 flex items-center text-[9px] font-medium text-sky-700 dark:text-sky-300 truncate cursor-pointer"
+                    className="absolute top-2 bottom-2 rounded bg-sky-500/15 border border-sky-500/35 px-1.5 flex items-center text-[9px] font-medium text-sky-700 dark:text-sky-300 truncate cursor-pointer"
                     title={`Atmosphere: ${c.segment.atmosphere_name || c.segment.atmosphere_id}`}
                   >
                     {c.segment.atmosphere_name || "Atmosphere"}

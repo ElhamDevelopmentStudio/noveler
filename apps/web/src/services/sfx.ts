@@ -38,6 +38,13 @@ export async function getSFXItem(id: string): Promise<SFXItem> {
   return response.data.data;
 }
 
+export async function fetchSfxAudioArrayBuffer(sfxId: string): Promise<ArrayBuffer> {
+  const response = await apiClient.get<ArrayBuffer>(`/sfx/${sfxId}/audio-bytes`, {
+    responseType: "arraybuffer",
+  });
+  return response.data;
+}
+
 export async function createSFXItem(formData: FormData): Promise<SFXItem> {
   const response = await apiClient.post<ApiResponse<SFXItem>>("/sfx", formData, {
     headers: {
