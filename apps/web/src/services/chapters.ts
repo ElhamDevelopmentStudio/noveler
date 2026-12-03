@@ -32,6 +32,8 @@ import type {
   TelegramSendBatchResponse,
   TelegramSendChapterResponse,
   UrlImportResponseDto,
+  VerifyChapterTakesDto,
+  VerifyChapterTakesResponse,
 } from "@novelova/shared-types";
 
 export async function parseProject(
@@ -174,6 +176,18 @@ export async function resetChapterAudio(
 ): Promise<Chapter> {
   const response = await apiClient.post<ApiResponse<Chapter>>(
     `/projects/${projectId}/chapters/${chapterId}/reset-audio`,
+  );
+  return response.data.data;
+}
+
+export async function verifyChapterTakes(
+  projectId: string,
+  chapterId: string,
+  payload?: VerifyChapterTakesDto,
+): Promise<VerifyChapterTakesResponse> {
+  const response = await apiClient.post<ApiResponse<VerifyChapterTakesResponse>>(
+    `/projects/${projectId}/chapters/${chapterId}/verify-takes`,
+    payload || {},
   );
   return response.data.data;
 }

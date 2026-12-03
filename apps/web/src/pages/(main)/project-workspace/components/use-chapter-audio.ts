@@ -44,6 +44,9 @@ export interface UseChapterAudioReturn {
     ttsModel?: string;
     cacheToDataset?: boolean;
     kaggleAccountId?: string;
+    allowDevOffline?: boolean;
+    scope?: "all" | "missing_and_stale";
+    includeUnverified?: boolean;
   }) => Promise<void>;
   preflightGeneration: (ttsModel?: string) => Promise<ChapterPreflightAudioResponse | null>;
   resetAudio: () => Promise<void>;
@@ -323,6 +326,9 @@ export function useChapterAudio(
       ttsModel?: string;
       cacheToDataset?: boolean;
       kaggleAccountId?: string;
+      allowDevOffline?: boolean;
+      scope?: "all" | "missing_and_stale";
+      includeUnverified?: boolean;
     }) => {
       if (!projectId || !chapterId || isGenerating) return;
       setGenerationError(null);
@@ -333,6 +339,9 @@ export function useChapterAudio(
           preferred_tts_model: options?.ttsModel,
           cache_to_dataset: options?.cacheToDataset ?? true,
           kaggle_account_id: options?.kaggleAccountId,
+          allow_dev_offline: options?.allowDevOffline ?? false,
+          scope: options?.scope ?? "all",
+          include_unverified: options?.includeUnverified ?? false,
         });
         await mutateAudioStream();
       } catch (err: unknown) {

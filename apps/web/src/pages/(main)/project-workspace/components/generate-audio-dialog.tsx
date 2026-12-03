@@ -60,11 +60,14 @@ export interface GenerateAudioDialogProps {
   chapters: Chapter[];
   activeChapterId?: string;
   initialScope?: "all" | "active" | "range";
+  initialSegmentScope?: "all" | "missing_and_stale";
   onAudioUpdated?: () => void;
   onSingleChapterGenerate?: (options: {
     ttsModel: string;
     cacheToDataset: boolean;
     allowDevOffline: boolean;
+    scope?: "all" | "missing_and_stale";
+    includeUnverified?: boolean;
   }) => Promise<void> | void;
   onCharactersMutate?: () => void;
 }
@@ -78,6 +81,7 @@ export function GenerateAudioDialog({
   chapters,
   activeChapterId,
   initialScope,
+  initialSegmentScope,
   onAudioUpdated,
   onSingleChapterGenerate,
   onCharactersMutate,
@@ -91,6 +95,10 @@ export function GenerateAudioDialog({
   // Modal tab & scope state
   const [activeTab, setActiveTab] = useState<ModalTab>("setup");
   const [scope, setScope] = useState<"all" | "active" | "range">(resolvedDefaultScope);
+  const [segmentScope, setSegmentScope] = useState<"all" | "missing_and_stale">(
+    initialSegmentScope ?? "all",
+  );
+  const [includeUnverified, setIncludeUnverified] = useState<boolean>(false);
   const [startChapter, setStartChapter] = useState<number>(1);
   const [endChapter, setEndChapter] = useState<number>(Math.max(1, chapters.length));
   const [showUntaggedList, setShowUntaggedList] = useState(false);
@@ -98,10 +106,12 @@ export function GenerateAudioDialog({
   useEffect(() => {
     if (open) {
       setScope(initialScope ?? (activeChapterId ? "active" : "all"));
+      setSegmentScope(initialSegmentScope ?? "all");
+      setIncludeUnverified(false);
       setActiveTab("setup");
       setShowUntaggedList(false);
     }
-  }, [open, initialScope, activeChapterId]);
+  }, [open, initialScope, initialSegmentScope, activeChapterId]);
 
   useEffect(() => {
     setEndChapter((prev) => Math.min(Math.max(1, chapters.length), Math.max(1, prev)));
@@ -310,6 +320,8 @@ export function GenerateAudioDialog({
           ttsModel: selectedModel,
           cacheToDataset: options.cacheToDataset,
           allowDevOffline,
+          scope: segmentScope,
+          includeUnverified,
         });
         onAudioUpdated?.();
         onOpenChange(false);
@@ -621,6 +633,78 @@ export function GenerateAudioDialog({
                       );
                     })}
                   </div>
+
+                  {scope === "active" &&
+                    activeChapter?.production_status &&
+                    activeChapter.production_status.speech.total_segments > 0 && (
+                      <div className="pt-2 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-medium text-muted-foreground">
+                            Segment scope
+                          </span>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                            {activeChapter.production_status.speech.current_count} current ·{" "}
+                            {activeChapter.production_status.speech.stale_count} stale ·{" "}
+                            {activeChapter.production_status.speech.missing_count} missing
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-muted/40 border border-border/60">
+                          <button
+                            type="button"
+                            onClick={() => setSegmentScope("missing_and_stale")}
+                            className={cn(
+                              "px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer",
+                              segmentScope === "missing_and_stale"
+                                ? "bg-card text-foreground shadow-2xs border border-border/80"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            <div className="text-xs font-medium leading-tight">
+                              Missing &amp; Stale only
+                            </div>
+                            <div className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
+                              {activeChapter.production_status.speech.missing_count +
+                                activeChapter.production_status.speech.stale_count +
+                                (includeUnverified
+                                  ? activeChapter.production_status.speech.unverified_count
+                                  : 0)}{" "}
+                              segment(s) · preserves approved
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSegmentScope("all")}
+                            className={cn(
+                              "px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer",
+                              segmentScope === "all"
+                                ? "bg-card text-foreground shadow-2xs border border-border/80"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            <div className="text-xs font-medium leading-tight">
+                              All segments
+                            </div>
+                            <div className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
+                              {activeChapter.production_status.speech.total_segments} total
+                            </div>
+                          </button>
+                        </div>
+
+                        {segmentScope === "missing_and_stale" &&
+                          activeChapter.production_status.speech.unverified_count > 0 && (
+                            <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-border/60 bg-muted/20 text-xs cursor-pointer">
+                              <span className="text-muted-foreground">
+                                Also regenerate {activeChapter.production_status.speech.unverified_count}{" "}
+                                unverified legacy take(s)
+                              </span>
+                              <Switch
+                                checked={includeUnverified}
+                                onCheckedChange={setIncludeUnverified}
+                              />
+                            </label>
+                          )}
+                      </div>
+                    )}
 
                   {scope === "range" && (
                     <div className="flex items-center gap-2.5 pt-1">

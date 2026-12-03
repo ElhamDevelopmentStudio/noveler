@@ -241,6 +241,48 @@ export interface EmotionProfile {
   vocal_direction?: string | null;
 }
 
+export type SegmentTakeFreshness = "current" | "stale" | "unverified" | "missing";
+
+export interface ChapterProductionSpeechStatus {
+  state: string;
+  total_segments: number;
+  current_count: number;
+  stale_count: number;
+  unverified_count: number;
+  missing_count: number;
+}
+
+export interface ChapterProductionQaStatus {
+  state: string;
+  issues_count: number;
+}
+
+export interface ChapterProductionEditsStatus {
+  state: string;
+  edited_takes_count: number;
+}
+
+export interface ChapterProductionMixStatus {
+  state: string;
+  reasons: string[];
+}
+
+export interface ChapterProductionMasterStatus {
+  state: string;
+  has_audio: boolean;
+  reasons: string[];
+}
+
+export interface ChapterProductionStatus {
+  overall_state: string;
+  recommended_action: string;
+  speech: ChapterProductionSpeechStatus;
+  speech_qa: ChapterProductionQaStatus;
+  waveform_edits: ChapterProductionEditsStatus;
+  foley_and_mixing: ChapterProductionMixStatus;
+  final_master: ChapterProductionMasterStatus;
+}
+
 export interface ScriptSegment {
   id: string;
   chapter_id: string;
@@ -268,6 +310,8 @@ export interface ScriptSegment {
   voice_filter_id?: string | null;
   pause_after_ms?: number | null;
   active_take_id?: string | null;
+  take_freshness?: SegmentTakeFreshness;
+  stale_reasons?: string[];
 }
 
 export interface SegmentAlignment {
@@ -322,6 +366,22 @@ export interface ChapterGenerateAudioDto {
   allow_dev_offline?: boolean;
   preferred_tts_model?: string | null;
   cache_to_dataset?: boolean;
+  scope?: "all" | "missing_and_stale";
+  include_unverified?: boolean;
+}
+
+export interface VerifyChapterTakesDto {
+  segment_ids?: string[] | null;
+  include_stale?: boolean;
+  verify_master?: boolean;
+}
+
+export interface VerifyChapterTakesResponse {
+  chapter_id: string;
+  verified_segments_count: number;
+  verified_master: boolean;
+  production_status: ChapterProductionStatus;
+  message: string;
 }
 
 export interface ChapterGenerateAudioResponse {
@@ -485,6 +545,7 @@ export interface Chapter {
   created_at: string;
   updated_at: string;
   segments?: ScriptSegment[];
+  production_status?: ChapterProductionStatus | null;
 }
 
 export interface ChapterCreateDto {

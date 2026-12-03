@@ -77,6 +77,43 @@ import { CharacterAvatar } from "@/components/ui/character-avatar";
 import { useChapterAudio } from "./use-chapter-audio";
 import { ChapterAudioPlayer } from "./chapter-audio-player";
 import { GenerateAudioDialog } from "./generate-audio-dialog";
+import { ChapterProductionStatusPopover } from "./chapter-production-status-popover";
+
+function TakeFreshnessPill({
+  freshness,
+  reasons,
+}: {
+  freshness?: ScriptSegment["take_freshness"];
+  reasons?: string[];
+}) {
+  if (freshness === "stale") {
+    const tooltip =
+      reasons && reasons.length > 0
+        ? `Take out of date: ${reasons.join(" · ")}`
+        : "Take is out of date with current script or voice settings";
+    return (
+      <span
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/60 select-none"
+        title={tooltip}
+      >
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
+        <span>Stale</span>
+      </span>
+    );
+  }
+  if (freshness === "unverified") {
+    return (
+      <span
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-neutral-100 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300 border border-neutral-200/80 dark:border-neutral-700/80 select-none"
+        title="Legacy take without a source signature — verify or regenerate"
+      >
+        <span className="h-1.5 w-1.5 rounded-full bg-neutral-400 shrink-0" />
+        <span>Unverified</span>
+      </span>
+    );
+  }
+  return null;
+}
 
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -116,6 +153,9 @@ export function ChapterCanvas({
   const [fontScale, setFontScale] = useState(0); // -1, 0, 1, 2
   const [localSegments, setLocalSegments] = useState<ScriptSegment[]>([]);
   const [generateModalOpen, setGenerateModalOpen] = useState(false);
+  const [generateSegmentScope, setGenerateSegmentScope] = useState<
+    "all" | "missing_and_stale"
+  >("all");
 
   // Studio Audio Player & Karaoke Synchronization Hook
   const chapterAudio = useChapterAudio(
@@ -1262,6 +1302,27 @@ export function ChapterCanvas({
             {chapter.title}
           </span>
 
+          {/* Unified Chapter Production Status Pill (ElevenLabs + Linear pattern) */}
+          {chapter.production_status && (
+            <ChapterProductionStatusPopover
+              projectId={projectId}
+              chapterId={chapter.id}
+              chapterNumber={chapter.chapter_number}
+              status={chapter.production_status}
+              onOpenGenerateMissingAndStale={() => {
+                setGenerateSegmentScope("missing_and_stale");
+                setGenerateModalOpen(true);
+              }}
+              onOpenGenerateAll={() => {
+                setGenerateSegmentScope("all");
+                setGenerateModalOpen(true);
+              }}
+              onVerified={() => {
+                onChapterMutate?.();
+              }}
+            />
+          )}
+
           {/* Chapter Metadata & Attribution Progress Badge (never wraps to multiple lines) */}
           <div
             className="hidden xl:flex items-center gap-2 text-[11px] font-mono text-neutral-400 whitespace-nowrap shrink-0"
@@ -2326,21 +2387,27 @@ export function ChapterCanvas({
                           </button>
                         )}
                         {seg.audio_url && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              chapterAudio.auditionTake(seg.id, seg.audio_url);
-                            }}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/60 cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors select-none"
-                            title="Audition isolated line take"
-                          >
-                            <RiVolumeUpLine className="w-2.5 h-2.5" />
-                            <span>Take</span>
-                            {seg.duration_ms ? (
-                              <span className="opacity-70">({(seg.duration_ms / 1000).toFixed(1)}s)</span>
-                            ) : null}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                chapterAudio.auditionTake(seg.id, seg.audio_url);
+                              }}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/60 cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors select-none"
+                              title="Audition isolated line take"
+                            >
+                              <RiVolumeUpLine className="w-2.5 h-2.5" />
+                              <span>Take</span>
+                              {seg.duration_ms ? (
+                                <span className="opacity-70">({(seg.duration_ms / 1000).toFixed(1)}s)</span>
+                              ) : null}
+                            </button>
+                            <TakeFreshnessPill
+                              freshness={seg.take_freshness}
+                              reasons={seg.stale_reasons}
+                            />
+                          </>
                         )}
                       </div>
                     )}
@@ -2367,18 +2434,24 @@ export function ChapterCanvas({
                           </button>
                         )}
                         {seg.audio_url && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              chapterAudio.auditionTake(seg.id, seg.audio_url);
-                            }}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-mono font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/60 cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors select-none ml-auto"
-                            title="Audition isolated line take"
-                          >
-                            <RiVolumeUpLine className="w-2.5 h-2.5" />
-                            <span>Take</span>
-                          </button>
+                          <div className="inline-flex items-center gap-1.5 ml-auto">
+                            <TakeFreshnessPill
+                              freshness={seg.take_freshness}
+                              reasons={seg.stale_reasons}
+                            />
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                chapterAudio.auditionTake(seg.id, seg.audio_url);
+                              }}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-mono font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/60 cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors select-none"
+                              title="Audition isolated line take"
+                            >
+                              <RiVolumeUpLine className="w-2.5 h-2.5" />
+                              <span>Take</span>
+                            </button>
+                          </div>
                         )}
                       </div>
                     )}
@@ -2403,18 +2476,24 @@ export function ChapterCanvas({
                           </button>
                         )}
                         {seg.audio_url && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              chapterAudio.auditionTake(seg.id, seg.audio_url);
-                            }}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-mono font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/60 cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors select-none ml-auto"
-                            title="Audition isolated line take"
-                          >
-                            <RiVolumeUpLine className="w-2.5 h-2.5" />
-                            <span>Take</span>
-                          </button>
+                          <div className="inline-flex items-center gap-1.5 ml-auto">
+                            <TakeFreshnessPill
+                              freshness={seg.take_freshness}
+                              reasons={seg.stale_reasons}
+                            />
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                chapterAudio.auditionTake(seg.id, seg.audio_url);
+                              }}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-mono font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/60 cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors select-none"
+                              title="Audition isolated line take"
+                            >
+                              <RiVolumeUpLine className="w-2.5 h-2.5" />
+                              <span>Take</span>
+                            </button>
+                          </div>
                         )}
                       </div>
                     )}
@@ -2437,21 +2516,27 @@ export function ChapterCanvas({
                           </button>
                         )}
                         {seg.audio_url && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              chapterAudio.auditionTake(seg.id, seg.audio_url);
-                            }}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/60 cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors"
-                            title="Audition isolated line take"
-                          >
-                            <RiVolumeUpLine className="w-2.5 h-2.5" />
-                            <span>Take</span>
-                            {seg.duration_ms ? (
-                              <span className="opacity-70">({(seg.duration_ms / 1000).toFixed(1)}s)</span>
-                            ) : null}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                chapterAudio.auditionTake(seg.id, seg.audio_url);
+                              }}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/60 cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors"
+                              title="Audition isolated line take"
+                            >
+                              <RiVolumeUpLine className="w-2.5 h-2.5" />
+                              <span>Take</span>
+                              {seg.duration_ms ? (
+                                <span className="opacity-70">({(seg.duration_ms / 1000).toFixed(1)}s)</span>
+                              ) : null}
+                            </button>
+                            <TakeFreshnessPill
+                              freshness={seg.take_freshness}
+                              reasons={seg.stale_reasons}
+                            />
+                          </>
                         )}
                       </div>
                     )}
@@ -2806,7 +2891,11 @@ export function ChapterCanvas({
         chapters={[chapter]}
         activeChapterId={chapter.id}
         initialScope="active"
-        onSingleChapterGenerate={(options) => chapterAudio.startGeneration(options)}
+        initialSegmentScope={generateSegmentScope}
+        onSingleChapterGenerate={async (options) => {
+          await chapterAudio.startGeneration(options);
+          onChapterMutate?.();
+        }}
         onCharactersMutate={() => mutateCharacters?.()}
       />
 
