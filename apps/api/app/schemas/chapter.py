@@ -293,6 +293,7 @@ class ChapterPreflightAudioResponse(BaseModel):
 
 class ChapterGenerateAudioSchema(BaseModel):
     kaggle_account_id: str | None = Field(default=None, description="Specific Kaggle account ID to dispatch to")
+    colab_account_id: str | None = Field(default=None, description="Specific Google Colab account ID to dispatch to")
     allow_dev_offline: bool = Field(default=False, description="Allow offline developer synthesis fallback if GPU quota is exhausted")
     preferred_tts_model: str | None = Field(default=None, description="TTS model engine to synthesize with")
     cache_to_dataset: bool = Field(default=True, description="Whether to mount/cache model in Kaggle dataset (True) or run ephemeral single-run download (False)")

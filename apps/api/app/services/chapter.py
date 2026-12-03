@@ -1827,6 +1827,137 @@ class ChapterService:
         if not chapter.segments or len(chapter.segments) == 0:
             raise ValidationError("Cannot generate audio for an empty chapter. Please parse or paste chapter script first.")
 
+        # 0. Explicit Google Colab single-chapter dispatch path
+        if payload.colab_account_id:
+            from app.models.colab_account import ColabAccountModel
+            from app.services.character import CharacterService
+            from app.services.compute_pool import ComputeLaneSlot, dispatch_single_lane
+
+            colab_stmt = select(ColabAccountModel).where(
+                ColabAccountModel.id == payload.colab_account_id,
+                ColabAccountModel.user_id == user_id,
+            )
+            colab_acc = (await db.execute(colab_stmt)).scalar_one_or_none()
+            if not colab_acc or not colab_acc.is_active:
+                raise NotFoundError(
+                    f"Selected Google Colab account '{payload.colab_account_id}' not found in active pool."
+                )
+
+            await CharacterService.sync_characters_from_segments(chapter.project_id, db)
+
+            target_segments = list(chapter.segments)
+            if payload.scope == "missing_and_stale":
+                (
+                    freshness_map,
+                    _prod_status,
+                    _live_sig_map,
+                    _live_mix_sig,
+                    _live_mix_snap,
+                    _active_takes_map,
+                ) = await ChapterService._evaluate_chapter_production_state(
+                    chapter=chapter,
+                    project=chapter.project,
+                    db=db,
+                    target_tts_model=payload.preferred_tts_model,
+                )
+                allowed_states = {"missing", "stale"}
+                if payload.include_unverified:
+                    allowed_states.add("unverified")
+                target_segments = [
+                    s
+                    for s in chapter.segments
+                    if freshness_map.get(s.id, ("missing", []))[0] in allowed_states
+                ]
+                if not target_segments:
+                    return ChapterGenerateAudioResponse(
+                        chapter_id=chapter.id,
+                        status=chapter.status,
+                        kaggle_account_used=None,
+                        audio_url=presign_r2_url_or_key(chapter.audio_url) if chapter.audio_url else None,
+                        estimated_duration_seconds=chapter.estimated_duration_seconds,
+                        message="All chapter segments are already current. No speech regeneration needed.",
+                    )
+
+            dispatch_chapter = chapter
+            if payload.scope == "missing_and_stale" and len(target_segments) < len(chapter.segments):
+                detached_segs = [
+                    ScriptSegmentModel(
+                        id=s.id,
+                        chapter_id=chapter.id,
+                        order_index=s.order_index,
+                        text=s.text,
+                        speaker=s.speaker,
+                        speaker_gender=s.speaker_gender,
+                        delivery_type=s.delivery_type,
+                        continuation_type=s.continuation_type,
+                        emotion=s.emotion,
+                        emotion_profile=s.emotion_profile,
+                        voice_filter_id=s.voice_filter_id,
+                        sfx_cues=s.sfx_cues,
+                        atmosphere_id=s.atmosphere_id,
+                        atmosphere_name=s.atmosphere_name,
+                        atmosphere_volume=s.atmosphere_volume,
+                        pause_after_ms=s.pause_after_ms,
+                        character_id=s.character_id,
+                    )
+                    for s in target_segments
+                ]
+                dispatch_chapter = ChapterModel(
+                    id=chapter.id,
+                    project_id=chapter.project_id,
+                    title=chapter.title,
+                    chapter_number=chapter.chapter_number,
+                    segments=detached_segs,
+                )
+
+            user_obj_colab: UserModel | None = None
+            if user_id:
+                user_obj_colab = (
+                    await db.execute(select(UserModel).where(UserModel.id == user_id))
+                ).scalar_one_or_none()
+
+            lane = ComputeLaneSlot(
+                lane_index=0,
+                provider="colab",
+                account_id=colab_acc.id,
+                label=colab_acc.label,
+                slot_in_account=0,
+                account_obj=colab_acc,
+            )
+            dispatch_res = await dispatch_single_lane(
+                lane=lane,
+                chapters=[dispatch_chapter],
+                project=chapter.project,
+                user=user_obj_colab or UserModel(id=user_id or "system", email="", password_hash="", handle=""),
+                allow_dev_offline=payload.allow_dev_offline,
+                preferred_tts_model=payload.preferred_tts_model,
+                cache_to_dataset=False,
+            )
+
+            chapter.status = "in_production"
+            chapter.audio_job_status = "generating"
+            chapter.audio_job_error = None
+            chapter.audio_account_used = colab_acc.label
+            chapter.audio_job_id = dispatch_res["job_id"]
+            colab_acc.last_used_at = datetime.now(UTC)
+
+            target_ids = {s.id for s in target_segments}
+            for s in chapter.segments:
+                if s.id in target_ids:
+                    s.audio_status = "queued"
+
+            await db.commit()
+            await db.refresh(chapter)
+
+            return ChapterGenerateAudioResponse(
+                chapter_id=chapter.id,
+                status="in_production",
+                kaggle_account_used=colab_acc.label,
+                audio_url=chapter.audio_url,
+                estimated_duration_seconds=chapter.estimated_duration_seconds,
+                message=f"Audio generation initiated on Google Colab worker (Account: {colab_acc.label}).",
+            )
+
         # 1. Fetch user's Kaggle accounts
         accounts_stmt = (
             select(KaggleAccountModel)

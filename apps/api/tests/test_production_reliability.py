@@ -335,3 +335,33 @@ async def test_chapter_detail_verify_takes_and_missing_stale_scope(client) -> No
     assert "Spoken text changed" in detail_after_text["segments"][0]["stale_reasons"]
     assert detail_after_text["segments"][0]["active_take_id"] == legacy_take_id
     assert detail_after_text["segments"][0]["audio_url"] is not None
+
+    # 7. Explicit Google Colab single-chapter dispatch works with scope='missing_and_stale'
+    from app.models.colab_account import ColabAccountModel
+
+    async with factory() as db_session:
+        colab_acc = ColabAccountModel(
+            user_id=user.id,
+            label="Colab Pro Account 1",
+            encrypted_credentials=encrypt_secret('{"refresh_token":"dummy"}'),
+            default_gpu="T4",
+            is_active=True,
+            status="available",
+        )
+        db_session.add(colab_acc)
+        await db_session.commit()
+        colab_acc_id = colab_acc.id
+
+    colab_gen_resp = client.post(
+        f"/api/v1/projects/{project_id}/chapters/{chapter_id}/generate-audio",
+        json={
+            "colab_account_id": colab_acc_id,
+            "scope": "missing_and_stale",
+            "allow_dev_offline": True,
+        },
+        headers=headers,
+    )
+    assert colab_gen_resp.status_code == 200
+    colab_gen_data = colab_gen_resp.json()["data"]
+    assert colab_gen_data["kaggle_account_used"] == "Colab Pro Account 1"
+    assert "Google Colab worker" in colab_gen_data["message"]
