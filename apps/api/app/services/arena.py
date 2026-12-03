@@ -382,25 +382,34 @@ class ArenaService:
             segments=transient_segs,
         )
 
-        manifest = await KaggleWorkerService.create_job_manifest(
+        job_id = cand.job_id or str(uuid.uuid4())
+        await KaggleWorkerService.create_job_manifest(
             project=transient_proj,
             chapter=transient_chap,
             tts_model=cand.tts_model,
-            job_id=cand.job_id or str(uuid.uuid4()),
+            job_id=job_id,
         )
         script_code = build_kaggle_worker_script(
-            job_id=cand.job_id or str(uuid.uuid4()),
-            manifest_key=manifest["manifest_key"],
+            job_id=job_id,
+            project_id=transient_proj.id,
             tts_model=cand.tts_model,
-            hf_token=getattr(user, "hf_token", None),
+            r2_endpoint=settings.r2_effective_endpoint,
+            r2_bucket=settings.R2_BUCKET,
+            r2_access_key=settings.R2_ACCESS_KEY_ID,
+            r2_secret_key=settings.R2_SECRET_ACCESS_KEY,
+            cache_to_dataset=False,
         )
         runtime = await ColabWorkerService.provision_gpu_runtime(account=account)
-        await ColabWorkerService.upload_and_launch_script(
-            account=account,
-            runtime=runtime,
-            script_code=script_code,
-            job_id=cand.job_id or str(uuid.uuid4()),
-        )
+        endpoint = runtime["endpoint"]
+        try:
+            await ColabWorkerService.upload_and_launch_script(
+                runtime=runtime,
+                script_source=script_code,
+                remote_filename=f"novelova_arena_{job_id[:8]}.py",
+            )
+        except Exception:
+            await ColabWorkerService.unassign_runtime(account, endpoint)
+            raise
 
     @classmethod
     async def sync_session(
@@ -420,19 +429,26 @@ class ArenaService:
         for cand in session.candidates or []:
             if cand.status not in ("queued", "running") or not cand.job_id:
                 continue
-            receipt_key = f"jobs/{cand.job_id}/receipt.json"
-            try:
-                obj = await asyncio.to_thread(
-                    s3.get_object, Bucket=settings.R2_BUCKET, Key=receipt_key
-                )
-                raw = await asyncio.to_thread(obj["Body"].read)
-                receipt = json.loads(raw.decode("utf-8"))
-            except Exception:
+            receipt: dict[str, Any] | None = None
+            for receipt_key in (
+                f"jobs/{cand.job_id}/receipts/ch_1_complete.json",
+                f"jobs/{cand.job_id}/receipt.json",
+            ):
+                try:
+                    obj = await asyncio.to_thread(
+                        s3.get_object, Bucket=settings.R2_BUCKET, Key=receipt_key
+                    )
+                    raw = await asyncio.to_thread(obj["Body"].read)
+                    receipt = json.loads(raw.decode("utf-8"))
+                    break
+                except Exception:
+                    continue
+            if not receipt:
                 continue
 
             status = str(receipt.get("status", "")).lower()
             if status in ("complete", "completed", "success"):
-                alignments = receipt.get("alignment") or receipt.get("alignments") or []
+                alignments = receipt.get("alignments") or receipt.get("alignment") or []
                 align_by_seg = {str(a.get("segment_id", "")): a for a in alignments}
                 samples: list[dict[str, Any]] = []
                 total_audio_ms = 0
@@ -450,9 +466,18 @@ class ArenaService:
                             "gen_ms": None,
                         }
                     )
+                if total_audio_ms <= 0 and receipt.get("duration_seconds"):
+                    total_audio_ms = int(round(float(receipt["duration_seconds"]) * 1000))
                 cand.samples_json = samples
                 cand.audio_duration_ms = total_audio_ms or None
                 elapsed_s = float(receipt.get("elapsed_seconds") or 0)
+                if elapsed_s <= 0 and cand.created_at:
+                    from datetime import UTC, datetime
+
+                    created = cand.created_at
+                    if created.tzinfo is None:
+                        created = created.replace(tzinfo=UTC)
+                    elapsed_s = max(0.1, (datetime.now(UTC) - created).total_seconds())
                 if elapsed_s > 0:
                     cand.total_gen_ms = int(round(elapsed_s * 1000))
                     if total_audio_ms > 0:

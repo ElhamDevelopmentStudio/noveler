@@ -260,6 +260,11 @@ export function ArenaStage({ session, onSessionUpdated }: ArenaStageProps) {
                     <span>· {(cand.total_gen_ms / 1000).toFixed(1)}s gen</span>
                   )}
                 </div>
+                {cand.error_message && (
+                  <div className="text-[10px] text-red-600 dark:text-red-400 mt-1 break-words">
+                    {cand.error_message}
+                  </div>
+                )}
               </div>
 
               {isWinner && (
