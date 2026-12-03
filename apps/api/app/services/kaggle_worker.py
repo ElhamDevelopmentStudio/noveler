@@ -782,20 +782,6 @@ if "{tts_model}" == "qwen3-tts":
                 device_map="cuda:0" if torch.cuda.is_available() else "cpu",
                 dtype=qwen3_dtype,
             )
-            if bool(manifest.get("enable_qwen3_codec_compile", False)) and torch.cuda.is_available():
-                try:
-                    _cmaj, _cmin = torch.cuda.get_device_capability(0)
-                    _total_q3_segs = sum(len(c.get("segments") or []) for c in manifest.get("chapters") or [])
-                    import triton as _triton_chk  # noqa: F401
-                    if (_cmaj, _cmin) >= (7, 5) and _total_q3_segs >= int(manifest.get("qwen3_compile_min_segments", 40)):
-                        qwen3_tts_model.model.speech_tokenizer.model = torch.compile(
-                            qwen3_tts_model.model.speech_tokenizer.model,
-                            mode="max-autotune",
-                            dynamic=True,
-                        )
-                        print(f"Qwen3-TTS 12Hz codec compiled (SM {{_cmaj}}.{{_cmin}}, {{_total_q3_segs}} segs)")
-                except Exception as _cmp_err:
-                    print("Qwen3-TTS codec compile skipped (non-fatal):", _cmp_err)
             print(f"Qwen3-TTS 1.7B Base ({{qwen3_dtype}}, stock PyTorch) resident in VRAM in {{time.time() - t_q3:.2f}}s")
     except Exception as e:
         print("Qwen3-TTS 1.7B Base load error:", e)
@@ -919,6 +905,28 @@ _WORKER_WORK_DIR = "/kaggle/working" if os.path.exists("/kaggle/working") else "
 _VOICES_DIR = os.path.join(_WORKER_WORK_DIR, "voices")
 os.makedirs(_VOICES_DIR, exist_ok=True)
 custom_voices_manifest = manifest.get("custom_voices", {{}})
+
+# Feature-gated torch.compile for stock Qwen3-TTS 12Hz codec (runs after manifest is loaded)
+if (
+    qwen3_tts_model is not None
+    and not qwen3_is_faster
+    and bool(manifest.get("enable_qwen3_codec_compile", False))
+):
+    try:
+        import torch as _q3_ct
+        if _q3_ct.cuda.is_available():
+            _cmaj, _cmin = _q3_ct.cuda.get_device_capability(0)
+            _total_q3_segs = sum(len(c.get("segments") or []) for c in manifest.get("chapters") or [])
+            import triton as _triton_chk  # noqa: F401
+            if (_cmaj, _cmin) >= (7, 5) and _total_q3_segs >= int(manifest.get("qwen3_compile_min_segments", 40)):
+                qwen3_tts_model.model.speech_tokenizer.model = _q3_ct.compile(
+                    qwen3_tts_model.model.speech_tokenizer.model,
+                    mode="max-autotune",
+                    dynamic=True,
+                )
+                print(f"Qwen3-TTS 12Hz codec compiled (SM {{_cmaj}}.{{_cmin}}, {{_total_q3_segs}} segs)")
+    except Exception as _cmp_err:
+        print("Qwen3-TTS codec compile skipped (non-fatal):", _cmp_err)
 
 def _clean_and_level_audio(wav, sr, target_dbfs=-20.0, hp_hz=90.0, debump=True):
     import numpy as np

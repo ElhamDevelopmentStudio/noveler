@@ -164,6 +164,8 @@ def test_build_kaggle_worker_script_for_qwen3tts_compiles_and_resolves_default()
     assert "qwen3_tts_model.generate_voice_clone" in script
     assert "create_voice_clone_prompt" in script
     assert "_clean_and_level_audio" in script
+    # Regression guard: enable_qwen3_codec_compile must only read `manifest` AFTER `manifest` is loaded
+    assert script.index("manifest = json.loads") < script.index("enable_qwen3_codec_compile")
 
     class _UserQ3:
         preferred_tts_model = "qwen3-tts"
