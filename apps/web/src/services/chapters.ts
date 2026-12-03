@@ -12,6 +12,7 @@ import type {
   ChapterGenerateAudioResponse,
   ChapterPreflightAudioDto,
   ChapterPreflightAudioResponse,
+  ChapterQualityReport,
   FormatOptionsDto,
   FormatResponseData,
   GenerateBatchAudioDto,
@@ -200,6 +201,16 @@ export async function rebuildChapterMaster(
 ): Promise<Chapter> {
   const response = await apiClient.post<ApiResponse<Chapter>>(
     `/projects/${projectId}/chapters/${chapterId}/rebuild-master`,
+  );
+  return response.data.data;
+}
+
+export async function getChapterQualityReport(
+  projectId: string,
+  chapterId: string,
+): Promise<ChapterQualityReport> {
+  const response = await apiClient.get<ApiResponse<ChapterQualityReport>>(
+    `/projects/${projectId}/chapters/${chapterId}/quality-report`,
   );
   return response.data.data;
 }

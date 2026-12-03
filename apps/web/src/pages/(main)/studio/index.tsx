@@ -18,10 +18,11 @@ import { StudioTopBar } from "./components/studio-top-bar";
 import { StudioScriptPane } from "./components/studio-script-pane";
 import { StudioClipInspector } from "./components/studio-clip-inspector";
 import { StudioJoinInspector } from "./components/studio-join-inspector";
+import { StudioQualityReport } from "./components/studio-quality-report";
 import { StudioTimeline } from "./components/studio-timeline";
 import { cn } from "@/lib/utils";
 
-type InspectorTab = "clip" | "join";
+type InspectorTab = "clip" | "join" | "quality";
 
 export function StudioPage() {
   const { projectId, chapterId } = useParams<{
@@ -226,12 +227,13 @@ export function StudioPage() {
 
               <ResizablePanel defaultSize={32} minSize={24} maxSize={48}>
                 <div className="h-full flex flex-col border-l border-border/60 bg-card/40">
-                  {/* Inspector Mode Tabs (Clip vs Join) */}
+                  {/* Inspector Mode Tabs (Clip vs Join vs Quality) */}
                   <div className="h-10 px-3 border-b border-border/70 flex items-center gap-1 shrink-0">
                     {(
                       [
                         { id: "clip", label: "Clip & Takes" },
                         { id: "join", label: "Inspect Join" },
+                        { id: "quality", label: "Quality" },
                       ] as const
                     ).map((t) => (
                       <button
@@ -251,7 +253,16 @@ export function StudioPage() {
                   </div>
 
                   <div className="flex-1 overflow-y-auto">
-                    {inspectorTab === "join" && joinLeftSegment ? (
+                    {inspectorTab === "quality" ? (
+                      <StudioQualityReport
+                        projectId={project.id}
+                        chapterId={chapter.id}
+                        onJumpToSegment={(segId) => {
+                          setSelectedSegmentId(segId);
+                          setInspectorTab("clip");
+                        }}
+                      />
+                    ) : inspectorTab === "join" && joinLeftSegment ? (
                       <StudioJoinInspector
                         projectId={project.id}
                         leftSegment={joinLeftSegment}

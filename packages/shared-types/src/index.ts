@@ -635,6 +635,38 @@ export interface ArenaLeaderboardResponse {
   total_votes: number;
 }
 
+// --- Phase 6: Automated Chapter Quality Reports ---
+
+export interface ChapterQualityIssue {
+  id: string;
+  category: string;
+  severity: "error" | "warning" | "info";
+  segment_id?: string | null;
+  line_number?: number | null;
+  title: string;
+  detail: string;
+}
+
+export interface ChapterQualityReport {
+  chapter_id: string;
+  chapter_number: number;
+  chapter_title: string;
+  score: number;
+  total_segments: number;
+  synthesized_segments: number;
+  error_count: number;
+  warning_count: number;
+  info_count: number;
+  issues: ChapterQualityIssue[];
+  mastering_policy: {
+    acx_rms_target_min_dbfs: number;
+    acx_rms_target_max_dbfs: number;
+    acx_true_peak_ceiling_dbfs: number;
+    neural_sr_default_enabled: boolean;
+    neural_sr_notice: string;
+  };
+}
+
 export interface SegmentRegenerateAudioDto {
   speed?: number;
   stability?: number;
