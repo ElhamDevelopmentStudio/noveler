@@ -1,5 +1,6 @@
 from app.api.v1.endpoints import (
     api_tokens,
+    arena,
     attachments,
     auth,
     characters,
@@ -32,6 +33,7 @@ api_router.include_router(projects.router, prefix="/projects", tags=["Projects"]
 api_router.include_router(project_jobs.router, tags=["Project Jobs"])
 api_router.include_router(characters.router, tags=["Characters"])
 api_router.include_router(voices.router, prefix="/voices", tags=["Voices"])
+api_router.include_router(arena.router, prefix="/arena", tags=["Arena"])
 api_router.include_router(voice_design.router, tags=["Voice Design"])
 api_router.include_router(sfx_design.router, tags=["SFX Design"])
 api_router.include_router(sfx.router, prefix="/sfx", tags=["SFX"])

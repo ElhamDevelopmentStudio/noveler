@@ -1,4 +1,5 @@
 from app.models.api_token import ApiTokenModel
+from app.models.arena import ArenaCandidateModel, ArenaSessionModel, ArenaVoteModel
 from app.models.attachment import AttachmentModel
 from app.models.chapter import ChapterModel, ScriptSegmentModel
 from app.models.character import CharacterModel
@@ -20,6 +21,9 @@ from app.models.voice_design_job import VoiceDesignJobModel
 
 __all__ = [
     "ApiTokenModel",
+    "ArenaCandidateModel",
+    "ArenaSessionModel",
+    "ArenaVoteModel",
     "AttachmentModel",
     "ChapterModel",
     "CharacterModel",
