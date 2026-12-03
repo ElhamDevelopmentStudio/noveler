@@ -47,6 +47,13 @@ class SegmentTakeModel(Base):
     instruction_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     generation_config: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
+    # Speech staleness provenance (Layer 1: speech-only signature)
+    source_signature_sha256: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, index=True
+    )
+    source_signature_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     # Audio artifact reference
     audio_storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
     audio_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)

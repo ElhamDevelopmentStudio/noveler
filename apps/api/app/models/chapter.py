@@ -44,6 +44,10 @@ class ChapterModel(Base):
     gdrive_file_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     packaging_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
+    # Final mix / master staleness provenance (Layer 2: mix-only signature)
+    mix_signature_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mix_signature_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )

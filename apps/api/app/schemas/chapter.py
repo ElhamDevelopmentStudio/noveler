@@ -1,7 +1,7 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-
 
 EMOTION_VECTOR_LABELS: tuple[str, ...] = (
     "happy",
@@ -125,6 +125,8 @@ class ScriptSegmentResponse(BaseModel):
     voice_filter_id: str | None = None
     pause_after_ms: int | None = None
     active_take_id: str | None = None
+    take_freshness: Literal["current", "stale", "unverified", "missing"] = "missing"
+    stale_reasons: list[str] = Field(default_factory=list)
 
 
 class ScriptSegmentUpdateSchema(BaseModel):
@@ -195,9 +197,50 @@ class ChapterSummaryResponse(BaseModel):
     updated_at: datetime
 
 
+class ChapterProductionSpeechStatusSchema(BaseModel):
+    state: str
+    total_segments: int = 0
+    current_count: int = 0
+    stale_count: int = 0
+    unverified_count: int = 0
+    missing_count: int = 0
+
+
+class ChapterProductionQaStatusSchema(BaseModel):
+    state: str = "not_run"
+    issues_count: int = 0
+
+
+class ChapterProductionEditsStatusSchema(BaseModel):
+    state: str = "none"
+    edited_takes_count: int = 0
+
+
+class ChapterProductionMixStatusSchema(BaseModel):
+    state: str
+    reasons: list[str] = Field(default_factory=list)
+
+
+class ChapterProductionMasterStatusSchema(BaseModel):
+    state: str
+    has_audio: bool = False
+    reasons: list[str] = Field(default_factory=list)
+
+
+class ChapterProductionStatusResponse(BaseModel):
+    overall_state: str
+    recommended_action: str = "none"
+    speech: ChapterProductionSpeechStatusSchema
+    speech_qa: ChapterProductionQaStatusSchema
+    waveform_edits: ChapterProductionEditsStatusSchema
+    foley_and_mixing: ChapterProductionMixStatusSchema
+    final_master: ChapterProductionMasterStatusSchema
+
+
 class ChapterDetailResponse(ChapterSummaryResponse):
     alignment_json: str | None = None
     segments: list[ScriptSegmentResponse] = []
+    production_status: ChapterProductionStatusResponse | None = None
 
 
 class SegmentAlignmentSchema(BaseModel):
@@ -253,6 +296,37 @@ class ChapterGenerateAudioSchema(BaseModel):
     allow_dev_offline: bool = Field(default=False, description="Allow offline developer synthesis fallback if GPU quota is exhausted")
     preferred_tts_model: str | None = Field(default=None, description="TTS model engine to synthesize with")
     cache_to_dataset: bool = Field(default=True, description="Whether to mount/cache model in Kaggle dataset (True) or run ephemeral single-run download (False)")
+    scope: Literal["all", "missing_and_stale"] = Field(
+        default="all",
+        description="'all' regenerates every segment; 'missing_and_stale' only generates missing and stale speech takes while preserving current approved takes",
+    )
+    include_unverified: bool = Field(
+        default=False,
+        description="When scope='missing_and_stale', also include legacy unverified takes",
+    )
+
+
+class VerifyChapterTakesSchema(BaseModel):
+    segment_ids: list[str] | None = Field(
+        default=None,
+        description="Optional specific segment IDs to mark verified; omits to verify all unverified/stale takes with audio in chapter",
+    )
+    include_stale: bool = Field(
+        default=False,
+        description="When segment_ids is omitted, also accept stale takes as current (defaults to unverified legacy takes only)",
+    )
+    verify_master: bool = Field(
+        default=True,
+        description="Also stamp mix_signature_sha256 on the chapter master if audio exists and has no signature",
+    )
+
+
+class VerifyChapterTakesResponse(BaseModel):
+    chapter_id: str
+    verified_segments_count: int = 0
+    verified_master: bool = False
+    production_status: ChapterProductionStatusResponse
+    message: str
 
 
 class ChapterGenerateAudioResponse(BaseModel):
@@ -406,6 +480,8 @@ class SegmentTakeResponse(BaseModel):
     voice_audio_sha256: str | None = None
     instruction_text: str | None = None
     generation_config: dict | None = None
+    source_signature_sha256: str | None = None
+    verified_at: datetime | None = None
     audio_storage_key: str | None = None
     audio_url: str | None = None
     sample_rate: int | None = None

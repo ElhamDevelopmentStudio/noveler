@@ -129,6 +129,12 @@ async def init_db() -> None:
         "ALTER TABLE script_segments ADD COLUMN active_take_id VARCHAR(36)",
         "CREATE INDEX IF NOT EXISTS ix_script_segments_active_take_id ON script_segments (active_take_id)",
         "ALTER TABLE voices ADD COLUMN default_seed INTEGER",
+        "ALTER TABLE segment_takes ADD COLUMN source_signature_sha256 VARCHAR(64)",
+        "ALTER TABLE segment_takes ADD COLUMN source_signature_snapshot JSON",
+        "ALTER TABLE segment_takes ADD COLUMN verified_at TIMESTAMP",
+        "CREATE INDEX IF NOT EXISTS ix_segment_takes_source_signature_sha256 ON segment_takes (source_signature_sha256)",
+        "ALTER TABLE chapters ADD COLUMN mix_signature_sha256 VARCHAR(64)",
+        "ALTER TABLE chapters ADD COLUMN mix_signature_snapshot JSON",
     ):
         try:
             async with get_engine().begin() as conn:

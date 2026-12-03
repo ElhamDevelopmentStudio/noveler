@@ -6,13 +6,22 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from app.core.production_signatures import (
+    build_chapter_production_status,
+    compute_chapter_mix_signature,
+    compute_speech_source_signature,
+    compute_voice_reference_digest,
+    resolve_segment_freshness,
+)
 from app.core.security import decrypt_secret
 from app.models.chapter import ChapterModel, ScriptSegmentModel
 from app.models.character import CharacterModel
 from app.models.kaggle_account import KaggleAccountModel
 from app.models.project import ProjectModel
+from app.models.segment_take import SegmentTakeModel
 from app.models.tagging_job import TaggingJobModel
 from app.models.user import UserModel
+from app.models.voice import VoiceModel
 from app.schemas.chapter import (
     BatchAtmosphereSchema,
     BatchAudioLaneSchema,
@@ -26,6 +35,7 @@ from app.schemas.chapter import (
     ChapterGenerateAudioSchema,
     ChapterPreflightAudioRequest,
     ChapterPreflightAudioResponse,
+    ChapterProductionStatusResponse,
     ChapterReorderSchema,
     ChapterSummaryResponse,
     ChapterTextSaveSchema,
@@ -44,6 +54,8 @@ from app.schemas.chapter import (
     SegmentAlignmentSchema,
     SegmentRegenerateAudioResponse,
     SegmentRegenerateAudioSchema,
+    VerifyChapterTakesResponse,
+    VerifyChapterTakesSchema,
 )
 from app.schemas.telegram import (
     TelegramSendBatchResponse,
@@ -499,6 +511,68 @@ class ChapterService:
             if receipt.get("duration_seconds"):
                 chapter.estimated_duration_seconds = receipt["duration_seconds"]
 
+            # Stamp Layer 1 speech signatures on synthesized takes & Layer 2 mix signature on chapter master
+            try:
+                proj = await db.get(ProjectModel, project_id)
+                (
+                    _freshness_map,
+                    _prod_status,
+                    live_sig_map,
+                    live_mix_sig,
+                    live_mix_snap,
+                    active_takes_map,
+                ) = await ChapterService._evaluate_chapter_production_state(
+                    chapter=chapter,
+                    project=proj,
+                    db=db,
+                )
+                now_utc = datetime.now(UTC)
+                receipt_model = receipt.get("tts_model") or "qwen3-tts"
+                for s in chapter.segments:
+                    if not s.audio_url:
+                        continue
+                    live_sig, live_snap = live_sig_map.get(s.id, (None, None))
+                    existing_take = active_takes_map.get(s.id)
+                    if existing_take and existing_take.audio_url == s.audio_url:
+                        if not existing_take.source_signature_sha256 and live_sig:
+                            existing_take.source_signature_sha256 = live_sig
+                            existing_take.source_signature_snapshot = live_snap
+                            existing_take.verified_at = now_utc
+                    elif live_sig:
+                        next_num = (existing_take.take_number + 1) if existing_take else 1
+                        if existing_take:
+                            existing_take.is_active = False
+                        stamped_take = SegmentTakeModel(
+                            segment_id=s.id,
+                            chapter_id=chapter.id,
+                            project_id=project_id,
+                            take_number=next_num,
+                            is_active=True,
+                            tts_model=live_snap.get("tts_model", receipt_model) if live_snap else receipt_model,
+                            voice_id=live_snap.get("voice_id") if live_snap else None,
+                            voice_audio_sha256=live_snap.get("voice_audio_sha256") if live_snap else None,
+                            instruction_text=s.emotion,
+                            source_signature_sha256=live_sig,
+                            source_signature_snapshot=live_snap,
+                            verified_at=now_utc,
+                            audio_url=s.audio_url,
+                            duration_ms=s.duration_ms,
+                        )
+                        db.add(stamped_take)
+                        await db.flush()
+                        s.active_take_id = stamped_take.id
+
+                # Recompute mix signature after active_take_id assignments so master matches live takes
+                pacing_cfg = (proj.settings or {}).get("audio_pacing") if proj else None
+                final_mix_sig, final_mix_snap = compute_chapter_mix_signature(
+                    segments=list(chapter.segments or []),
+                    pacing_cfg=pacing_cfg,
+                )
+                chapter.mix_signature_sha256 = final_mix_sig
+                chapter.mix_signature_snapshot = final_mix_snap
+            except Exception as sig_err:
+                logger.warning("Could not stamp production signatures on chapter sync: %s", sig_err)
+
             await db.commit()
             await db.refresh(chapter)
 
@@ -671,16 +745,151 @@ class ChapterService:
             return False
 
     @staticmethod
+    async def _evaluate_chapter_production_state(
+        *,
+        chapter: ChapterModel,
+        project: ProjectModel | None,
+        db: AsyncSession,
+        target_tts_model: str | None = None,
+    ) -> tuple[
+        dict[str, tuple[str, list[str]]],
+        dict[str, Any],
+        dict[str, tuple[str, dict[str, Any]]],
+        str,
+        dict[str, Any],
+        dict[str, SegmentTakeModel],
+    ]:
+        """Compute Layer 1 (speech) freshness per segment and Layer 2 (mix) unified chapter status."""
+        sorted_segs = sorted(chapter.segments or [], key=lambda s: s.order_index)
+        seg_ids = [s.id for s in sorted_segs]
+
+        active_takes_map: dict[str, SegmentTakeModel] = {}
+        if seg_ids:
+            take_ids = [s.active_take_id for s in sorted_segs if s.active_take_id]
+            take_cond = (
+                or_(
+                    SegmentTakeModel.id.in_(take_ids),
+                    (SegmentTakeModel.segment_id.in_(seg_ids) & (SegmentTakeModel.is_active == True)),  # noqa: E712
+                )
+                if take_ids
+                else (SegmentTakeModel.segment_id.in_(seg_ids) & (SegmentTakeModel.is_active == True))  # noqa: E712
+            )
+            takes_rows = list((await db.execute(select(SegmentTakeModel).where(take_cond))).scalars().all())
+            by_id = {t.id: t for t in takes_rows}
+            by_seg = {t.segment_id: t for t in takes_rows if t.is_active}
+            for s in sorted_segs:
+                take = by_id.get(s.active_take_id) if s.active_take_id else by_seg.get(s.id)
+                if take:
+                    active_takes_map[s.id] = take
+
+        char_ids = list({s.character_id for s in sorted_segs if s.character_id})
+        char_voice_id_map: dict[str, str | None] = {}
+        voice_ids: set[str] = set()
+        if char_ids:
+            chars = list(
+                (await db.execute(select(CharacterModel).where(CharacterModel.id.in_(char_ids)))).scalars().all()
+            )
+            for c in chars:
+                char_voice_id_map[c.id] = c.voice_id
+                if c.voice_id:
+                    voice_ids.add(c.voice_id)
+
+        for t in active_takes_map.values():
+            if t.voice_id:
+                voice_ids.add(t.voice_id)
+
+        voices_map: dict[str, VoiceModel] = {}
+        if voice_ids:
+            voices = list(
+                (await db.execute(select(VoiceModel).where(VoiceModel.id.in_(list(voice_ids))))).scalars().all()
+            )
+            voices_map = {v.id: v for v in voices}
+
+        freshness_map: dict[str, tuple[str, list[str]]] = {}
+        live_sig_map: dict[str, tuple[str, dict[str, Any]]] = {}
+        freshness_counts = {"current": 0, "stale": 0, "unverified": 0, "missing": 0}
+
+        for s in sorted_segs:
+            take = active_takes_map.get(s.id)
+            assigned_voice_id = char_voice_id_map.get(s.character_id) if s.character_id else None
+            # If character has no voice assigned yet, fall back to the take's recorded voice_id if any
+            effective_voice_id = assigned_voice_id if assigned_voice_id is not None else (
+                take.voice_id if take else None
+            )
+            voice_obj = voices_map.get(effective_voice_id) if effective_voice_id else None
+            voice_digest = (
+                compute_voice_reference_digest(voice_obj.audio_storage_key, voice_obj.updated_at)
+                if voice_obj
+                else (take.voice_audio_sha256 if take and not assigned_voice_id else None)
+            )
+            effective_model = target_tts_model or (take.tts_model if take and take.tts_model else "qwen3-tts")
+            effective_model_version = take.tts_model_version if take and not target_tts_model else None
+            take_cfg = (take.generation_config or {}) if take else {}
+            effective_speed = take_cfg.get("speed")
+
+            live_sig, live_snap = compute_speech_source_signature(
+                text=s.text,
+                sfx_cues=s.sfx_cues,
+                voice_id=effective_voice_id,
+                voice_audio_sha256=voice_digest,
+                tts_model=effective_model,
+                tts_model_version=effective_model_version,
+                emotion=s.emotion,
+                emotion_profile=s.emotion_profile,
+                delivery_type=s.delivery_type,
+                speed=effective_speed,
+                instruction_text=s.emotion,
+            )
+            live_sig_map[s.id] = (live_sig, live_snap)
+
+            has_audio = bool(s.audio_url or (take and take.audio_url))
+            freshness, reasons = resolve_segment_freshness(
+                has_audio=has_audio,
+                take_signature=take.source_signature_sha256 if take else None,
+                take_snapshot=take.source_signature_snapshot if take else None,
+                live_signature=live_sig,
+                live_snapshot=live_snap,
+            )
+            freshness_map[s.id] = (freshness, reasons)
+            freshness_counts[freshness] = freshness_counts.get(freshness, 0) + 1
+
+        pacing_cfg = (project.settings or {}).get("audio_pacing") if project else None
+        live_mix_sig, live_mix_snap = compute_chapter_mix_signature(
+            segments=sorted_segs,
+            pacing_cfg=pacing_cfg,
+        )
+        production_status = build_chapter_production_status(
+            chapter_audio_url=chapter.audio_url,
+            chapter_audio_job_status=chapter.audio_job_status,
+            stored_mix_signature=chapter.mix_signature_sha256,
+            stored_mix_snapshot=chapter.mix_signature_snapshot,
+            live_mix_signature=live_mix_sig,
+            live_mix_snapshot=live_mix_snap,
+            freshness_counts=freshness_counts,
+        )
+        return (
+            freshness_map,
+            production_status,
+            live_sig_map,
+            live_mix_sig,
+            live_mix_snap,
+            active_takes_map,
+        )
+
+    @staticmethod
     async def get_chapter_detail(
         project_id: str,
         chapter_id: str,
         db: AsyncSession,
     ) -> ChapterDetailResponse:
-        """Fetch chapter with its script segments and synchronized in-flight audio state."""
+        """Fetch chapter with its script segments, synchronized in-flight audio state, and unified production status."""
         stmt = (
             select(ChapterModel)
             .where(ChapterModel.id == chapter_id, ChapterModel.project_id == project_id)
-            .options(selectinload(ChapterModel.segments))
+            .options(
+                selectinload(ChapterModel.segments),
+                selectinload(ChapterModel.project),
+            )
         )
         result = await db.execute(stmt)
         chapter = result.scalar_one_or_none()
@@ -692,15 +901,29 @@ class ChapterService:
         if chapter.audio_job_status == "generating":
             await ChapterService._sync_in_flight_audio(chapter, project_id, db)
 
-        sorted_segs = sorted(chapter.segments or [], key=lambda s: s.order_index)
-        segments = [
-            ScriptSegmentResponse.model_validate(seg)
-            for seg in sorted_segs
-        ]
+        (
+            freshness_map,
+            production_status_dict,
+            _live_sig_map,
+            _live_mix_sig,
+            _live_mix_snap,
+            _active_takes_map,
+        ) = await ChapterService._evaluate_chapter_production_state(
+            chapter=chapter,
+            project=chapter.project,
+            db=db,
+        )
 
-        for s in segments:
-            if s.audio_url:
-                s.audio_url = presign_r2_url_or_key(s.audio_url)
+        sorted_segs = sorted(chapter.segments or [], key=lambda s: s.order_index)
+        segments: list[ScriptSegmentResponse] = []
+        for seg in sorted_segs:
+            seg_resp = ScriptSegmentResponse.model_validate(seg)
+            freshness, reasons = freshness_map.get(seg.id, ("missing", []))
+            seg_resp.take_freshness = freshness  # type: ignore[assignment]
+            seg_resp.stale_reasons = reasons
+            if seg_resp.audio_url:
+                seg_resp.audio_url = presign_r2_url_or_key(seg_resp.audio_url)
+            segments.append(seg_resp)
 
         audio_url_presigned = presign_r2_url_or_key(chapter.audio_url) if chapter.audio_url else None
 
@@ -724,6 +947,7 @@ class ChapterService:
             created_at=chapter.created_at,
             updated_at=chapter.updated_at,
             segments=segments,
+            production_status=ChapterProductionStatusResponse.model_validate(production_status_dict),
         )
 
     @staticmethod
@@ -1710,6 +1934,40 @@ class ChapterService:
         from app.services.character import CharacterService
         await CharacterService.sync_characters_from_segments(chapter.project_id, db)
 
+        # 2b. Resolve targeted segments based on requested scope ('all' vs 'missing_and_stale')
+        target_segments = list(chapter.segments)
+        if payload.scope == "missing_and_stale":
+            (
+                freshness_map,
+                _prod_status,
+                _live_sig_map,
+                _live_mix_sig,
+                _live_mix_snap,
+                _active_takes_map,
+            ) = await ChapterService._evaluate_chapter_production_state(
+                chapter=chapter,
+                project=chapter.project,
+                db=db,
+                target_tts_model=payload.preferred_tts_model,
+            )
+            allowed_states = {"missing", "stale"}
+            if payload.include_unverified:
+                allowed_states.add("unverified")
+            target_segments = [
+                s
+                for s in chapter.segments
+                if freshness_map.get(s.id, ("missing", []))[0] in allowed_states
+            ]
+            if not target_segments:
+                return ChapterGenerateAudioResponse(
+                    chapter_id=chapter.id,
+                    status=chapter.status,
+                    kaggle_account_used=None,
+                    audio_url=presign_r2_url_or_key(chapter.audio_url) if chapter.audio_url else None,
+                    estimated_duration_seconds=chapter.estimated_duration_seconds,
+                    message="All chapter segments are already current. No speech regeneration needed.",
+                )
+
         # 3. Dispatch Kaggle GPU worker with chosen Stage C TTS model
         from app.services.kaggle_worker import KaggleWorkerService
 
@@ -1718,17 +1976,50 @@ class ChapterService:
             user_stmt = select(UserModel).where(UserModel.id == user_id)
             user_obj = (await db.execute(user_stmt)).scalar_one_or_none()
 
+        dispatch_chapter = chapter
+        if payload.scope == "missing_and_stale" and len(target_segments) < len(chapter.segments):
+            # Build detached segment snapshots so SQLAlchemy never mutates `chapter.segments`
+            detached_segs = [
+                ScriptSegmentModel(
+                    id=s.id,
+                    chapter_id=chapter.id,
+                    order_index=s.order_index,
+                    text=s.text,
+                    speaker=s.speaker,
+                    speaker_gender=s.speaker_gender,
+                    delivery_type=s.delivery_type,
+                    continuation_type=s.continuation_type,
+                    emotion=s.emotion,
+                    emotion_profile=s.emotion_profile,
+                    voice_filter_id=s.voice_filter_id,
+                    sfx_cues=s.sfx_cues,
+                    atmosphere_id=s.atmosphere_id,
+                    atmosphere_name=s.atmosphere_name,
+                    atmosphere_volume=s.atmosphere_volume,
+                    pause_after_ms=s.pause_after_ms,
+                    character_id=s.character_id,
+                )
+                for s in target_segments
+            ]
+            dispatch_chapter = ChapterModel(
+                id=chapter.id,
+                project_id=chapter.project_id,
+                title=chapter.title,
+                chapter_number=chapter.chapter_number,
+                segments=detached_segs,
+            )
+
         dispatch_res = await KaggleWorkerService.dispatch_worker(
             user=user_obj or UserModel(id=user_id or "system", email="", password_hash="", handle=""),
             account=target_account,
             project=chapter.project,
-            chapter=chapter,
+            chapter=dispatch_chapter,
             allow_dev_offline=payload.allow_dev_offline,
             tts_model_override=payload.preferred_tts_model,
             cache_to_dataset=payload.cache_to_dataset,
         )
 
-        # 3. Transition chapter to in_production state
+        # 3. Transition chapter to in_production state (preserving previously approved takes on untouched segments)
         chapter.status = "in_production"
         chapter.audio_job_status = "generating"
         chapter.audio_job_error = None
@@ -1736,9 +2027,11 @@ class ChapterService:
         chapter.audio_job_id = dispatch_res["job_id"]
         target_account.last_used_at = datetime.now(UTC)
 
-        # Update segment audio statuses
+        # Update audio_status ONLY on targeted segments; never wipe active_take_id or audio_url
+        target_ids = {s.id for s in target_segments}
         for s in chapter.segments:
-            s.audio_status = "queued"
+            if s.id in target_ids:
+                s.audio_status = "queued"
 
         await db.commit()
         await db.refresh(chapter)
@@ -2074,10 +2367,26 @@ class ChapterService:
         for prev in existing_takes:
             prev.is_active = False
 
-        voice_ref_digest = None
-        if resolved_voice and resolved_voice.audio_storage_key:
-            ref_sig = f"{resolved_voice.audio_storage_key}|{resolved_voice.updated_at.isoformat() if resolved_voice.updated_at else ''}"
-            voice_ref_digest = hashlib.sha256(ref_sig.encode("utf-8")).hexdigest()
+        voice_ref_digest = (
+            compute_voice_reference_digest(resolved_voice.audio_storage_key, resolved_voice.updated_at)
+            if resolved_voice
+            else None
+        )
+        effective_voice_id = resolved_voice.id if resolved_voice else target_voice_id
+        receipt_model_version = receipt.get("tts_model_version") if receipt else None
+        source_sig, source_snap = compute_speech_source_signature(
+            text=segment.text,
+            sfx_cues=segment.sfx_cues,
+            voice_id=effective_voice_id,
+            voice_audio_sha256=voice_ref_digest,
+            tts_model=preferred_model,
+            tts_model_version=receipt_model_version,
+            emotion=segment.emotion,
+            emotion_profile=segment.emotion_profile,
+            delivery_type=segment.delivery_type,
+            speed=payload.speed,
+            instruction_text=segment.emotion,
+        )
 
         new_take = SegmentTakeModel(
             segment_id=segment.id,
@@ -2087,9 +2396,9 @@ class ChapterService:
             is_active=True,
             seed=receipt_seed,
             tts_model=preferred_model,
-            tts_model_version=receipt.get("tts_model_version") if receipt else None,
+            tts_model_version=receipt_model_version,
             tts_engine_version=receipt.get("tts_engine_version") if receipt else None,
-            voice_id=resolved_voice.id if resolved_voice else target_voice_id,
+            voice_id=effective_voice_id,
             voice_audio_sha256=voice_ref_digest,
             instruction_text=segment.emotion,
             generation_config={
@@ -2100,6 +2409,9 @@ class ChapterService:
                 "voice_filter_id": segment.voice_filter_id,
                 "delivery_type": segment.delivery_type,
             },
+            source_signature_sha256=source_sig,
+            source_signature_snapshot=source_snap,
+            verified_at=datetime.now(UTC),
             audio_storage_key=take_storage_key,
             audio_url=take_url,
             sample_rate=sample_rate,
@@ -2793,7 +3105,8 @@ class ChapterService:
             ch.status = "complete" if ch.audio_url else "parsed"
             for s in ch.segments:
                 if s.audio_status != "complete":
-                    s.audio_status = "pending"
+                    # Preserve previously approved takes across cancellation
+                    s.audio_status = "complete" if (s.active_take_id or s.audio_url) else "pending"
 
         # Stop any running batch failover/wave coordinator & unassign active Colab VMs
         from app.models.colab_account import ColabAccountModel
@@ -2836,5 +3149,115 @@ class ChapterService:
             cancelled_jobs_count=len(unique_job_ids),
             cancelled_chapters_count=len(active_chapters),
             message=f"Batch audio synthesis cancelled ({len(unique_job_ids)} lane job(s) stopped).",
+        )
+
+    @staticmethod
+    async def verify_chapter_takes(
+        project_id: str,
+        chapter_id: str,
+        payload: VerifyChapterTakesSchema,
+        db: AsyncSession,
+    ) -> VerifyChapterTakesResponse:
+        """Accept existing unverified (or explicitly selected stale) takes as current without GPU regeneration."""
+        stmt = (
+            select(ChapterModel)
+            .where(ChapterModel.id == chapter_id, ChapterModel.project_id == project_id)
+            .options(
+                selectinload(ChapterModel.segments),
+                selectinload(ChapterModel.project),
+            )
+        )
+        chapter = (await db.execute(stmt)).scalar_one_or_none()
+        if not chapter:
+            raise NotFoundError(f"Chapter '{chapter_id}' not found in project '{project_id}'")
+
+        (
+            freshness_map,
+            _prod_status,
+            live_sig_map,
+            live_mix_sig,
+            live_mix_snap,
+            active_takes_map,
+        ) = await ChapterService._evaluate_chapter_production_state(
+            chapter=chapter,
+            project=chapter.project,
+            db=db,
+        )
+
+        target_id_set = set(payload.segment_ids) if payload.segment_ids is not None else None
+        now_utc = datetime.now(UTC)
+        verified_count = 0
+
+        for s in chapter.segments or []:
+            if target_id_set is not None and s.id not in target_id_set:
+                continue
+            freshness, _reasons = freshness_map.get(s.id, ("missing", []))
+            if freshness == "missing":
+                continue
+            if target_id_set is None:
+                if freshness == "current":
+                    continue
+                if freshness == "stale" and not payload.include_stale:
+                    continue
+
+            live_sig, live_snap = live_sig_map[s.id]
+            existing_take = active_takes_map.get(s.id)
+            if existing_take:
+                existing_take.source_signature_sha256 = live_sig
+                existing_take.source_signature_snapshot = live_snap
+                existing_take.verified_at = now_utc
+                if not s.active_take_id:
+                    s.active_take_id = existing_take.id
+            else:
+                # Legacy segment had audio_url without a SegmentTakeModel provenance row
+                legacy_take = SegmentTakeModel(
+                    segment_id=s.id,
+                    chapter_id=chapter.id,
+                    project_id=project_id,
+                    take_number=1,
+                    is_active=True,
+                    tts_model=live_snap.get("tts_model", "qwen3-tts"),
+                    voice_id=live_snap.get("voice_id"),
+                    voice_audio_sha256=live_snap.get("voice_audio_sha256"),
+                    instruction_text=s.emotion,
+                    source_signature_sha256=live_sig,
+                    source_signature_snapshot=live_snap,
+                    verified_at=now_utc,
+                    audio_url=s.audio_url,
+                    duration_ms=s.duration_ms,
+                )
+                db.add(legacy_take)
+                await db.flush()
+                s.active_take_id = legacy_take.id
+            verified_count += 1
+
+        verified_master = False
+        if payload.verify_master and chapter.audio_url and not chapter.mix_signature_sha256:
+            pacing_cfg = (chapter.project.settings or {}).get("audio_pacing") if chapter.project else None
+            recomputed_mix_sig, recomputed_mix_snap = compute_chapter_mix_signature(
+                segments=list(chapter.segments or []),
+                pacing_cfg=pacing_cfg,
+            )
+            chapter.mix_signature_sha256 = recomputed_mix_sig
+            chapter.mix_signature_snapshot = recomputed_mix_snap
+            verified_master = True
+
+        await db.commit()
+
+        _, updated_status, _, _, _, _ = await ChapterService._evaluate_chapter_production_state(
+            chapter=chapter,
+            project=chapter.project,
+            db=db,
+        )
+
+        return VerifyChapterTakesResponse(
+            chapter_id=chapter.id,
+            verified_segments_count=verified_count,
+            verified_master=verified_master,
+            production_status=ChapterProductionStatusResponse.model_validate(updated_status),
+            message=(
+                f"Verified {verified_count} take(s)"
+                + (" and chapter master." if verified_master else ".")
+            ),
         )
 

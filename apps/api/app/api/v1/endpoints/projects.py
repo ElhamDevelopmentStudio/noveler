@@ -43,6 +43,8 @@ from app.schemas.chapter import (
     SegmentRegenerateAudioSchema,
     SegmentTakeListResponse,
     SegmentTakeResponse,
+    VerifyChapterTakesResponse,
+    VerifyChapterTakesSchema,
 )
 from app.schemas.parse_job import ParseJobResponse
 from app.schemas.project import (
@@ -675,6 +677,30 @@ async def reset_chapter_audio(
     return ApiResponse(
         data=data,
         message="Chapter audio reset successfully",
+    )
+
+
+@router.post(
+    "/{project_id}/chapters/{chapter_id}/verify-takes",
+    response_model=ApiResponse[VerifyChapterTakesResponse],
+)
+async def verify_chapter_takes(
+    project_id: str,
+    chapter_id: str,
+    payload: VerifyChapterTakesSchema = VerifyChapterTakesSchema(),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Accept legacy unverified (or explicitly selected stale) takes as current without GPU regeneration."""
+    data = await ChapterService.verify_chapter_takes(
+        project_id=project_id,
+        chapter_id=chapter_id,
+        payload=payload,
+        db=db,
+    )
+    return ApiResponse(
+        data=data,
+        message=data.message,
     )
 
 
