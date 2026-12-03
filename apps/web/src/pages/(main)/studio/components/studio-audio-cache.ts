@@ -60,12 +60,26 @@ export class StudioAudioCache {
     return this.context;
   }
 
-  private key(projectId: string, segmentId: string, takeId?: string): string {
-    return `${projectId}:${segmentId}:${takeId || "active"}`;
+  private key(projectId: string, segmentId: string, takeId?: string, raw = false): string {
+    return `${projectId}:${segmentId}:${takeId || "active"}:${raw ? "raw" : "edited"}`;
   }
 
-  getCached(projectId: string, segmentId: string, takeId?: string): DecodedTakeEntry | undefined {
-    const k = this.key(projectId, segmentId, takeId);
+  invalidate(projectId: string, segmentId: string, takeId?: string): void {
+    const prefix = `${projectId}:${segmentId}:`;
+    for (const k of Array.from(this.map.keys())) {
+      if (k.startsWith(prefix) && (!takeId || k.includes(`:${takeId}:`))) {
+        this.map.delete(k);
+      }
+    }
+  }
+
+  getCached(
+    projectId: string,
+    segmentId: string,
+    takeId?: string,
+    raw = false,
+  ): DecodedTakeEntry | undefined {
+    const k = this.key(projectId, segmentId, takeId, raw);
     const hit = this.map.get(k);
     if (!hit) return undefined;
     // Refresh LRU order
@@ -74,16 +88,21 @@ export class StudioAudioCache {
     return hit;
   }
 
-  async load(projectId: string, segmentId: string, takeId?: string): Promise<DecodedTakeEntry> {
-    const k = this.key(projectId, segmentId, takeId);
-    const existing = this.getCached(projectId, segmentId, takeId);
+  async load(
+    projectId: string,
+    segmentId: string,
+    takeId?: string,
+    raw = false,
+  ): Promise<DecodedTakeEntry> {
+    const k = this.key(projectId, segmentId, takeId, raw);
+    const existing = this.getCached(projectId, segmentId, takeId, raw);
     if (existing) return existing;
 
     const pending = this.inflight.get(k);
     if (pending) return pending;
 
     const promise = (async () => {
-      const rawBytes = await fetchSegmentAudioArrayBuffer(projectId, segmentId, takeId);
+      const rawBytes = await fetchSegmentAudioArrayBuffer(projectId, segmentId, takeId, raw);
       const ctx = this.getContext();
       // decodeAudioData detaches the passed ArrayBuffer, so pass a slice copy
       const buffer = await ctx.decodeAudioData(rawBytes.slice(0));

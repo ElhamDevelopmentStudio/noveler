@@ -25,6 +25,8 @@ import type {
   SegmentRegenerateAudioDto,
   SegmentRegenerateAudioResponse,
   SegmentTake,
+  SegmentTakeEditHistoryResponse,
+  SegmentTakeEditRevisionCreateDto,
   SegmentTakeListResponse,
   TaggingJob,
   TaggingJobOptionsDto,
@@ -362,15 +364,66 @@ export async function fetchSegmentAudioArrayBuffer(
   projectId: string,
   segmentId: string,
   takeId?: string,
+  raw = false,
 ): Promise<ArrayBuffer> {
+  const params: Record<string, string | boolean> = {};
+  if (takeId) params.take_id = takeId;
+  if (raw) params.raw = true;
   const response = await apiClient.get<ArrayBuffer>(
     `/projects/${projectId}/segments/${segmentId}/audio-bytes`,
     {
-      params: takeId ? { take_id: takeId } : undefined,
+      params: Object.keys(params).length > 0 ? params : undefined,
       responseType: "arraybuffer",
     },
   );
   return response.data;
+}
+
+export async function listTakeEditRevisions(
+  projectId: string,
+  segmentId: string,
+  takeId: string,
+): Promise<SegmentTakeEditHistoryResponse> {
+  const response = await apiClient.get<ApiResponse<SegmentTakeEditHistoryResponse>>(
+    `/projects/${projectId}/segments/${segmentId}/takes/${takeId}/edits`,
+  );
+  return response.data.data;
+}
+
+export async function createTakeEditRevision(
+  projectId: string,
+  segmentId: string,
+  takeId: string,
+  payload: SegmentTakeEditRevisionCreateDto,
+): Promise<SegmentTakeEditHistoryResponse> {
+  const response = await apiClient.post<ApiResponse<SegmentTakeEditHistoryResponse>>(
+    `/projects/${projectId}/segments/${segmentId}/takes/${takeId}/edits`,
+    payload,
+  );
+  return response.data.data;
+}
+
+export async function activateTakeEditRevision(
+  projectId: string,
+  segmentId: string,
+  takeId: string,
+  revisionId: string,
+): Promise<SegmentTakeEditHistoryResponse> {
+  const response = await apiClient.post<ApiResponse<SegmentTakeEditHistoryResponse>>(
+    `/projects/${projectId}/segments/${segmentId}/takes/${takeId}/edits/${revisionId}/activate`,
+  );
+  return response.data.data;
+}
+
+export async function revertTakeEdits(
+  projectId: string,
+  segmentId: string,
+  takeId: string,
+): Promise<SegmentTakeEditHistoryResponse> {
+  const response = await apiClient.post<ApiResponse<SegmentTakeEditHistoryResponse>>(
+    `/projects/${projectId}/segments/${segmentId}/takes/${takeId}/edits/revert`,
+  );
+  return response.data.data;
 }
 
 export async function splitSegment(

@@ -473,6 +473,43 @@ export interface SegmentTakeListResponse {
   takes: SegmentTake[];
 }
 
+export interface SegmentTakeEditOp {
+  op: "cut" | "insert_silence";
+  start_ms?: number;
+  end_ms?: number;
+  at_ms?: number;
+  duration_ms?: number;
+  crossfade_ms?: number;
+}
+
+export interface SegmentTakeEditRevision {
+  id: string;
+  take_id: string;
+  segment_id: string;
+  chapter_id: string;
+  project_id: string;
+  revision_number: number;
+  is_active: boolean;
+  label: string;
+  ops_json: SegmentTakeEditOp[];
+  resulting_duration_ms?: number | null;
+  created_at: string;
+}
+
+export interface SegmentTakeEditHistoryResponse {
+  take_id: string;
+  segment_id: string;
+  active_revision_id?: string | null;
+  active_ops: SegmentTakeEditOp[];
+  revisions: SegmentTakeEditRevision[];
+}
+
+export interface SegmentTakeEditRevisionCreateDto {
+  ops: SegmentTakeEditOp[];
+  label?: string;
+  resulting_duration_ms?: number;
+}
+
 export interface SegmentRegenerateAudioDto {
   speed?: number;
   stability?: number;
