@@ -3853,3 +3853,47 @@ class KaggleWorkerService:
                 return receipts[segment_id]
             await asyncio.sleep(1.0)
         return None
+
+    @classmethod
+    def _sync_get_job_last_activity(cls, job_id: str) -> tuple[datetime | None, int]:
+        """Return `(latest_activity_utc, segment_receipt_count)` from R2 metadata without reading bodies."""
+        s3 = get_s3_client()
+        if not s3:
+            return None, 0
+
+        latest: datetime | None = None
+        seg_count = 0
+        try:
+            paginator = s3.get_paginator("list_objects_v2")
+            for page in paginator.paginate(
+                Bucket=settings.R2_BUCKET,
+                Prefix=f"jobs/{job_id}/segments/",
+            ):
+                for obj in page.get("Contents", []):
+                    seg_count += 1
+                    lm = obj.get("LastModified")
+                    if lm and (latest is None or lm > latest):
+                        latest = lm
+            if latest is None:
+                # Fall back to manifest.json LastModified if no segment receipt has arrived yet
+                resp = s3.list_objects_v2(
+                    Bucket=settings.R2_BUCKET,
+                    Prefix=f"jobs/{job_id}/manifest.json",
+                    MaxKeys=1,
+                )
+                for obj in resp.get("Contents", []):
+                    lm = obj.get("LastModified")
+                    if lm:
+                        latest = lm
+        except Exception as exc:
+            logger.debug("Could not inspect R2 last activity for job %s: %s", job_id, exc)
+            return None, 0
+
+        if latest is not None and latest.tzinfo is None:
+            latest = latest.replace(tzinfo=UTC)
+        return latest, seg_count
+
+    @classmethod
+    async def get_job_last_activity_utc(cls, job_id: str) -> tuple[datetime | None, int]:
+        """Async wrapper returning `(latest_r2_activity_utc, segment_receipt_count)`."""
+        return await asyncio.to_thread(cls._sync_get_job_last_activity, job_id)

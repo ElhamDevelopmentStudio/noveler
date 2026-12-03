@@ -494,17 +494,24 @@ class ChapterService:
             if receipt.get("audio_url"):
                 chapter.audio_url = receipt["audio_url"]
             if receipt.get("alignments"):
-                chapter.alignment_json = json.dumps(receipt["alignments"])
                 align_map = {item["segment_id"]: item for item in receipt["alignments"] if "segment_id" in item}
+                is_partial_receipt = len(align_map) < len(chapter.segments or [])
+                if not is_partial_receipt:
+                    chapter.alignment_json = json.dumps(receipt["alignments"])
                 for s in chapter.segments:
-                    s.audio_status = "complete"
                     if s.id in align_map:
                         item = align_map[s.id]
-                        if item.get("audio_url"):
+                        s.audio_status = "complete"
+                        if item.get("storage_key"):
+                            s.audio_url = item["storage_key"]
+                        elif item.get("audio_url"):
                             s.audio_url = item["audio_url"]
                         if item.get("duration_ms"):
                             s.duration_ms = item["duration_ms"]
+                    elif not is_partial_receipt:
+                        s.audio_status = "complete"
             else:
+                is_partial_receipt = False
                 for s in chapter.segments:
                     s.audio_status = "complete"
 
@@ -576,6 +583,20 @@ class ChapterService:
             await db.commit()
             await db.refresh(chapter)
 
+            # If this was a partial (missing_and_stale) worker run and all segments now have audio,
+            # automatically stitch the full chapter master WAV + complete alignment_json so it is
+            # immediately playable in the Novelova UI!
+            if is_partial_receipt and all(bool(s.audio_url) for s in (chapter.segments or [])):
+                try:
+                    await ChapterService.rebuild_chapter_master_from_takes(
+                        project_id=project_id,
+                        chapter_id=chapter.id,
+                        db=db,
+                    )
+                    await db.refresh(chapter)
+                except Exception as rebuild_err:
+                    logger.warning("Auto-rebuild chapter master after partial run failed: %s", rebuild_err)
+
             # Auto-vault chapter master audio to Google Drive & purge R2 buffer (Solution 1)
             try:
                 p_res = await db.execute(select(ProjectModel.title).where(ProjectModel.id == project_id))
@@ -612,21 +633,61 @@ class ChapterService:
         seg_receipts = await KaggleWorkerService.check_segment_receipts(
             chapter.audio_job_id, project_id
         )
+        updated_any = False
         if seg_receipts:
-            updated_any = False
             for s in chapter.segments:
                 if s.id in seg_receipts and (s.audio_status != "complete" or not s.audio_url):
                     rec = seg_receipts[s.id]
                     s.audio_status = "complete"
                     if rec.get("duration_ms"):
                         s.duration_ms = rec["duration_ms"]
-                    if rec.get("audio_url"):
+                    if rec.get("storage_key"):
+                        s.audio_url = rec["storage_key"]
+                    elif rec.get("audio_url"):
                         s.audio_url = rec["audio_url"]
                     updated_any = True
-            if updated_any:
+
+        # Single-chapter stall detection: if worker stopped emitting receipts for >12m (or >15m before first receipt),
+        # preserve all synced takes and unlock the chapter so the user can resume remaining segments on another account!
+        last_activity_utc, receipt_count = await KaggleWorkerService.get_job_last_activity_utc(
+            chapter.audio_job_id
+        )
+        ref_time = last_activity_utc or chapter.updated_at
+        if ref_time is not None:
+            if ref_time.tzinfo is None:
+                ref_time = ref_time.replace(tzinfo=UTC)
+            idle_seconds = (datetime.now(UTC) - ref_time).total_seconds()
+            stall_threshold = 720 if receipt_count > 0 else 900  # 12m active stall / 15m boot stall
+            if idle_seconds > stall_threshold:
+                idle_mins = max(1, int(idle_seconds // 60))
+                total_segs = len(chapter.segments or [])
+                completed_segs = sum(1 for s in (chapter.segments or []) if s.audio_url)
+                remaining_segs = max(0, total_segs - completed_segs)
+                for s in chapter.segments or []:
+                    if s.audio_status == "queued":
+                        s.audio_status = "complete" if (s.active_take_id or s.audio_url) else "pending"
+                chapter.audio_job_status = "failed"
+                chapter.audio_job_error = (
+                    f"Worker stalled (no new takes for {idle_mins}m). "
+                    f"{completed_segs}/{total_segs} segments saved — resume with Missing & Stale ({remaining_segs} remaining)."
+                )
+                chapter.status = "complete" if chapter.audio_url else "parsed"
                 await db.commit()
                 await db.refresh(chapter)
+                logger.warning(
+                    "Detected stalled audio job %s on chapter %s (%dm idle, %d/%d saved)",
+                    chapter.audio_job_id,
+                    chapter.id,
+                    idle_mins,
+                    completed_segs,
+                    total_segs,
+                )
                 return True
+
+        if updated_any:
+            await db.commit()
+            await db.refresh(chapter)
+            return True
 
         return False
 
@@ -3391,4 +3452,254 @@ class ChapterService:
                 + (" and chapter master." if verified_master else ".")
             ),
         )
+
+    @staticmethod
+    async def rebuild_chapter_master_from_takes(
+        project_id: str,
+        chapter_id: str,
+        db: AsyncSession,
+    ) -> ChapterDetailResponse:
+        """Stitch all active segment takes in R2 into a complete playable chapter master WAV + alignment_json."""
+        import struct
+        import wave
+        from array import array
+        from urllib.parse import urlparse
+
+        from app.core.audio_pacing import resolve_pause_after_ms
+        from app.core.config import settings
+        from app.core.storage import get_s3_client
+
+        stmt = (
+            select(ChapterModel)
+            .where(ChapterModel.id == chapter_id, ChapterModel.project_id == project_id)
+            .options(
+                selectinload(ChapterModel.segments),
+                selectinload(ChapterModel.project),
+            )
+        )
+        chapter = (await db.execute(stmt)).scalar_one_or_none()
+        if not chapter:
+            raise NotFoundError(f"Chapter '{chapter_id}' not found in project '{project_id}'")
+
+        sorted_segs = sorted(chapter.segments or [], key=lambda s: s.order_index)
+        if not sorted_segs:
+            raise ValidationError("Cannot rebuild master for an empty chapter.")
+
+        s3 = get_s3_client()
+        if not s3:
+            raise ValidationError("Object storage (R2/S3) is not configured for chapter master assembly.")
+
+        # Load active takes for storage_key resolution
+        seg_ids = [s.id for s in sorted_segs]
+        take_rows = list(
+            (
+                await db.execute(
+                    select(SegmentTakeModel).where(
+                        SegmentTakeModel.segment_id.in_(seg_ids),
+                        SegmentTakeModel.is_active == True,  # noqa: E712
+                    )
+                )
+            ).scalars().all()
+        )
+        active_takes_by_seg = {t.segment_id: t for t in take_rows}
+
+        def _extract_r2_key(raw: str | None) -> str | None:
+            if not raw:
+                return None
+            val = raw.strip()
+            if val.startswith("http://") or val.startswith("https://"):
+                path = urlparse(val).path.lstrip("/")
+                bucket_prefix = f"{settings.R2_BUCKET}/"
+                if path.startswith(bucket_prefix):
+                    return path[len(bucket_prefix):]
+                return path or None
+            return val
+
+        def _fetch_wav_pcm16(key: str) -> tuple[array, int] | None:
+            try:
+                obj = s3.get_object(Bucket=settings.R2_BUCKET, Key=key)
+                raw_bytes = obj["Body"].read()
+                with wave.open(io.BytesIO(raw_bytes), "rb") as wf:
+                    sr = wf.getframerate()
+                    ch_count = wf.getnchannels()
+                    sw = wf.getsampwidth()
+                    frames = wf.readframes(wf.getnframes())
+                if sw != 2:
+                    return None
+                samples = array("h")
+                samples.frombytes(frames)
+                if ch_count > 1:
+                    mono = array("h", (samples[i] for i in range(0, len(samples), ch_count)))
+                    return mono, sr
+                return samples, sr
+            except Exception as exc:
+                logger.debug("Could not load WAV from R2 key %s: %s", key, exc)
+                return None
+
+        sem = asyncio.Semaphore(16)
+
+        async def _load_one(key: str | None) -> tuple[array, int] | None:
+            if not key:
+                return None
+            async with sem:
+                return await asyncio.to_thread(_fetch_wav_pcm16, key)
+
+        # Optional chapter title take
+        title_key = f"projects/{project_id}/audio/takes/{chapter.id}_title.wav"
+        seg_keys: list[str | None] = []
+        for s in sorted_segs:
+            t = active_takes_by_seg.get(s.id)
+            k = (t.audio_storage_key if t and t.audio_storage_key else None) or _extract_r2_key(s.audio_url)
+            if not k:
+                k = f"projects/{project_id}/audio/takes/{s.id}.wav"
+            seg_keys.append(k)
+
+        title_loaded, *segs_loaded = await asyncio.gather(
+            _load_one(title_key),
+            *[_load_one(k) for k in seg_keys],
+        )
+
+        # Determine target sample rate from first loaded take
+        target_sr = 24000
+        if title_loaded:
+            target_sr = title_loaded[1]
+        else:
+            for item in segs_loaded:
+                if item:
+                    target_sr = item[1]
+                    break
+
+        pacing_cfg = (chapter.project.settings or {}).get("audio_pacing") if chapter.project else None
+        master_pcm = array("h")
+        alignments: list[dict[str, Any]] = []
+
+        # 1s chapter lead-in silence
+        lead_in_samples = target_sr
+        master_pcm.extend([0] * lead_in_samples)
+
+        if title_loaded:
+            t_samples, _ = title_loaded
+            start_s = len(master_pcm)
+            master_pcm.extend(t_samples)
+            end_s = len(master_pcm)
+            dur_ms = int(round(len(t_samples) * 1000.0 / target_sr))
+            alignments.append(
+                {
+                    "segment_id": f"__chapter_title_{chapter.id}",
+                    "order_index": -1,
+                    "speaker": "Narrator",
+                    "is_chapter_title": True,
+                    "start_ms": int(round(start_s * 1000.0 / target_sr)),
+                    "end_ms": int(round(end_s * 1000.0 / target_sr)),
+                    "duration_ms": dur_ms,
+                    "start_sample": start_s,
+                    "end_sample": end_s,
+                    "num_samples": len(t_samples),
+                    "sample_rate": target_sr,
+                    "storage_key": title_key,
+                    "audio_url": title_key,
+                }
+            )
+            title_pause_ms = resolve_pause_after_ms(
+                {"is_chapter_title": True, "speaker": "Narrator"},
+                {"speaker": sorted_segs[0].speaker, "continuation_type": sorted_segs[0].continuation_type},
+                pacing_cfg,
+            )
+            master_pcm.extend([0] * int(round(title_pause_ms * target_sr / 1000.0)))
+
+        loaded_count = 0
+        for idx, s in enumerate(sorted_segs):
+            loaded = segs_loaded[idx]
+            if not loaded:
+                continue
+            s_samples, _ = loaded
+            loaded_count += 1
+            start_s = len(master_pcm)
+            master_pcm.extend(s_samples)
+            end_s = len(master_pcm)
+            dur_ms = int(round(len(s_samples) * 1000.0 / target_sr))
+            key = seg_keys[idx]
+
+            alignments.append(
+                {
+                    "segment_id": s.id,
+                    "order_index": s.order_index,
+                    "speaker": s.speaker,
+                    "is_chapter_title": False,
+                    "start_ms": int(round(start_s * 1000.0 / target_sr)),
+                    "end_ms": int(round(end_s * 1000.0 / target_sr)),
+                    "duration_ms": dur_ms,
+                    "start_sample": start_s,
+                    "end_sample": end_s,
+                    "num_samples": len(s_samples),
+                    "sample_rate": target_sr,
+                    "storage_key": key,
+                    "audio_url": key,
+                }
+            )
+            s.duration_ms = dur_ms
+            if key and not s.audio_url:
+                s.audio_url = key
+            s.audio_status = "complete"
+
+            nxt = sorted_segs[idx + 1] if idx + 1 < len(sorted_segs) else None
+            pause_ms = resolve_pause_after_ms(
+                {
+                    "pause_after_ms": s.pause_after_ms,
+                    "speaker": s.speaker,
+                    "continuation_type": s.continuation_type,
+                },
+                (
+                    {"speaker": nxt.speaker, "continuation_type": nxt.continuation_type}
+                    if nxt
+                    else None
+                ),
+                pacing_cfg,
+            )
+            if pause_ms > 0:
+                master_pcm.extend([0] * int(round(pause_ms * target_sr / 1000.0)))
+
+        if loaded_count == 0:
+            raise ValidationError("No synthesized segment takes were found in storage to assemble.")
+
+        # 1s lead-out silence
+        master_pcm.extend([0] * target_sr)
+        total_samples = len(master_pcm)
+        for item in alignments:
+            item["chapter_total_samples"] = total_samples
+
+        # Encode PCM16 mono WAV & upload to R2
+        wav_buf = io.BytesIO()
+        with wave.open(wav_buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(target_sr)
+            wf.writeframes(master_pcm.tobytes())
+        wav_bytes = wav_buf.getvalue()
+
+        master_key = f"projects/{project_id}/audio/chapter_{chapter.chapter_number}.wav"
+        await asyncio.to_thread(
+            s3.put_object,
+            Bucket=settings.R2_BUCKET,
+            Key=master_key,
+            Body=wav_bytes,
+            ContentType="audio/wav",
+        )
+
+        chapter.audio_url = master_key
+        chapter.alignment_json = json.dumps(alignments)
+        chapter.estimated_duration_seconds = max(1, int(round(total_samples / float(target_sr))))
+        chapter.status = "complete"
+        chapter.audio_job_status = "complete"
+        chapter.audio_job_error = None
+
+        mix_sig, mix_snap = compute_chapter_mix_signature(
+            segments=sorted_segs,
+            pacing_cfg=pacing_cfg,
+        )
+        chapter.mix_signature_sha256 = mix_sig
+        chapter.mix_signature_snapshot = mix_snap
+
+        await db.commit()
+        return await ChapterService.get_chapter_detail(project_id, chapter_id, db)
 

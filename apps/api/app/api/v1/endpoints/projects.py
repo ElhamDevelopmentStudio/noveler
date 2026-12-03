@@ -705,6 +705,28 @@ async def verify_chapter_takes(
 
 
 @router.post(
+    "/{project_id}/chapters/{chapter_id}/rebuild-master",
+    response_model=ApiResponse[ChapterDetailResponse],
+)
+async def rebuild_chapter_master(
+    project_id: str,
+    chapter_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Rebuild the full playable chapter master WAV and alignment_json on CPU from active R2 segment takes."""
+    data = await ChapterService.rebuild_chapter_master_from_takes(
+        project_id=project_id,
+        chapter_id=chapter_id,
+        db=db,
+    )
+    return ApiResponse(
+        data=data,
+        message="Chapter master rebuilt successfully from active takes.",
+    )
+
+
+@router.post(
     "/{project_id}/generate-batch-audio",
     response_model=ApiResponse[GenerateBatchAudioResponse],
 )
