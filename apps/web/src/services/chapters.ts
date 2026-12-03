@@ -358,6 +358,21 @@ export async function activateSegmentTake(
   return response.data.data;
 }
 
+export async function fetchSegmentAudioArrayBuffer(
+  projectId: string,
+  segmentId: string,
+  takeId?: string,
+): Promise<ArrayBuffer> {
+  const response = await apiClient.get<ArrayBuffer>(
+    `/projects/${projectId}/segments/${segmentId}/audio-bytes`,
+    {
+      params: takeId ? { take_id: takeId } : undefined,
+      responseType: "arraybuffer",
+    },
+  );
+  return response.data;
+}
+
 export async function splitSegment(
   projectId: string,
   segmentId: string,

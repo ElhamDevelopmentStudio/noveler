@@ -23,6 +23,9 @@ const CreateProjectPage = lazy(() =>
 const ProjectWorkspacePage = lazy(() =>
   import("../pages/(main)/project-workspace").then((m) => ({ default: m.ProjectWorkspacePage })),
 );
+const StudioPage = lazy(() =>
+  import("../pages/(main)/studio").then((m) => ({ default: m.StudioPage })),
+);
 
 function LazyRoute({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<GlobalLoading />}>{children}</Suspense>;
@@ -97,6 +100,30 @@ export const mainRoutes: RouteObject[] = [
     element: (
       <ProtectedRoute>
         <ProjectWorkspacePage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/studio",
+    element: (
+      <ProtectedRoute>
+        <StudioPage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/studio/:projectId",
+    element: (
+      <ProtectedRoute>
+        <StudioPage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/studio/:projectId/:chapterId",
+    element: (
+      <ProtectedRoute>
+        <StudioPage />
       </ProtectedRoute>
     ),
   },

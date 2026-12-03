@@ -1323,6 +1323,16 @@ export function ChapterCanvas({
             />
           )}
 
+          {/* 1-Click Open in Dedicated Audio Studio */}
+          <a
+            href={`/studio/${projectId}/${chapter.id}`}
+            className="inline-flex items-center gap-1 h-6 px-2 rounded-full border border-border/80 bg-background hover:bg-muted text-[11px] font-medium text-foreground/85 hover:text-foreground transition-colors shrink-0 whitespace-nowrap"
+            title="Open this chapter in the full-screen Audio Studio"
+          >
+            <RiVolumeUpLine className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+            <span>Studio</span>
+          </a>
+
           {/* Chapter Metadata & Attribution Progress Badge (never wraps to multiple lines) */}
           <div
             className="hidden xl:flex items-center gap-2 text-[11px] font-mono text-neutral-400 whitespace-nowrap shrink-0"
