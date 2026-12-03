@@ -12,6 +12,7 @@ import { SecurityTab } from "./components/security-tab";
 import { TelegramTab } from "./components/telegram-tab";
 import { KaggleSettingsTab } from "./components/kaggle-settings-tab";
 import { ColabSettingsTab } from "./components/colab-settings-tab";
+import { LocalComputeTab } from "./components/local-compute-tab";
 import { DataExportsTab } from "./components/data-exports-tab";
 import { DeveloperSettingsTab } from "./components/developer-settings-tab";
 
@@ -39,6 +40,7 @@ export function ProfilePage() {
     "telegram",
     "kaggle",
     "colab",
+    "local-compute",
     "exports",
     "developer",
   ];
@@ -223,6 +225,7 @@ export function ProfilePage() {
                   items: [
                     { id: "kaggle", label: "Kaggle GPU Pool" },
                     { id: "colab", label: "Google Colab GPU" },
+                    { id: "local-compute", label: "Local Compute (audio.cpp)" },
                     { id: "telegram", label: "Telegram Delivery" },
                   ],
                 },
@@ -299,6 +302,10 @@ export function ProfilePage() {
 
               <TabsContent value="colab" className="mt-0 focus-visible:outline-hidden">
                 <ColabSettingsTab />
+              </TabsContent>
+
+              <TabsContent value="local-compute" className="mt-0 focus-visible:outline-hidden">
+                <LocalComputeTab />
               </TabsContent>
 
               <TabsContent value="exports" className="mt-0 focus-visible:outline-hidden">
