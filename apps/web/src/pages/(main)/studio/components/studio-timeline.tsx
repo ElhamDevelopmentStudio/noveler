@@ -67,11 +67,27 @@ export function StudioTimeline({
   const [pxPerSec, setPxPerSec] = useState(32);
   const [followPlayhead, setFollowPlayhead] = useState(true);
 
-  // Build deterministic timeline coordinates from alignment_json (falling back to segment durations + semantic pauses)
-  const { clips, totalSec } = useMemo(() => {
+  // Build deterministic, strictly non-overlapping timeline coordinates.
+  // Only trust alignment_json timestamps directly when it covers all segments in monotonic order;
+  // partial runs (e.g. missing_and_stale before Rebuild Master) fall back to sequential layout
+  // using each clip's actual duration + semantic pause so clips can never stack on top of each other.
+  const { clips, totalSec, isPartialAlignment } = useMemo(() => {
     const alignMap = new Map<string, SegmentAlignment>();
     for (const a of alignments) {
       if (a.segment_id) alignMap.set(a.segment_id, a);
+    }
+
+    let canTrustAlignmentStarts = segments.length > 0 && alignMap.size >= segments.length;
+    if (canTrustAlignmentStarts) {
+      let prevStart = -1;
+      for (const seg of segments) {
+        const a = alignMap.get(seg.id);
+        if (!a || !Number.isFinite(a.start_ms) || a.start_ms < prevStart) {
+          canTrustAlignmentStarts = false;
+          break;
+        }
+        prevStart = a.start_ms;
+      }
     }
 
     const out: TimelineClip[] = [];
@@ -81,12 +97,29 @@ export function StudioTimeline({
       const seg = segments[i];
       const nextSeg = segments[i + 1];
       const a = alignMap.get(seg.id);
-      const startSec = a ? a.start_ms / 1000 : cursorSec;
-      const durationSec = a
+
+      const durationSec = a && a.duration_ms > 0
         ? Math.max(0.2, a.duration_ms / 1000)
-        : Math.max(0.4, (seg.duration_ms || Math.max(800, seg.text.split(/\s+/).length * 380)) / 1000);
-      const pauseMs = resolveSemanticPauseMs(seg, nextSeg, pacingConfig).pauseMs;
-      const pauseAfterSec = nextSeg ? pauseMs / 1000 : 0;
+        : Math.max(
+            0.4,
+            (seg.duration_ms || Math.max(800, seg.text.split(/\s+/).length * 380)) / 1000,
+          );
+
+      const startSec = canTrustAlignmentStarts && a
+        ? Math.max(cursorSec, a.start_ms / 1000)
+        : cursorSec;
+
+      let pauseAfterSec = nextSeg
+        ? resolveSemanticPauseMs(seg, nextSeg, pacingConfig).pauseMs / 1000
+        : 0;
+
+      // When alignment is complete and monotonic, derive the actual rendered gap to the next clip
+      if (canTrustAlignmentStarts && nextSeg) {
+        const nextAlign = alignMap.get(nextSeg.id);
+        if (nextAlign && nextAlign.start_ms / 1000 >= startSec + durationSec) {
+          pauseAfterSec = nextAlign.start_ms / 1000 - (startSec + durationSec);
+        }
+      }
 
       out.push({
         segment: seg,
@@ -98,7 +131,16 @@ export function StudioTimeline({
       cursorSec = startSec + durationSec + pauseAfterSec;
     }
 
-    return { clips: out, totalSec: Math.max(10, cursorSec + 1.0) };
+    const maxEndSec = out.reduce(
+      (acc, c) => Math.max(acc, c.startSec + c.durationSec + c.pauseAfterSec),
+      cursorSec,
+    );
+
+    return {
+      clips: out,
+      totalSec: Math.max(10, maxEndSec + 1.0),
+      isPartialAlignment: alignMap.size > 0 && !canTrustAlignmentStarts,
+    };
   }, [segments, alignments, pacingConfig]);
 
   // Notify parent which segment the playhead is currently over
@@ -238,6 +280,15 @@ export function StudioTimeline({
           >
             {playbackRate.toFixed(1)}x
           </button>
+
+          {isPartialAlignment && (
+            <span
+              className="ml-2 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[10px] font-medium"
+              title="Master audio alignment only covers part of this chapter. Click Rebuild Master in the top bar to stitch all clips into a synced master WAV."
+            >
+              Master out of sync ({alignments.length}/{segments.length}) — Rebuild Master
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -333,11 +384,20 @@ export function StudioTimeline({
 
             {/* Lane 1: Speech Clips + Clickable Join Gaps */}
             <div className="h-14 border-b border-border/50 relative">
-              {clips.map((c) => {
+              {clips.map((c, idx) => {
+                const nextClip = clips[idx + 1];
                 const left = c.startSec * pxPerSec;
-                const width = Math.max(12, c.durationSec * pxPerSec);
+                const nextLeft = nextClip ? nextClip.startSec * pxPerSec : Infinity;
+                const rawWidth = Math.max(2, c.durationSec * pxPerSec);
+                const maxAllowedWidth = Number.isFinite(nextLeft)
+                  ? Math.max(2, nextLeft - left - 1)
+                  : rawWidth;
+                const width = Math.min(rawWidth, maxAllowedWidth);
                 const gapLeft = left + width;
-                const gapWidth = Math.max(8, c.pauseAfterSec * pxPerSec);
+                const rawGapWidth = Number.isFinite(nextLeft)
+                  ? Math.max(0, nextLeft - gapLeft)
+                  : c.pauseAfterSec * pxPerSec;
+                const gapWidth = Math.max(0, rawGapWidth);
                 const isSelected = c.segment.id === selectedSegmentId;
                 const isJoinSelected = c.segment.id === selectedJoinLeftId;
                 const hasAudio = Boolean(c.segment.audio_url);
@@ -371,8 +431,8 @@ export function StudioTimeline({
                       )}
                     </button>
 
-                    {/* Clickable Join Gap Handle */}
-                    {c.pauseAfterSec > 0 && (
+                    {/* Clickable Join Gap Handle (strictly bounded between clips) */}
+                    {c.pauseAfterSec > 0 && gapWidth >= 3 && (
                       <button
                         type="button"
                         onClick={() => onSelectJoin(c.segment.id)}
