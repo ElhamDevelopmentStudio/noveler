@@ -64,11 +64,11 @@ export function ArenaPage() {
       <header className="h-13 border-b border-border/80 px-4 sm:px-6 flex items-center justify-between gap-3 bg-card/80 backdrop-blur-xs sticky top-0 z-10">
         <div className="flex items-center gap-2.5">
           <Link
-            to="/projects"
+            to="/"
             className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
           >
             <RiArrowLeftLine className="h-4 w-4" />
-            <span>Projects</span>
+            <span>Launcher</span>
           </Link>
           <span className="text-border">/</span>
           <span className="text-sm font-semibold flex items-center gap-1.5">

@@ -35,8 +35,8 @@ export function AppHeader({
       {/* Left: Brand + Breadcrumb Trail */}
       <div className="flex items-center gap-2.5 min-w-0">
         <Link
-          to="/projects"
-          title="Novelova Home"
+          to="/"
+          title="Novelova Launcher"
           className="flex items-center gap-2 text-foreground hover:opacity-80 transition-opacity shrink-0"
         >
           <BrandLogo className="h-6 w-auto" />

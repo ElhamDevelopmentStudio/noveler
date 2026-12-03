@@ -11,6 +11,9 @@ const MaintenancePage = lazy(() =>
 const NotFoundPage = lazy(() =>
   import("../pages/(system)/not-found").then((m) => ({ default: m.NotFoundPage })),
 );
+const LauncherPage = lazy(() =>
+  import("../pages/(main)/launcher").then((m) => ({ default: m.LauncherPage })),
+);
 const ProfilePage = lazy(() =>
   import("../pages/(main)/profile").then((m) => ({ default: m.ProfilePage })),
 );
@@ -40,7 +43,11 @@ function RootRedirect() {
     return <GlobalLoading />;
   }
   if (isAuthenticated) {
-    return <Navigate to="/projects" replace />;
+    return (
+      <LazyRoute>
+        <LauncherPage />
+      </LazyRoute>
+    );
   }
   return <Navigate to="/login" replace />;
 }
@@ -69,6 +76,14 @@ export const mainRoutes: RouteObject[] = [
   {
     path: "/",
     element: <RootRedirect />,
+  },
+  {
+    path: "/launcher",
+    element: (
+      <ProtectedRoute>
+        <LauncherPage />
+      </ProtectedRoute>
+    ),
   },
   {
     path: "/projects",
