@@ -95,6 +95,52 @@ async def create_sfx(
     )
 
 
+@router.get("/{sfx_id}/audio-bytes")
+async def get_sfx_audio_bytes(
+    sfx_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Stream raw SFX/Atmosphere audio bytes for CORS-safe Tone.js multi-track mixing in Studio."""
+    import asyncio
+    from fastapi.responses import Response
+    from app.core.config import settings
+    from app.core.storage import get_s3_client
+
+    item = await SFXService.get_sfx_by_id(sfx_id, current_user.id, db)
+    key = (item.audio_storage_key or "").strip()
+    if not key:
+        raise NotFoundError(f"Sound effect '{sfx_id}' has no audio asset")
+
+    ext = key.lower().rsplit(".", 1)[-1] if "." in key else "wav"
+    media_type = {
+        "mp3": "audio/mpeg",
+        "ogg": "audio/ogg",
+        "m4a": "audio/mp4",
+        "flac": "audio/flac",
+    }.get(ext, "audio/wav")
+
+    s3 = get_s3_client()
+    if s3:
+        try:
+            obj = await asyncio.to_thread(s3.get_object, Bucket=settings.R2_BUCKET, Key=key)
+            data = await asyncio.to_thread(obj["Body"].read)
+            if data:
+                return Response(
+                    content=data,
+                    media_type=media_type,
+                    headers={"Cache-Control": "private, max-age=3600"},
+                )
+        except Exception:
+            pass
+
+    local_path = AttachmentService.get_local_file_path(key, allowed_prefixes=("sfx/",))
+    if local_path.is_file():
+        return FileResponse(local_path, media_type=media_type)
+
+    raise NotFoundError(f"Audio bytes for sound effect '{sfx_id}' could not be retrieved")
+
+
 @router.get("/{sfx_id}", response_model=ApiResponse[SFXResponseSchema])
 async def get_sfx(
     sfx_id: str,
