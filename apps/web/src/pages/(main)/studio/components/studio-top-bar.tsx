@@ -5,6 +5,7 @@ import {
   RiEqualizerLine,
   RiLoader4Line,
   RiRefreshLine,
+  RiSparklingLine,
 } from "@remixicon/react";
 import { toast } from "sonner";
 import type { Chapter, Project } from "@novelova/shared-types";
@@ -155,6 +156,15 @@ export function StudioTopBar({
           )}
           <span className="hidden md:inline">Stems</span>
         </Button>
+
+        <Link
+          to="/arena"
+          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-border/70 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+          title="Open Voice & Model A/B Arena"
+        >
+          <RiSparklingLine className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+          <span className="hidden lg:inline">Arena</span>
+        </Link>
 
         <ThemeToggle />
       </div>

@@ -510,6 +510,131 @@ export interface SegmentTakeEditRevisionCreateDto {
   resulting_duration_ms?: number;
 }
 
+// --- Phase 3: Voice & Model A/B Arena ---
+
+export interface ArenaEvalLine {
+  id: string;
+  role: string;
+  label: string;
+  text: string;
+  emotion?: string | null;
+}
+
+export interface ArenaEvalPack {
+  id: string;
+  name: string;
+  genre: string;
+  description: string;
+  lines: ArenaEvalLine[];
+}
+
+export interface ArenaModelOption {
+  id: string;
+  name: string;
+  vram_mb: number;
+  description: string;
+  is_default: boolean;
+}
+
+export interface ArenaPacksAndModelsResponse {
+  packs: ArenaEvalPack[];
+  models: ArenaModelOption[];
+}
+
+export interface ArenaCandidateSpec {
+  tts_model: string;
+  voice_id?: string | null;
+  colab_account_id?: string | null;
+}
+
+export interface ArenaSessionCreateDto {
+  title?: string;
+  project_id?: string | null;
+  pack_id: string;
+  custom_lines?: ArenaEvalLine[];
+  blind_mode?: boolean;
+  candidates: ArenaCandidateSpec[];
+  allow_dev_offline?: boolean;
+}
+
+export interface ArenaSample {
+  line_id: string;
+  storage_key?: string | null;
+  duration_ms?: number | null;
+  gen_ms?: number | null;
+}
+
+export interface ArenaCandidate {
+  id: string;
+  session_id: string;
+  slot_label: string;
+  tts_model?: string | null;
+  voice_id?: string | null;
+  voice_name?: string | null;
+  colab_account_id?: string | null;
+  job_id?: string | null;
+  status: string;
+  error_message?: string | null;
+  cold_start_ms?: number | null;
+  total_gen_ms?: number | null;
+  audio_duration_ms?: number | null;
+  rtf?: number | null;
+  samples: ArenaSample[];
+  created_at: string;
+}
+
+export interface ArenaVote {
+  id: string;
+  session_id: string;
+  winner_candidate_id?: string | null;
+  loser_candidate_id?: string | null;
+  criterion: "overall" | "emotion" | "pronunciation" | "consistency";
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface ArenaSession {
+  id: string;
+  project_id?: string | null;
+  title: string;
+  pack_id: string;
+  lines: ArenaEvalLine[];
+  blind_mode: boolean;
+  revealed: boolean;
+  status: string;
+  winner_candidate_id?: string | null;
+  candidates: ArenaCandidate[];
+  votes: ArenaVote[];
+  estimated_wait_seconds: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ArenaVoteCreateDto {
+  winner_candidate_id?: string | null;
+  criterion?: "overall" | "emotion" | "pronunciation" | "consistency";
+  notes?: string | null;
+  reveal_after_vote?: boolean;
+}
+
+export interface ArenaLeaderboardEntry {
+  tts_model: string;
+  model_name: string;
+  wins: number;
+  losses: number;
+  ties: number;
+  total_votes: number;
+  win_rate: number;
+  avg_rtf?: number | null;
+  auditions_completed: number;
+}
+
+export interface ArenaLeaderboardResponse {
+  entries: ArenaLeaderboardEntry[];
+  total_sessions: number;
+  total_votes: number;
+}
+
 export interface SegmentRegenerateAudioDto {
   speed?: number;
   stability?: number;
