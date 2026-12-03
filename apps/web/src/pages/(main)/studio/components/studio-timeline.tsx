@@ -50,6 +50,37 @@ function formatTimecode(sec: number): string {
 }
 
 /**
+ * Lightweight deterministic mini-waveform bars for Speech clips on the timeline.
+ * Uses real decoded AudioBuffer peaks when cached in StudioAudioCache, falling back
+ * to a fast syllable-cadence envelope so 400+ segment chapters stay 60fps with zero RAM bloat.
+ */
+function buildClipMiniBars(seed: string, cachedPeaks: number[] | undefined, barCount: number): number[] {
+  const n = Math.max(6, Math.min(48, barCount));
+  if (cachedPeaks && cachedPeaks.length > 0) {
+    const out: number[] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const idx = Math.min(cachedPeaks.length - 1, Math.floor((i * cachedPeaks.length) / n));
+      out[i] = Math.max(0.12, Math.min(1, cachedPeaks[idx]));
+    }
+    return out;
+  }
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const out: number[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    h = Math.imul(h ^ (i * 2654435761), 16777619) >>> 0;
+    const raw = (h % 1000) / 1000;
+    // Natural speech envelope taper at edges
+    const edge = i === 0 || i === n - 1 ? 0.45 : 1.0;
+    out[i] = Math.max(0.14, (0.22 + raw * 0.72) * edge);
+  }
+  return out;
+}
+
+/**
  * Multi-Track Chapter Timeline + Tone.js Live Mix Preview (Phase 2A + 2C):
  * - Dual playback modes:
  *   1. Live Mix (Tone.js): real-time Speech + Foley/SFX + Atmosphere mixing with Solo/Mute,
@@ -289,6 +320,36 @@ export function StudioTimeline({
     }
   };
 
+  // DAW Keyboard Shortcuts: Space (Play/Pause), Left/Right arrows (Prev/Next clip)
+  const shortcutHandlersRef = useRef({ togglePlay, skipRelative });
+  shortcutHandlersRef.current = { togglePlay, skipRelative };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.code === "Space" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        shortcutHandlersRef.current.togglePlay();
+      } else if (e.key === "ArrowLeft" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        shortcutHandlersRef.current.skipRelative(-1);
+      } else if (e.key === "ArrowRight" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        shortcutHandlersRef.current.skipRelative(1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const updateTrack = (
     track: MixTrackId,
     updater: (prev: StudioMixerState[MixTrackId]) => StudioMixerState[MixTrackId],
@@ -471,6 +532,12 @@ export function StudioTimeline({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <span
+            className="hidden xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-muted/70 text-[9px] font-mono text-muted-foreground"
+            title="Keyboard shortcuts: Space = Play/Pause, Left/Right = Prev/Next clip, Cmd+Z = Undo edit"
+          >
+            Space · ←/→
+          </span>
           <button
             type="button"
             onClick={() => setFollowPlayhead((f) => !f)}
@@ -764,6 +831,13 @@ export function StudioTimeline({
                 const isSelected = c.segment.id === selectedSegmentId;
                 const isJoinSelected = c.segment.id === selectedJoinLeftId;
                 const hasAudio = Boolean(c.segment.audio_url);
+                const cachedEntry = hasAudio
+                  ? audioCache.getCached(projectId, c.segment.id, c.segment.active_take_id || undefined)
+                  : undefined;
+                const miniBars =
+                  hasAudio && width >= 28
+                    ? buildClipMiniBars(c.segment.id, cachedEntry?.peaks, Math.floor(width / 5))
+                    : null;
 
                 return (
                   <div key={c.segment.id}>
@@ -784,11 +858,35 @@ export function StudioTimeline({
                       )}
                       title={`#${c.index + 1} ${c.segment.speaker || "Narrator"} (${c.durationSec.toFixed(1)}s): ${c.segment.text.slice(0, 80)}`}
                     >
-                      <span className="text-[10px] font-medium truncate leading-tight">
+                      {/* Subtle Mini-Waveform Backdrop */}
+                      {miniBars && (
+                        <svg
+                          viewBox={`0 0 ${miniBars.length * 4} 24`}
+                          preserveAspectRatio="none"
+                          className="absolute inset-x-1 bottom-0.5 h-5 w-[calc(100%-8px)] opacity-25 pointer-events-none"
+                          aria-hidden="true"
+                        >
+                          {miniBars.map((amp, bi) => {
+                            const h = Math.max(2, amp * 20);
+                            return (
+                              <rect
+                                key={bi}
+                                x={bi * 4 + 0.5}
+                                y={(24 - h) / 2}
+                                width={2.4}
+                                height={h}
+                                rx={1}
+                                className="fill-emerald-500 dark:fill-emerald-400"
+                              />
+                            );
+                          })}
+                        </svg>
+                      )}
+                      <span className="relative z-10 text-[10px] font-medium truncate leading-tight">
                         {c.index + 1}. {c.segment.speaker || "Narrator"}
                       </span>
                       {width > 64 && (
-                        <span className="text-[9px] text-muted-foreground truncate leading-tight">
+                        <span className="relative z-10 text-[9px] text-muted-foreground truncate leading-tight">
                           {c.segment.text}
                         </span>
                       )}

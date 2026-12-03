@@ -441,6 +441,35 @@ export function StudioClipInspector({
     }
   };
 
+  // Keyboard shortcuts: Cmd/Ctrl+Z = Undo, Cmd/Ctrl+Shift+Z or Ctrl+Y = Redo
+  const undoRedoRef = useRef({ handleUndo, handleRedo });
+  undoRedoRef.current = { handleUndo, handleRedo };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      if (e.key.toLowerCase() === "z" && !e.shiftKey) {
+        e.preventDefault();
+        void undoRedoRef.current.handleUndo();
+      } else if ((e.key.toLowerCase() === "z" && e.shiftKey) || e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        void undoRedoRef.current.handleRedo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const handleRestoreRevision = async (revisionId: string, revNum: number) => {
     if (!resolvedTakeId || mutatingEdit) return;
     setMutatingEdit(true);
