@@ -33,11 +33,13 @@ import type {
   Character,
   Voice,
   KaggleAccount,
+  ColabAccount,
   BatchAudioStatusResponse,
   ChapterPreflightAudioResponse,
 } from "@novelova/shared-types";
 import {
   generateBatchAudio,
+  generateChapterAudio,
   getBatchAudioStatus,
   cancelBatchAudio,
   preflightChapterAudio,
@@ -48,6 +50,7 @@ import {
 } from "@/services/character-and-pronunciation";
 import { getVoices } from "@/services/voices";
 import { getKaggleAccounts } from "@/services/kaggle";
+import { getColabAccounts } from "@/services/colab";
 import { useAuth } from "@/context/auth-context";
 import { TTS_MODELS } from "@/lib/tts-models";
 import { cn } from "@/lib/utils";
@@ -66,6 +69,8 @@ export interface GenerateAudioDialogProps {
     ttsModel: string;
     cacheToDataset: boolean;
     allowDevOffline: boolean;
+    kaggleAccountId?: string;
+    colabAccountId?: string;
     scope?: "all" | "missing_and_stale";
     includeUnverified?: boolean;
   }) => Promise<void> | void;
@@ -108,6 +113,7 @@ export function GenerateAudioDialog({
       setScope(initialScope ?? (activeChapterId ? "active" : "all"));
       setSegmentScope(initialSegmentScope ?? "all");
       setIncludeUnverified(false);
+      setSelectedAccountTarget("auto");
       setActiveTab("setup");
       setShowUntaggedList(false);
     }
@@ -126,6 +132,8 @@ export function GenerateAudioDialog({
 
   // Live pool & status state
   const [accounts, setAccounts] = useState<KaggleAccount[]>([]);
+  const [colabAccounts, setColabAccounts] = useState<ColabAccount[]>([]);
+  const [selectedAccountTarget, setSelectedAccountTarget] = useState<string>("auto");
   const [statusData, setStatusData] = useState<BatchAudioStatusResponse | null>(null);
   const [characters, setCharacters] = useState<Character[]>([]);
   const [voices, setVoices] = useState<Voice[]>([]);
@@ -189,6 +197,10 @@ export function GenerateAudioDialog({
     return accounts.filter((a) => a.is_active && a.status !== "failed");
   }, [accounts]);
 
+  const activeColabAccounts = useMemo(() => {
+    return colabAccounts.filter((a) => a.is_active && a.status !== "failed");
+  }, [colabAccounts]);
+
   const assignedCharactersCount = useMemo(
     () => characters.filter((c) => Boolean(c.assigned_voice_id || c.assigned_voice_name)).length,
     [characters],
@@ -200,14 +212,16 @@ export function GenerateAudioDialog({
     setErrorMessage(null);
 
     try {
-      const [accs, batchStatus, charRes, voiceList] = await Promise.all([
+      const [accs, colabAccs, batchStatus, charRes, voiceList] = await Promise.all([
         getKaggleAccounts().catch(() => [] as KaggleAccount[]),
+        getColabAccounts().catch(() => [] as ColabAccount[]),
         getBatchAudioStatus(projectId).catch(() => null),
         getCharacters(projectId).catch(() => ({ characters: [] })),
         getVoices(projectId).catch(() => [] as Voice[]),
       ]);
 
       setAccounts(accs);
+      setColabAccounts(colabAccs);
       setStatusData(batchStatus);
       setCharacters(charRes.characters || []);
       setVoices(voiceList || []);
@@ -289,7 +303,15 @@ export function GenerateAudioDialog({
   const handleStartGeneration = async () => {
     if (targetedChapters.length === 0) return;
 
+    const isExplicitColab =
+      scope === "active" && selectedAccountTarget.startsWith("colab:");
+    const explicitKaggleId =
+      scope === "active" && selectedAccountTarget.startsWith("kaggle:")
+        ? selectedAccountTarget.slice("kaggle:".length)
+        : undefined;
+
     if (
+      !isExplicitColab &&
       selectedModel !== "kokoro-82m" &&
       selectedModel !== "system-native" &&
       targetedChapters[0]
@@ -297,6 +319,7 @@ export function GenerateAudioDialog({
       try {
         const pf = await preflightChapterAudio(projectId, targetedChapters[0].id, {
           preferred_tts_model: selectedModel,
+          kaggle_account_id: explicitKaggleId,
         });
         if (pf && pf.requires_decision) {
           setPendingPreflight(pf);
@@ -315,14 +338,37 @@ export function GenerateAudioDialog({
     setIsLaunching(true);
     setErrorMessage(null);
     try {
-      if (scope === "active" && onSingleChapterGenerate) {
-        await onSingleChapterGenerate({
-          ttsModel: selectedModel,
-          cacheToDataset: options.cacheToDataset,
-          allowDevOffline,
-          scope: segmentScope,
-          includeUnverified,
-        });
+      const explicitKaggleId =
+        scope === "active" && selectedAccountTarget.startsWith("kaggle:")
+          ? selectedAccountTarget.slice("kaggle:".length)
+          : undefined;
+      const explicitColabId =
+        scope === "active" && selectedAccountTarget.startsWith("colab:")
+          ? selectedAccountTarget.slice("colab:".length)
+          : undefined;
+
+      if (scope === "active" && activeChapter) {
+        if (onSingleChapterGenerate) {
+          await onSingleChapterGenerate({
+            ttsModel: selectedModel,
+            cacheToDataset: explicitColabId ? false : options.cacheToDataset,
+            allowDevOffline,
+            kaggleAccountId: explicitKaggleId,
+            colabAccountId: explicitColabId,
+            scope: segmentScope,
+            includeUnverified,
+          });
+        } else {
+          await generateChapterAudio(projectId, activeChapter.id, {
+            preferred_tts_model: selectedModel,
+            cache_to_dataset: explicitColabId ? false : options.cacheToDataset,
+            allow_dev_offline: allowDevOffline,
+            kaggle_account_id: explicitKaggleId,
+            colab_account_id: explicitColabId,
+            scope: segmentScope,
+            include_unverified: includeUnverified,
+          });
+        }
         onAudioUpdated?.();
         onOpenChange(false);
         return;
@@ -705,6 +751,65 @@ export function GenerateAudioDialog({
                           )}
                       </div>
                     )}
+
+                  {scope === "active" && (
+                    <div className="pt-2 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="single-chapter-compute-account"
+                          className="text-[11px] font-medium text-muted-foreground"
+                        >
+                          Compute account
+                        </label>
+                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                          {activeColabAccounts.length} Colab · {activeAccounts.length} Kaggle
+                        </span>
+                      </div>
+                      <NativeSelect
+                        id="single-chapter-compute-account"
+                        value={selectedAccountTarget}
+                        onChange={(e) => setSelectedAccountTarget(e.target.value)}
+                        className="w-full h-9 text-xs"
+                      >
+                        <NativeSelectOption value="auto">
+                          Auto (Compute Pool)
+                        </NativeSelectOption>
+                        {colabAccounts.length > 0 && (
+                          <optgroup label="Google Colab">
+                            {colabAccounts.map((acc, idx) => (
+                              <NativeSelectOption
+                                key={acc.id}
+                                value={`colab:${acc.id}`}
+                                disabled={!acc.is_active || acc.status === "failed"}
+                              >
+                                {`Colab ${idx + 1} · ${acc.label} (${acc.default_gpu || "T4"} · ${acc.is_active ? acc.status : "inactive"})`}
+                              </NativeSelectOption>
+                            ))}
+                          </optgroup>
+                        )}
+                        {accounts.length > 0 && (
+                          <optgroup label="Kaggle">
+                            {accounts.map((acc, idx) => (
+                              <NativeSelectOption
+                                key={acc.id}
+                                value={`kaggle:${acc.id}`}
+                                disabled={!acc.is_active || acc.status === "failed"}
+                              >
+                                {`Kaggle ${idx + 1} · @${acc.username} (${acc.total_hours_used.toFixed(1)}h/30h · ${acc.is_active ? acc.status : "inactive"})`}
+                              </NativeSelectOption>
+                            ))}
+                          </optgroup>
+                        )}
+                      </NativeSelect>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        {selectedAccountTarget.startsWith("colab:")
+                          ? "Dispatches this chapter directly to the selected Google Colab GPU account."
+                          : selectedAccountTarget.startsWith("kaggle:")
+                            ? "Dispatches this chapter directly to the selected Kaggle GPU account."
+                            : "Automatically picks the highest-priority available account from your compute pool."}
+                      </p>
+                    </div>
+                  )}
 
                   {scope === "range" && (
                     <div className="flex items-center gap-2.5 pt-1">

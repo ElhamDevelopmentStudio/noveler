@@ -363,6 +363,7 @@ export interface ChapterPreflightAudioResponse {
 
 export interface ChapterGenerateAudioDto {
   kaggle_account_id?: string | null;
+  colab_account_id?: string | null;
   allow_dev_offline?: boolean;
   preferred_tts_model?: string | null;
   cache_to_dataset?: boolean;

@@ -44,6 +44,7 @@ export interface UseChapterAudioReturn {
     ttsModel?: string;
     cacheToDataset?: boolean;
     kaggleAccountId?: string;
+    colabAccountId?: string;
     allowDevOffline?: boolean;
     scope?: "all" | "missing_and_stale";
     includeUnverified?: boolean;
@@ -326,6 +327,7 @@ export function useChapterAudio(
       ttsModel?: string;
       cacheToDataset?: boolean;
       kaggleAccountId?: string;
+      colabAccountId?: string;
       allowDevOffline?: boolean;
       scope?: "all" | "missing_and_stale";
       includeUnverified?: boolean;
@@ -339,6 +341,7 @@ export function useChapterAudio(
           preferred_tts_model: options?.ttsModel,
           cache_to_dataset: options?.cacheToDataset ?? true,
           kaggle_account_id: options?.kaggleAccountId,
+          colab_account_id: options?.colabAccountId,
           allow_dev_offline: options?.allowDevOffline ?? false,
           scope: options?.scope ?? "all",
           include_unverified: options?.includeUnverified ?? false,
