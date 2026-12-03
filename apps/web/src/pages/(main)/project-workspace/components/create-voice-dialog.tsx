@@ -12,6 +12,7 @@ import {
   RiDeleteBinLine,
   RiInformationLine,
   RiLoader4Line,
+  RiSparklingLine,
 } from "@remixicon/react";
 import {
   Dialog,
@@ -20,7 +21,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { CharacterAvatar } from "@/components/ui/character-avatar";
-import { createVoice, updateVoice } from "@/services/voices";
+import { cleanVoiceReference, createVoice, updateVoice } from "@/services/voices";
 import type { Voice } from "@novelova/shared-types";
 import { cn } from "@/lib/utils";
 
@@ -57,6 +58,15 @@ export function CreateVoiceDialog({
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState<string | null>(null);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [audioDuration, setAudioDuration] = useState<number | null>(null);
+  const [cleanedAudioFile, setCleanedAudioFile] = useState<File | null>(null);
+  const [cleanedPreviewUrl, setCleanedPreviewUrl] = useState<string | null>(null);
+  const [useCleanedAudio, setUseCleanedAudio] = useState(false);
+  const [isCleaningAudio, setIsCleaningAudio] = useState(false);
+  const [cleanMetrics, setCleanMetrics] = useState<{
+    beforeRms: string | null;
+    afterRms: string | null;
+    gainDb: string | null;
+  } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -112,9 +122,10 @@ export function CreateVoiceDialog({
   useEffect(() => {
     return () => {
       if (audioPreviewUrl && audioPreviewUrl.startsWith("blob:")) URL.revokeObjectURL(audioPreviewUrl);
+      if (cleanedPreviewUrl && cleanedPreviewUrl.startsWith("blob:")) URL.revokeObjectURL(cleanedPreviewUrl);
       if (avatarPreviewUrl && avatarPreviewUrl.startsWith("blob:")) URL.revokeObjectURL(avatarPreviewUrl);
     };
-  }, [audioPreviewUrl, avatarPreviewUrl]);
+  }, [audioPreviewUrl, cleanedPreviewUrl, avatarPreviewUrl]);
 
   // Handle audio selection
   const handleAudioChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -122,9 +133,14 @@ export function CreateVoiceDialog({
     if (!file) return;
 
     if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
+    if (cleanedPreviewUrl) URL.revokeObjectURL(cleanedPreviewUrl);
     const url = URL.createObjectURL(file);
     setAudioFile(file);
     setAudioPreviewUrl(url);
+    setCleanedAudioFile(null);
+    setCleanedPreviewUrl(null);
+    setUseCleanedAudio(false);
+    setCleanMetrics(null);
     setIsPlayingAudio(false);
     setFormError(null);
 
@@ -157,15 +173,51 @@ export function CreateVoiceDialog({
 
   const removeAudio = () => {
     if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
+    if (cleanedPreviewUrl) URL.revokeObjectURL(cleanedPreviewUrl);
     setAudioFile(null);
     setAudioPreviewUrl(null);
+    setCleanedAudioFile(null);
+    setCleanedPreviewUrl(null);
+    setUseCleanedAudio(false);
+    setCleanMetrics(null);
     setIsPlayingAudio(false);
     setAudioDuration(null);
     if (audioInputRef.current) audioInputRef.current.value = "";
   };
 
+  const handleCleanAudio = async () => {
+    if (!audioFile || isCleaningAudio) return;
+    setIsCleaningAudio(true);
+    setFormError(null);
+    try {
+      const res = await cleanVoiceReference(audioFile);
+      if (cleanedPreviewUrl) URL.revokeObjectURL(cleanedPreviewUrl);
+      const url = URL.createObjectURL(res.cleanedFile);
+      setCleanedAudioFile(res.cleanedFile);
+      setCleanedPreviewUrl(url);
+      setCleanMetrics({
+        beforeRms: res.beforeRmsDbfs,
+        afterRms: res.afterRmsDbfs,
+        gainDb: res.appliedGainDb,
+      });
+      setUseCleanedAudio(true);
+      if (audioRef.current) {
+        audioRef.current.pause();
+        setIsPlayingAudio(false);
+      }
+    } catch (err: unknown) {
+      setFormError(
+        err instanceof Error ? err.message : "Reference audio cleaning requires a 16-bit WAV file.",
+      );
+    } finally {
+      setIsCleaningAudio(false);
+    }
+  };
+
+  const activePreviewUrl = useCleanedAudio && cleanedPreviewUrl ? cleanedPreviewUrl : audioPreviewUrl;
+
   const toggleAudioPlay = () => {
-    if (!audioRef.current || !audioPreviewUrl) return;
+    if (!audioRef.current || !activePreviewUrl) return;
     if (isPlayingAudio) {
       audioRef.current.pause();
       setIsPlayingAudio(false);
@@ -208,8 +260,9 @@ export function CreateVoiceDialog({
       if (data.reference_text) {
         formData.append("reference_text", data.reference_text);
       }
-      if (audioFile) {
-        formData.append("audio_file", audioFile);
+      const fileToUpload = useCleanedAudio && cleanedAudioFile ? cleanedAudioFile : audioFile;
+      if (fileToUpload) {
+        formData.append("audio_file", fileToUpload);
       }
       if (avatarFile) {
         formData.append("avatar_file", avatarFile);
@@ -440,13 +493,80 @@ export function CreateVoiceDialog({
                   <RiDeleteBinLine className="h-4 w-4" />
                 </button>
 
-                {audioPreviewUrl && (
+                {activePreviewUrl && (
                   <audio
                     ref={audioRef}
-                    src={audioPreviewUrl}
+                    src={activePreviewUrl}
                     onEnded={() => setIsPlayingAudio(false)}
                     className="hidden"
                   />
+                )}
+              </div>
+            )}
+
+            {/* Phase 6 Opt-In Voice Reference Cleaning (Original vs Cleaned A/B) */}
+            {audioFile && audioFile.name.toLowerCase().endsWith(".wav") && (
+              <div className="rounded-xl border border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/40 dark:bg-neutral-900/40 px-3 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+                {!cleanedAudioFile ? (
+                  <>
+                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                      Strip mic rumble (80 Hz) & normalize loudness before cloning.
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isCleaningAudio}
+                      onClick={handleCleanAudio}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 text-[11px] font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer transition-opacity"
+                    >
+                      {isCleaningAudio ? (
+                        <RiLoader4Line className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RiSparklingLine className="h-3.5 w-3.5" />
+                      )}
+                      <span>{isCleaningAudio ? "Cleaning..." : "Clean Reference WAV"}</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-[11px] text-neutral-600 dark:text-neutral-300 font-mono">
+                      Cleaned ({cleanMetrics?.beforeRms ?? "?"} → {cleanMetrics?.afterRms ?? "?"}{" "}
+                      dBFS RMS)
+                    </div>
+                    <div className="inline-flex items-center rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-950 p-0.5 text-[10px] font-medium">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (audioRef.current) audioRef.current.pause();
+                          setIsPlayingAudio(false);
+                          setUseCleanedAudio(false);
+                        }}
+                        className={cn(
+                          "px-2 py-0.5 rounded-md cursor-pointer transition-colors",
+                          !useCleanedAudio
+                            ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
+                            : "text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100",
+                        )}
+                      >
+                        Use Original
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (audioRef.current) audioRef.current.pause();
+                          setIsPlayingAudio(false);
+                          setUseCleanedAudio(true);
+                        }}
+                        className={cn(
+                          "px-2 py-0.5 rounded-md cursor-pointer transition-colors",
+                          useCleanedAudio
+                            ? "bg-emerald-600 text-white"
+                            : "text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100",
+                        )}
+                      >
+                        Use Cleaned
+                      </button>
+                    </div>
+                  </>
                 )}
               </div>
             )}

@@ -48,3 +48,29 @@ export async function makeVoiceDefault(
   );
   return response.data.data;
 }
+
+export interface CleanVoiceReferenceResult {
+  cleanedFile: File;
+  beforeRmsDbfs: string | null;
+  afterRmsDbfs: string | null;
+  appliedGainDb: string | null;
+}
+
+export async function cleanVoiceReference(audioFile: File): Promise<CleanVoiceReferenceResult> {
+  const formData = new FormData();
+  formData.append("audio_file", audioFile);
+  const response = await apiClient.post<ArrayBuffer>("/voices/clean-reference", formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+    responseType: "arraybuffer",
+  });
+  const baseName = audioFile.name.replace(/\.wav$/i, "");
+  const cleanedFile = new File([response.data], `${baseName}_cleaned.wav`, {
+    type: "audio/wav",
+  });
+  return {
+    cleanedFile,
+    beforeRmsDbfs: response.headers["x-before-rms-dbfs"] ?? null,
+    afterRmsDbfs: response.headers["x-after-rms-dbfs"] ?? null,
+    appliedGainDb: response.headers["x-applied-gain-db"] ?? null,
+  };
+}
