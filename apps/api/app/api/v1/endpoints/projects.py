@@ -962,6 +962,30 @@ async def activate_segment_take(
     )
 
 
+@router.get("/{project_id}/segments/{segment_id}/audio-bytes")
+async def get_segment_audio_bytes(
+    project_id: str,
+    segment_id: str,
+    take_id: str | None = Query(default=None),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Stream raw WAV bytes for a segment take for CORS-safe browser Web Audio decoding in Studio."""
+    from fastapi.responses import Response
+
+    audio_bytes, media_type = await ChapterService.get_segment_audio_bytes(
+        project_id=project_id,
+        segment_id=segment_id,
+        db=db,
+        take_id=take_id,
+    )
+    return Response(
+        content=audio_bytes,
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=300"},
+    )
+
+
 @router.post(
     "/{project_id}/segments/{segment_id}/split",
     response_model=ApiResponse[list[ScriptSegmentResponse]],

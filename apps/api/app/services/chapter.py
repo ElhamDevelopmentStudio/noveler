@@ -2756,6 +2756,86 @@ class ChapterService:
         return SegmentTakeResponse.model_validate(target)
 
     @staticmethod
+    async def get_segment_audio_bytes(
+        project_id: str,
+        segment_id: str,
+        db: AsyncSession,
+        take_id: str | None = None,
+    ) -> tuple[bytes, str]:
+        """Fetch raw WAV bytes for a segment (or specific take) from R2/HTTP for CORS-safe Studio Web Audio decoding."""
+        from urllib.parse import urlparse
+
+        from app.core.config import settings
+        from app.core.http import get_http_client
+        from app.core.storage import get_s3_client
+
+        seg_stmt = (
+            select(ScriptSegmentModel)
+            .join(ChapterModel, ScriptSegmentModel.chapter_id == ChapterModel.id)
+            .where(ScriptSegmentModel.id == segment_id, ChapterModel.project_id == project_id)
+        )
+        segment = (await db.execute(seg_stmt)).scalar_one_or_none()
+        if not segment:
+            raise NotFoundError(f"Segment '{segment_id}' not found in project '{project_id}'")
+
+        target_take: SegmentTakeModel | None = None
+        if take_id:
+            target_take = (
+                await db.execute(
+                    select(SegmentTakeModel).where(
+                        SegmentTakeModel.id == take_id,
+                        SegmentTakeModel.segment_id == segment_id,
+                    )
+                )
+            ).scalar_one_or_none()
+        elif segment.active_take_id:
+            target_take = await db.get(SegmentTakeModel, segment.active_take_id)
+
+        raw_ref = (
+            (target_take.audio_storage_key if target_take and target_take.audio_storage_key else None)
+            or (target_take.audio_url if target_take and target_take.audio_url else None)
+            or segment.audio_url
+        )
+        if not raw_ref:
+            raise NotFoundError(f"No audio take available for segment '{segment_id}'")
+
+        # 1. Try direct R2/S3 fetch first (fast, no CORS, works even if presigned URL expired)
+        s3 = get_s3_client()
+        if s3:
+            key = raw_ref.strip()
+            if key.startswith("http://") or key.startswith("https://"):
+                parsed_path = urlparse(key).path.lstrip("/")
+                bucket_prefix = f"{settings.R2_BUCKET}/"
+                if parsed_path.startswith(bucket_prefix):
+                    key = parsed_path[len(bucket_prefix):]
+                else:
+                    key = parsed_path
+            candidate_keys = [key, f"projects/{project_id}/audio/takes/{segment_id}.wav"]
+            for k in dict.fromkeys(candidate_keys):
+                if not k:
+                    continue
+                try:
+                    obj = await asyncio.to_thread(
+                        s3.get_object, Bucket=settings.R2_BUCKET, Key=k
+                    )
+                    data = await asyncio.to_thread(obj["Body"].read)
+                    if data:
+                        ct = "audio/mpeg" if k.lower().endswith(".mp3") else "audio/wav"
+                        return data, ct
+                except Exception:
+                    continue
+
+        # 2. Fallback to direct HTTP GET if raw_ref is an external URL
+        if raw_ref.startswith("http://") or raw_ref.startswith("https://"):
+            client = get_http_client()
+            resp = await client.get(raw_ref)
+            if resp.status_code == 200 and resp.content:
+                ct = resp.headers.get("content-type", "audio/wav")
+                return resp.content, ct
+
+        raise NotFoundError(f"Audio bytes for segment '{segment_id}' could not be retrieved.")
+
+    @staticmethod
     async def generate_batch_audio(
         project_id: str,
         user: UserModel | None,
