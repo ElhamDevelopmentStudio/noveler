@@ -790,9 +790,9 @@ class ChapterService:
                 (await db.execute(select(CharacterModel).where(CharacterModel.id.in_(char_ids)))).scalars().all()
             )
             for c in chars:
-                char_voice_id_map[c.id] = c.voice_id
-                if c.voice_id:
-                    voice_ids.add(c.voice_id)
+                char_voice_id_map[c.id] = c.assigned_voice_id
+                if c.assigned_voice_id:
+                    voice_ids.add(c.assigned_voice_id)
 
         for t in active_takes_map.values():
             if t.voice_id:
@@ -2406,7 +2406,7 @@ class ChapterService:
 
         resolved_voice: VoiceModel | None = None
         target_voice_id = getattr(payload, "character_voice_id", None) or (
-            segment.character.voice_id if segment.character else None
+            segment.character.assigned_voice_id if segment.character else None
         )
         if target_voice_id:
             resolved_voice = (

@@ -209,12 +209,27 @@ async def test_chapter_detail_verify_takes_and_missing_stale_scope(client) -> No
         db_session.add(chapter)
         await db_session.flush()
 
+        from app.models.character import CharacterModel
+
+        character = CharacterModel(
+            project_id=project.id,
+            name="Captain Vance",
+            slug="captain-vance",
+            gender="male",
+            assigned_voice_id="voice-vance-1",
+            assigned_voice_name="Vance Voice",
+        )
+        db_session.add(character)
+        await db_session.flush()
+
         seg_legacy = ScriptSegmentModel(
             chapter_id=chapter.id,
             order_index=0,
             text="First legacy line.",
-            speaker="Narrator",
-            delivery_type="narration",
+            speaker="Captain Vance",
+            character_id=character.id,
+            delivery_type="dialogue",
+            is_dialogue=True,
             audio_status="complete",
             audio_url="https://example.com/seg1.wav",
             duration_ms=1800,
