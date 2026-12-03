@@ -11,8 +11,8 @@ from app.schemas.voice import (
 from app.services.attachment import AttachmentService
 from app.services.voice import VoiceService
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from fastapi.responses import FileResponse
-from novelova_core.exceptions import NotFoundError
+from fastapi.responses import FileResponse, Response
+from novelova_core.exceptions import NotFoundError, ValidationError
 from novelova_core.models import ApiResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -74,6 +74,32 @@ async def create_voice(
     return ApiResponse(
         data=VoiceService.to_response(voice, def_male_id, def_female_id),
         message=f"Voice '{voice.name}' created successfully",
+    )
+
+
+@router.post("/clean-reference")
+async def clean_voice_reference_audio(
+    audio_file: UploadFile = File(..., description="16-bit PCM WAV reference audio to clean"),
+    current_user: UserModel = Depends(get_current_user),
+):
+    """Opt-in Voice Reference Cleaning (Phase 6): returns cleaned WAV bytes with before/after RMS headers for A/B preview."""
+    from app.services.audio_qa import clean_voice_reference_wav_bytes
+
+    raw_bytes = await audio_file.read()
+    try:
+        cleaned_bytes, metrics = clean_voice_reference_wav_bytes(raw_bytes)
+    except Exception as exc:
+        raise ValidationError(f"Could not clean reference WAV: {exc}") from exc
+
+    return Response(
+        content=cleaned_bytes,
+        media_type="audio/wav",
+        headers={
+            "X-Before-Rms-Dbfs": str(metrics["before"]["rms_dbfs"]),
+            "X-After-Rms-Dbfs": str(metrics["after"]["rms_dbfs"]),
+            "X-Applied-Gain-Db": str(metrics["applied_gain_db"]),
+            "Cache-Control": "no-store",
+        },
     )
 
 

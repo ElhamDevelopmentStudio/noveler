@@ -728,6 +728,23 @@ async def rebuild_chapter_master(
     )
 
 
+@router.get("/{project_id}/chapters/{chapter_id}/quality-report")
+async def get_chapter_quality_report(
+    project_id: str,
+    chapter_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Run automated Phase 6 quality control checks across a chapter's segments and takes."""
+    from app.services.audio_qa import generate_chapter_quality_report
+
+    report = await generate_chapter_quality_report(project_id, chapter_id, db)
+    return ApiResponse(
+        data=report.to_dict(),
+        message="Chapter quality report generated successfully",
+    )
+
+
 @router.post(
     "/{project_id}/generate-batch-audio",
     response_model=ApiResponse[GenerateBatchAudioResponse],
