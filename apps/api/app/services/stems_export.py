@@ -28,12 +28,14 @@ from app.core.config import settings
 from app.core.http import get_http_client
 from app.models.chapter import ChapterModel
 from app.models.project import ProjectModel
+from app.models.segment_take import SegmentTakeEditRevisionModel, SegmentTakeModel
 from app.models.sfx import SFXModel
 from app.services.attachment import AttachmentService, get_s3_client
 from app.services.audio_effects import build_atmosphere_spans, generate_synthesized_atmosphere_wav
 from app.services.audio_packaging import AudioPackagingService, sanitize_filename_component
 from app.services.stem_reconstruction import (
     ReconstructedStem,
+    apply_non_destructive_edits_pcm16,
     encode_wav_float32_bytes,
     reconstruct_chapter_stems,
     resolve_alignment_start_sample,
@@ -331,6 +333,22 @@ class AudacityStemsExportService:
         chapter_sr = int(next((e["sample_rate"] for e in alignments if e.get("sample_rate")), 24000))
         missing_ids: list[str] = []
 
+        # Load any active non-destructive edit revisions for this chapter's active takes
+        edit_rows = (
+            await db.execute(
+                select(SegmentTakeEditRevisionModel)
+                .join(SegmentTakeModel, SegmentTakeEditRevisionModel.take_id == SegmentTakeModel.id)
+                .where(
+                    SegmentTakeEditRevisionModel.chapter_id == chapter_id,
+                    SegmentTakeEditRevisionModel.is_active == True,  # noqa: E712
+                    SegmentTakeModel.is_active == True,  # noqa: E712
+                )
+            )
+        ).scalars().all()
+        active_edits_by_seg_id: dict[str, list[dict[str, Any]]] = {
+            r.segment_id: list(r.ops_json or []) for r in edit_rows if r.ops_json
+        }
+
         for seg_id, raw_bytes in fetched:
             if not raw_bytes:
                 missing_ids.append(seg_id)
@@ -338,6 +356,9 @@ class AudacityStemsExportService:
             pcm, sr = _read_wav_pcm16_mono(raw_bytes)
             if sr != chapter_sr:
                 pcm = _resample_pcm16_linear(pcm, sr, chapter_sr)
+            edit_ops = active_edits_by_seg_id.get(seg_id)
+            if edit_ops:
+                pcm = apply_non_destructive_edits_pcm16(pcm, chapter_sr, edit_ops)
             takes_by_seg_id[seg_id] = pcm
 
         if not takes_by_seg_id:

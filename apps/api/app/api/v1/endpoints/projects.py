@@ -41,6 +41,8 @@ from app.schemas.chapter import (
     ScriptSegmentUpdateSchema,
     SegmentRegenerateAudioResponse,
     SegmentRegenerateAudioSchema,
+    SegmentTakeEditHistoryResponse,
+    SegmentTakeEditRevisionCreateSchema,
     SegmentTakeListResponse,
     SegmentTakeResponse,
     VerifyChapterTakesResponse,
@@ -967,10 +969,11 @@ async def get_segment_audio_bytes(
     project_id: str,
     segment_id: str,
     take_id: str | None = Query(default=None),
+    raw: bool = Query(default=False, description="If true, return untouched original R2 audio without non-destructive edits"),
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Stream raw WAV bytes for a segment take for CORS-safe browser Web Audio decoding in Studio."""
+    """Stream WAV bytes for a segment take for CORS-safe browser Web Audio decoding in Studio."""
     from fastapi.responses import Response
 
     audio_bytes, media_type = await ChapterService.get_segment_audio_bytes(
@@ -978,12 +981,83 @@ async def get_segment_audio_bytes(
         segment_id=segment_id,
         db=db,
         take_id=take_id,
+        raw=raw,
     )
     return Response(
         content=audio_bytes,
         media_type=media_type,
-        headers={"Cache-Control": "private, max-age=300"},
+        headers={"Cache-Control": "no-store"},
     )
+
+
+@router.get(
+    "/{project_id}/segments/{segment_id}/takes/{take_id}/edits",
+    response_model=ApiResponse[SegmentTakeEditHistoryResponse],
+)
+async def list_take_edit_revisions(
+    project_id: str,
+    segment_id: str,
+    take_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List non-destructive edit revision history for a segment take."""
+    data = await ChapterService.list_take_edit_revisions(project_id, segment_id, take_id, db)
+    return ApiResponse(data=data, message="Take edit history retrieved successfully")
+
+
+@router.post(
+    "/{project_id}/segments/{segment_id}/takes/{take_id}/edits",
+    response_model=ApiResponse[SegmentTakeEditHistoryResponse],
+)
+async def create_take_edit_revision(
+    project_id: str,
+    segment_id: str,
+    take_id: str,
+    payload: SegmentTakeEditRevisionCreateSchema,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save a new non-destructive edit revision (Cut / Insert Silence) for a segment take."""
+    data = await ChapterService.create_take_edit_revision(
+        project_id, segment_id, take_id, payload, db
+    )
+    return ApiResponse(data=data, message="Take edit revision saved successfully")
+
+
+@router.post(
+    "/{project_id}/segments/{segment_id}/takes/{take_id}/edits/{revision_id}/activate",
+    response_model=ApiResponse[SegmentTakeEditHistoryResponse],
+)
+async def activate_take_edit_revision(
+    project_id: str,
+    segment_id: str,
+    take_id: str,
+    revision_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Activate a historical edit revision (supports Undo, Redo, and 1-click Restore)."""
+    data = await ChapterService.activate_take_edit_revision(
+        project_id, segment_id, take_id, revision_id, db
+    )
+    return ApiResponse(data=data, message="Take edit revision activated successfully")
+
+
+@router.post(
+    "/{project_id}/segments/{segment_id}/takes/{take_id}/edits/revert",
+    response_model=ApiResponse[SegmentTakeEditHistoryResponse],
+)
+async def revert_take_edits(
+    project_id: str,
+    segment_id: str,
+    take_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """1-click Revert to Original: deactivate all non-destructive edits for this take."""
+    data = await ChapterService.revert_take_edits(project_id, segment_id, take_id, db)
+    return ApiResponse(data=data, message="Reverted take to original audio")
 
 
 @router.post(

@@ -497,6 +497,47 @@ class SegmentTakeListResponse(BaseModel):
     takes: list[SegmentTakeResponse] = Field(default_factory=list)
 
 
+class SegmentTakeEditOpSchema(BaseModel):
+    """Single non-destructive edit operation applied sequentially to a raw take WAV."""
+
+    op: Literal["cut", "insert_silence"]
+    start_ms: int | None = Field(default=None, ge=0)
+    end_ms: int | None = Field(default=None, ge=0)
+    at_ms: int | None = Field(default=None, ge=0)
+    duration_ms: int | None = Field(default=None, ge=1, le=30000)
+    crossfade_ms: int = Field(default=4, ge=0, le=20)
+
+
+class SegmentTakeEditRevisionCreateSchema(BaseModel):
+    ops: list[SegmentTakeEditOpSchema] = Field(..., min_length=1, max_length=200)
+    label: str | None = Field(default=None, max_length=255)
+    resulting_duration_ms: int | None = Field(default=None, ge=0)
+
+
+class SegmentTakeEditRevisionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    take_id: str
+    segment_id: str
+    chapter_id: str
+    project_id: str
+    revision_number: int
+    is_active: bool
+    label: str
+    ops_json: list[dict] = Field(default_factory=list)
+    resulting_duration_ms: int | None = None
+    created_at: datetime
+
+
+class SegmentTakeEditHistoryResponse(BaseModel):
+    take_id: str
+    segment_id: str
+    active_revision_id: str | None = None
+    active_ops: list[dict] = Field(default_factory=list)
+    revisions: list[SegmentTakeEditRevisionResponse] = Field(default_factory=list)
+
+
 class SegmentRegenerateAudioSchema(BaseModel):
     speed: float | None = Field(default=1.0, ge=0.5, le=2.0, description="Speech rate multiplier")
     stability: float | None = Field(default=0.5, ge=0.0, le=1.0, description="Voice pitch stability")

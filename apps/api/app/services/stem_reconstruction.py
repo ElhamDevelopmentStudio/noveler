@@ -314,3 +314,172 @@ def verify_stems_sum_to_pre_master(
         if err > max_err:
             max_err = err
     return max_err <= tolerance, max_err
+
+
+def float32_to_pcm16(samples_f32: array) -> array:
+    """Convert mono float32 `array('f')` in [-1.0, 1.0] to signed 16-bit PCM `array('h')`."""
+    out = array("h")
+    for s in samples_f32:
+        clamped = -1.0 if s < -1.0 else (1.0 if s > 1.0 else s)
+        val = int(round(clamped * 32767.0))
+        if val > 32767:
+            val = 32767
+        elif val < -32768:
+            val = -32768
+        out.append(val)
+    return out
+
+
+def apply_non_destructive_edits_f32(
+    samples_f32: array,
+    sample_rate: int,
+    ops: Sequence[dict[str, Any]] | None,
+) -> array:
+    """Apply an ordered list of non-destructive waveform edits in float32 with micro-crossfades.
+
+    Supported operations:
+    - `{"op": "cut", "start_ms": int, "end_ms": int, "crossfade_ms": int = 4}`
+      Removes `[start_ms, end_ms)` and applies a raised-cosine micro-crossfade across
+      the splice seam (or fade-in/fade-out on head/tail trims) to eliminate clicks/pops.
+    - `{"op": "insert_silence", "at_ms": int, "duration_ms": int, "crossfade_ms": int = 4}`
+      Inserts `duration_ms` of digital silence at `at_ms` with raised-cosine boundary fades.
+    """
+    buf = array("f", samples_f32)
+    if not ops or sample_rate <= 0 or len(buf) == 0:
+        return buf
+
+    for raw_op in ops:
+        if not isinstance(raw_op, dict):
+            continue
+        op_type = str(raw_op.get("op", "")).strip().lower()
+        xf_ms = float(raw_op.get("crossfade_ms", 4) or 4)
+        xf_ms = max(0.0, min(20.0, xf_ms))
+        xf_samples = int(round(xf_ms * sample_rate / 1000.0))
+
+        n = len(buf)
+        if n == 0:
+            break
+
+        if op_type == "cut":
+            start_ms = float(raw_op.get("start_ms", 0) or 0)
+            end_ms = float(raw_op.get("end_ms", 0) or 0)
+            s = max(0, min(n, int(round(start_ms * sample_rate / 1000.0))))
+            e = max(s, min(n, int(round(end_ms * sample_rate / 1000.0))))
+            if e <= s:
+                continue
+
+            left = buf[:s]
+            right = buf[e:]
+
+            if len(left) == 0 and len(right) == 0:
+                buf = array("f")
+            elif len(left) == 0:
+                # Head trim: gentle fade-in on new start
+                fade = min(xf_samples, len(right))
+                for i in range(fade):
+                    w = 0.5 * (1.0 - math.cos(math.pi * (i + 1) / (fade + 1)))
+                    right[i] *= w
+                buf = right
+            elif len(right) == 0:
+                # Tail trim: gentle fade-out on new end
+                fade = min(xf_samples, len(left))
+                base = len(left) - fade
+                for i in range(fade):
+                    w = 0.5 * (1.0 + math.cos(math.pi * (i + 1) / (fade + 1)))
+                    left[base + i] *= w
+                buf = left
+            else:
+                # Internal cut: overlap-crossfade last `fade` of left with first `fade` of right
+                fade = min(xf_samples, len(left), len(right))
+                if fade > 0:
+                    merged = array("f", left[:-fade])
+                    l_base = len(left) - fade
+                    for i in range(fade):
+                        w = 0.5 * (1.0 - math.cos(math.pi * (i + 1) / (fade + 1)))
+                        merged.append(left[l_base + i] * (1.0 - w) + right[i] * w)
+                    merged.extend(right[fade:])
+                    buf = merged
+                else:
+                    left.extend(right)
+                    buf = left
+
+        elif op_type == "insert_silence":
+            at_ms = float(raw_op.get("at_ms", 0) or 0)
+            dur_ms = float(raw_op.get("duration_ms", 0) or 0)
+            at_s = max(0, min(n, int(round(at_ms * sample_rate / 1000.0))))
+            sil_s = max(0, int(round(dur_ms * sample_rate / 1000.0)))
+            if sil_s <= 0:
+                continue
+
+            left = buf[:at_s]
+            right = buf[at_s:]
+
+            if len(left) > 0 and xf_samples > 0:
+                fade_l = min(xf_samples, len(left))
+                base_l = len(left) - fade_l
+                for i in range(fade_l):
+                    w = 0.5 * (1.0 + math.cos(math.pi * (i + 1) / (fade_l + 1)))
+                    left[base_l + i] *= w
+
+            if len(right) > 0 and xf_samples > 0:
+                fade_r = min(xf_samples, len(right))
+                for i in range(fade_r):
+                    w = 0.5 * (1.0 - math.cos(math.pi * (i + 1) / (fade_r + 1)))
+                    right[i] *= w
+
+            out = array("f", left)
+            out.extend([0.0] * sil_s)
+            out.extend(right)
+            buf = out
+
+    return buf
+
+
+def apply_non_destructive_edits_pcm16(
+    samples_pcm16: array,
+    sample_rate: int,
+    ops: Sequence[dict[str, Any]] | None,
+) -> array:
+    """Apply non-destructive edits to a mono PCM16 `array('h')`, returning mono PCM16 `array('h')`."""
+    if not ops:
+        return samples_pcm16
+    f32 = pcm16_to_float32(samples_pcm16)
+    edited_f32 = apply_non_destructive_edits_f32(f32, sample_rate, ops)
+    return float32_to_pcm16(edited_f32)
+
+
+def apply_non_destructive_edits_wav_bytes(
+    wav_bytes: bytes,
+    ops: Sequence[dict[str, Any]] | None,
+) -> bytes:
+    """Decode a PCM16 WAV byte payload, apply non-destructive edits, and re-encode as PCM16 WAV."""
+    if not ops:
+        return wav_bytes
+    import io
+    import wave
+
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            sr = wf.getframerate()
+            ch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            frames = wf.readframes(wf.getnframes())
+    except Exception:
+        return wav_bytes
+
+    if sw != 2 or sr <= 0:
+        return wav_bytes
+
+    samples = array("h")
+    samples.frombytes(frames)
+    if ch > 1:
+        samples = array("h", (samples[i] for i in range(0, len(samples), ch)))
+
+    edited = apply_non_destructive_edits_pcm16(samples, sr, ops)
+    out_buf = io.BytesIO()
+    with wave.open(out_buf, "wb") as wf_out:
+        wf_out.setnchannels(1)
+        wf_out.setsampwidth(2)
+        wf_out.setframerate(sr)
+        wf_out.writeframes(edited.tobytes())
+    return out_buf.getvalue()

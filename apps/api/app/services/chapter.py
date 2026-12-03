@@ -18,7 +18,7 @@ from app.models.chapter import ChapterModel, ScriptSegmentModel
 from app.models.character import CharacterModel
 from app.models.kaggle_account import KaggleAccountModel
 from app.models.project import ProjectModel
-from app.models.segment_take import SegmentTakeModel
+from app.models.segment_take import SegmentTakeEditRevisionModel, SegmentTakeModel
 from app.models.tagging_job import TaggingJobModel
 from app.models.user import UserModel
 from app.models.voice import VoiceModel
@@ -54,6 +54,9 @@ from app.schemas.chapter import (
     SegmentAlignmentSchema,
     SegmentRegenerateAudioResponse,
     SegmentRegenerateAudioSchema,
+    SegmentTakeEditHistoryResponse,
+    SegmentTakeEditRevisionCreateSchema,
+    SegmentTakeEditRevisionResponse,
     VerifyChapterTakesResponse,
     VerifyChapterTakesSchema,
 )
@@ -2461,7 +2464,7 @@ class ChapterService:
         import hashlib
         import random
         from app.core.audio_pacing import resolve_pause_after_ms
-        from app.models.segment_take import SegmentTakeModel
+        from app.models.segment_take import SegmentTakeEditRevisionModel, SegmentTakeModel
         from app.models.voice import VoiceModel
         from app.schemas.chapter import SegmentTakeResponse
 
@@ -2683,7 +2686,7 @@ class ChapterService:
         db: AsyncSession,
     ) -> "SegmentTakeListResponse":
         """List all immutable audio takes for a script segment."""
-        from app.models.segment_take import SegmentTakeModel
+        from app.models.segment_take import SegmentTakeEditRevisionModel, SegmentTakeModel
         from app.schemas.chapter import SegmentTakeListResponse, SegmentTakeResponse
 
         seg_stmt = (
@@ -2718,7 +2721,7 @@ class ChapterService:
         db: AsyncSession,
     ) -> "SegmentTakeResponse":
         """Switch a segment's active audio to a prior immutable take."""
-        from app.models.segment_take import SegmentTakeModel
+        from app.models.segment_take import SegmentTakeEditRevisionModel, SegmentTakeModel
         from app.schemas.chapter import SegmentTakeResponse
 
         seg_stmt = (
@@ -2761,13 +2764,19 @@ class ChapterService:
         segment_id: str,
         db: AsyncSession,
         take_id: str | None = None,
+        raw: bool = False,
     ) -> tuple[bytes, str]:
-        """Fetch raw WAV bytes for a segment (or specific take) from R2/HTTP for CORS-safe Studio Web Audio decoding."""
+        """Fetch WAV bytes for a segment (or specific take) from R2/HTTP for CORS-safe Studio Web Audio decoding.
+
+        When `raw=False` (default), applies the target take's active non-destructive edit revision
+        (`SegmentTakeEditRevisionModel.ops_json`) with micro-crossfades before returning the bytes.
+        """
         from urllib.parse import urlparse
 
         from app.core.config import settings
         from app.core.http import get_http_client
         from app.core.storage import get_s3_client
+        from app.services.stem_reconstruction import apply_non_destructive_edits_wav_bytes
 
         seg_stmt = (
             select(ScriptSegmentModel)
@@ -2790,6 +2799,19 @@ class ChapterService:
             ).scalar_one_or_none()
         elif segment.active_take_id:
             target_take = await db.get(SegmentTakeModel, segment.active_take_id)
+
+        active_ops: list[dict[str, Any]] | None = None
+        if not raw and target_take is not None:
+            active_rev = (
+                await db.execute(
+                    select(SegmentTakeEditRevisionModel).where(
+                        SegmentTakeEditRevisionModel.take_id == target_take.id,
+                        SegmentTakeEditRevisionModel.is_active == True,  # noqa: E712
+                    )
+                )
+            ).scalar_one_or_none()
+            if active_rev and active_rev.ops_json:
+                active_ops = list(active_rev.ops_json)
 
         raw_ref = (
             (target_take.audio_storage_key if target_take and target_take.audio_storage_key else None)
@@ -2821,6 +2843,10 @@ class ChapterService:
                     data = await asyncio.to_thread(obj["Body"].read)
                     if data:
                         ct = "audio/mpeg" if k.lower().endswith(".mp3") else "audio/wav"
+                        if active_ops and ct == "audio/wav":
+                            data = await asyncio.to_thread(
+                                apply_non_destructive_edits_wav_bytes, data, active_ops
+                            )
                         return data, ct
                 except Exception:
                     continue
@@ -2831,9 +2857,199 @@ class ChapterService:
             resp = await client.get(raw_ref)
             if resp.status_code == 200 and resp.content:
                 ct = resp.headers.get("content-type", "audio/wav")
-                return resp.content, ct
+                data = resp.content
+                if active_ops and "wav" in ct.lower():
+                    data = await asyncio.to_thread(
+                        apply_non_destructive_edits_wav_bytes, data, active_ops
+                    )
+                return data, ct
 
         raise NotFoundError(f"Audio bytes for segment '{segment_id}' could not be retrieved.")
+
+    @staticmethod
+    async def _build_take_edit_history(
+        take: SegmentTakeModel,
+        db: AsyncSession,
+    ) -> SegmentTakeEditHistoryResponse:
+        rows = (
+            await db.execute(
+                select(SegmentTakeEditRevisionModel)
+                .where(SegmentTakeEditRevisionModel.take_id == take.id)
+                .order_by(SegmentTakeEditRevisionModel.revision_number.desc())
+            )
+        ).scalars().all()
+        active_rev = next((r for r in rows if r.is_active), None)
+        return SegmentTakeEditHistoryResponse(
+            take_id=take.id,
+            segment_id=take.segment_id,
+            active_revision_id=active_rev.id if active_rev else None,
+            active_ops=list(active_rev.ops_json) if active_rev and active_rev.ops_json else [],
+            revisions=[SegmentTakeEditRevisionResponse.model_validate(r) for r in rows],
+        )
+
+    @staticmethod
+    async def _get_take_for_project_segment(
+        project_id: str,
+        segment_id: str,
+        take_id: str,
+        db: AsyncSession,
+    ) -> SegmentTakeModel:
+        take = (
+            await db.execute(
+                select(SegmentTakeModel).where(
+                    SegmentTakeModel.id == take_id,
+                    SegmentTakeModel.segment_id == segment_id,
+                    SegmentTakeModel.project_id == project_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not take:
+            raise NotFoundError(f"Take '{take_id}' not found for segment '{segment_id}'")
+        return take
+
+    @staticmethod
+    async def list_take_edit_revisions(
+        project_id: str,
+        segment_id: str,
+        take_id: str,
+        db: AsyncSession,
+    ) -> SegmentTakeEditHistoryResponse:
+        take = await ChapterService._get_take_for_project_segment(project_id, segment_id, take_id, db)
+        return await ChapterService._build_take_edit_history(take, db)
+
+    @staticmethod
+    async def create_take_edit_revision(
+        project_id: str,
+        segment_id: str,
+        take_id: str,
+        payload: SegmentTakeEditRevisionCreateSchema,
+        db: AsyncSession,
+    ) -> SegmentTakeEditHistoryResponse:
+        take = await ChapterService._get_take_for_project_segment(project_id, segment_id, take_id, db)
+
+        # Validate each op's bounds
+        cleaned_ops: list[dict[str, Any]] = []
+        for op in payload.ops:
+            if op.op == "cut":
+                if op.start_ms is None or op.end_ms is None or op.end_ms <= op.start_ms:
+                    raise ValidationError("Cut operation requires valid start_ms < end_ms.")
+                cleaned_ops.append(
+                    {
+                        "op": "cut",
+                        "start_ms": int(op.start_ms),
+                        "end_ms": int(op.end_ms),
+                        "crossfade_ms": int(op.crossfade_ms),
+                    }
+                )
+            elif op.op == "insert_silence":
+                if op.at_ms is None or op.duration_ms is None or op.duration_ms <= 0:
+                    raise ValidationError("Insert silence requires valid at_ms >= 0 and duration_ms > 0.")
+                cleaned_ops.append(
+                    {
+                        "op": "insert_silence",
+                        "at_ms": int(op.at_ms),
+                        "duration_ms": int(op.duration_ms),
+                        "crossfade_ms": int(op.crossfade_ms),
+                    }
+                )
+
+        existing = (
+            await db.execute(
+                select(SegmentTakeEditRevisionModel)
+                .where(SegmentTakeEditRevisionModel.take_id == take.id)
+                .order_by(SegmentTakeEditRevisionModel.revision_number.desc())
+            )
+        ).scalars().all()
+        next_rev_num = (existing[0].revision_number + 1) if existing else 1
+        for r in existing:
+            r.is_active = False
+
+        # Auto-generate concise label if not provided
+        label = (payload.label or "").strip()
+        if not label:
+            last_op = cleaned_ops[-1]
+            if last_op["op"] == "cut":
+                label = f"Cut {last_op['start_ms'] / 1000:.2f}s–{last_op['end_ms'] / 1000:.2f}s"
+            else:
+                label = f"Insert +{last_op['duration_ms']}ms @ {last_op['at_ms'] / 1000:.2f}s"
+
+        rev = SegmentTakeEditRevisionModel(
+            id=str(uuid.uuid4()),
+            take_id=take.id,
+            segment_id=take.segment_id,
+            chapter_id=take.chapter_id,
+            project_id=take.project_id,
+            revision_number=next_rev_num,
+            is_active=True,
+            label=label[:255],
+            ops_json=cleaned_ops,
+            resulting_duration_ms=payload.resulting_duration_ms,
+        )
+        db.add(rev)
+
+        # Invalidate chapter mix_signature so Production Status prompts CPU Rebuild Master
+        chapter = await db.get(ChapterModel, take.chapter_id)
+        if chapter:
+            chapter.mix_signature_sha256 = None
+
+        await db.commit()
+        return await ChapterService._build_take_edit_history(take, db)
+
+    @staticmethod
+    async def activate_take_edit_revision(
+        project_id: str,
+        segment_id: str,
+        take_id: str,
+        revision_id: str,
+        db: AsyncSession,
+    ) -> SegmentTakeEditHistoryResponse:
+        take = await ChapterService._get_take_for_project_segment(project_id, segment_id, take_id, db)
+        rows = (
+            await db.execute(
+                select(SegmentTakeEditRevisionModel).where(
+                    SegmentTakeEditRevisionModel.take_id == take.id
+                )
+            )
+        ).scalars().all()
+        target = next((r for r in rows if r.id == revision_id), None)
+        if not target:
+            raise NotFoundError(f"Edit revision '{revision_id}' not found for take '{take_id}'")
+
+        for r in rows:
+            r.is_active = r.id == revision_id
+
+        chapter = await db.get(ChapterModel, take.chapter_id)
+        if chapter:
+            chapter.mix_signature_sha256 = None
+
+        await db.commit()
+        return await ChapterService._build_take_edit_history(take, db)
+
+    @staticmethod
+    async def revert_take_edits(
+        project_id: str,
+        segment_id: str,
+        take_id: str,
+        db: AsyncSession,
+    ) -> SegmentTakeEditHistoryResponse:
+        take = await ChapterService._get_take_for_project_segment(project_id, segment_id, take_id, db)
+        rows = (
+            await db.execute(
+                select(SegmentTakeEditRevisionModel).where(
+                    SegmentTakeEditRevisionModel.take_id == take.id,
+                    SegmentTakeEditRevisionModel.is_active == True,  # noqa: E712
+                )
+            )
+        ).scalars().all()
+        for r in rows:
+            r.is_active = False
+
+        chapter = await db.get(ChapterModel, take.chapter_id)
+        if chapter:
+            chapter.mix_signature_sha256 = None
+
+        await db.commit()
+        return await ChapterService._build_take_edit_history(take, db)
 
     @staticmethod
     async def generate_batch_audio(
@@ -3548,6 +3764,7 @@ class ChapterService:
         from app.core.audio_pacing import resolve_pause_after_ms
         from app.core.config import settings
         from app.core.storage import get_s3_client
+        from app.services.stem_reconstruction import apply_non_destructive_edits_pcm16
 
         stmt = (
             select(ChapterModel)
@@ -3582,6 +3799,22 @@ class ChapterService:
             ).scalars().all()
         )
         active_takes_by_seg = {t.segment_id: t for t in take_rows}
+
+        # Load any active non-destructive edit revisions for these active takes
+        active_take_ids = [t.id for t in take_rows]
+        active_edits_by_take_id: dict[str, list[dict[str, Any]]] = {}
+        if active_take_ids:
+            edit_rows = (
+                await db.execute(
+                    select(SegmentTakeEditRevisionModel).where(
+                        SegmentTakeEditRevisionModel.take_id.in_(active_take_ids),
+                        SegmentTakeEditRevisionModel.is_active == True,  # noqa: E712
+                    )
+                )
+            ).scalars().all()
+            active_edits_by_take_id = {
+                r.take_id: list(r.ops_json or []) for r in edit_rows if r.ops_json
+            }
 
         def _extract_r2_key(raw: str | None) -> str | None:
             if not raw:
@@ -3692,7 +3925,11 @@ class ChapterService:
             loaded = segs_loaded[idx]
             if not loaded:
                 continue
-            s_samples, _ = loaded
+            s_samples, s_sr = loaded
+            active_take = active_takes_by_seg.get(s.id)
+            edit_ops = active_edits_by_take_id.get(active_take.id) if active_take else None
+            if edit_ops:
+                s_samples = apply_non_destructive_edits_pcm16(s_samples, s_sr or target_sr, edit_ops)
             loaded_count += 1
             start_s = len(master_pcm)
             master_pcm.extend(s_samples)

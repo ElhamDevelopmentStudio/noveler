@@ -9,7 +9,7 @@ from app.models.packaging_job import PackagingJobModel, PackagingVolumeModel
 from app.models.parse_job import ParseJobModel
 from app.models.project import DEFAULT_PROJECT_SETTINGS, STATUS_LABELS, ProjectModel, ProjectStatus
 from app.models.pronunciation import PronunciationRuleModel
-from app.models.segment_take import SegmentTakeModel
+from app.models.segment_take import SegmentTakeEditRevisionModel, SegmentTakeModel
 from app.models.sfx import SFXModel
 from app.models.sfx_cue_job import SfxCueJobModel
 from app.models.sfx_design_job import SfxDesignJobModel
@@ -33,6 +33,7 @@ __all__ = [
     "ProjectModel",
     "ProjectStatus",
     "PronunciationRuleModel",
+    "SegmentTakeEditRevisionModel",
     "SegmentTakeModel",
     "SFXModel",
     "SfxCueJobModel",
