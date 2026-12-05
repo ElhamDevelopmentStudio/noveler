@@ -22,6 +22,7 @@ router = APIRouter()
 @router.get("", response_model=ApiResponse[VoiceListResponse])
 async def list_voices(
     project_id: str | None = Query(None, description="Project ID to include local project voices alongside global voices"),
+    status: str = Query("bank", description="Filter by voice status: 'bank' (default), 'draft', or 'all'"),
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[VoiceListResponse]:
@@ -30,6 +31,7 @@ async def list_voices(
         user_id=current_user.id,
         project_id=project_id,
         db=db,
+        status=status,
     )
     def_male_id, def_female_id = await VoiceService.get_project_defaults(project_id, db)
     items = [VoiceService.to_response(v, def_male_id, def_female_id) for v in voices]
@@ -52,6 +54,8 @@ async def create_voice(
     project_id: str | None = Form(None, description="Optional project ID if scoped to single project"),
     reference_text: str | None = Form(None, description="Optional transcript of the audio sample"),
     description: str | None = Form(None, description="Optional voice description or VoiceDesign prompt"),
+    status: str = Form("bank", description="Destination: 'bank' (Voice Bank, default) or 'draft' (Voice Studio Draft)"),
+    source_type: str = Form("upload", description="Origin: 'upload', 'clone', or 'design'"),
     audio_file: UploadFile = File(..., description="Reference audio file (.wav, .mp3, .m4a)"),
     avatar_file: UploadFile | None = File(None, description="Optional voice avatar image"),
     current_user: UserModel = Depends(get_current_user),
@@ -67,6 +71,8 @@ async def create_voice(
         project_id=project_id,
         reference_text=reference_text,
         description=description,
+        status=status,
+        source_type=source_type,
         avatar_file=avatar_file,
         db=db,
     )
@@ -100,6 +106,23 @@ async def clean_voice_reference_audio(
             "X-Applied-Gain-Db": str(metrics["applied_gain_db"]),
             "Cache-Control": "no-store",
         },
+    )
+
+
+@router.post("/{voice_id}/publish", response_model=ApiResponse[VoiceResponseSchema])
+async def publish_voice_draft(
+    voice_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ApiResponse[VoiceResponseSchema]:
+    """Promote a Voice Studio draft into the user's global Voice Bank."""
+    voice = await VoiceService.get_voice_by_id(voice_id, current_user.id, db)
+    voice.status = "bank"
+    await db.commit()
+    await db.refresh(voice)
+    return ApiResponse(
+        data=VoiceService.to_response(voice),
+        message=f"Voice '{voice.name}' published to Voice Bank",
     )
 
 

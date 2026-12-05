@@ -12,11 +12,14 @@ from app.models.project import DEFAULT_PROJECT_SETTINGS, STATUS_LABELS, ProjectM
 from app.models.pronunciation import PronunciationRuleModel
 from app.models.segment_take import SegmentTakeEditRevisionModel, SegmentTakeModel
 from app.models.sfx import SFXModel
+from app.models.sfx_creation_job import SfxCreationJobModel
 from app.models.sfx_cue_job import SfxCueJobModel
 from app.models.sfx_design_job import SfxDesignJobModel
 from app.models.tagging_job import TaggingJobModel
+from app.models.transcription_job import TranscriptionJobModel
 from app.models.user import UserModel, UserRole
 from app.models.voice import VoiceModel
+from app.models.voice_creation_job import VoiceCreationJobModel
 from app.models.voice_design_job import VoiceDesignJobModel
 
 __all__ = [
@@ -40,13 +43,16 @@ __all__ = [
     "SegmentTakeEditRevisionModel",
     "SegmentTakeModel",
     "SFXModel",
+    "SfxCreationJobModel",
     "SfxCueJobModel",
     "SfxDesignJobModel",
     "TaggingJobModel",
+    "TranscriptionJobModel",
     "STATUS_LABELS",
     "DEFAULT_PROJECT_SETTINGS",
     "UserModel",
     "UserRole",
     "VoiceModel",
+    "VoiceCreationJobModel",
     "VoiceDesignJobModel",
 ]

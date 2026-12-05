@@ -1186,6 +1186,9 @@ export interface Voice {
   description?: string | null;
   duration_seconds?: number | null;
   default_seed?: number | null;
+  status?: "bank" | "draft";
+  source_type?: "upload" | "clone" | "design";
+  design_settings_json?: Record<string, unknown> | null;
   is_default?: boolean;
   default_for_gender?: "male" | "female" | null;
   created_at: string;
@@ -1312,6 +1315,12 @@ export interface SFXItem {
   duration_seconds?: number | null;
   default_volume: number;
   triggers: string[];
+  status?: "bank" | "draft";
+  is_favorite?: boolean;
+  is_looping?: boolean;
+  source_type?: "upload" | "design";
+  prompt?: string | null;
+  design_settings_json?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
 }

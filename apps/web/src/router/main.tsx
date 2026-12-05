@@ -32,6 +32,15 @@ const StudioPage = lazy(() =>
 const ArenaPage = lazy(() =>
   import("../pages/(main)/arena").then((m) => ({ default: m.ArenaPage })),
 );
+const VoiceCreationPage = lazy(() =>
+  import("../pages/(main)/voice-creation").then((m) => ({ default: m.VoiceCreationPage })),
+);
+const SoundEffectsPage = lazy(() =>
+  import("../pages/(main)/sound-effects").then((m) => ({ default: m.SoundEffectsPage })),
+);
+const SpeechToTextPage = lazy(() =>
+  import("../pages/(main)/speech-to-text").then((m) => ({ default: m.SpeechToTextPage })),
+);
 
 function LazyRoute({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<GlobalLoading />}>{children}</Suspense>;
@@ -158,6 +167,38 @@ export const mainRoutes: RouteObject[] = [
     element: (
       <ProtectedRoute>
         <ArenaPage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/voice-creation",
+    element: (
+      <ProtectedRoute>
+        <VoiceCreationPage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/sound-effects",
+    element: (
+      <ProtectedRoute>
+        <SoundEffectsPage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/speech-to-text",
+    element: (
+      <ProtectedRoute>
+        <SpeechToTextPage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/speech-to-text/:jobId",
+    element: (
+      <ProtectedRoute>
+        <SpeechToTextPage />
       </ProtectedRoute>
     ),
   },

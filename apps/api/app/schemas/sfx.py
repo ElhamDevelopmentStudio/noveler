@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,6 +35,12 @@ class SFXResponseSchema(BaseModel):
     duration_seconds: float | None = None
     default_volume: float = 1.0
     triggers: list[str] = Field(default_factory=list)
+    status: str = "bank"
+    is_favorite: bool = False
+    is_looping: bool = False
+    source_type: str = "upload"
+    prompt: str | None = None
+    design_settings_json: dict[str, Any] | None = None
     created_at: datetime
     updated_at: datetime
 

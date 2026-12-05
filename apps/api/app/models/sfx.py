@@ -1,9 +1,9 @@
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.db.base import Base
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, JSON, String
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 if TYPE_CHECKING:
@@ -32,6 +32,18 @@ class SFXModel(Base):
     duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     default_volume: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
     triggers: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="bank", index=True
+    )  # "bank" | "draft"
+    is_favorite: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, index=True
+    )
+    is_looping: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    source_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="upload"
+    )  # "upload" | "design"
+    prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    design_settings_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False

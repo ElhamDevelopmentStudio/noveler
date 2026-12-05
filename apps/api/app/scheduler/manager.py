@@ -9,6 +9,7 @@ logger = setup_logger("novelova.scheduler")
 
 scheduler = AsyncIOScheduler(timezone=UTC)
 _kaggle_sync_lock = asyncio.Lock()
+_voice_creation_sync_lock = asyncio.Lock()
 
 
 async def sample_heartbeat_job():
@@ -79,6 +80,24 @@ async def sync_in_flight_kaggle_jobs():
             logger.warning("[Scheduler] sync_in_flight_kaggle_jobs failed: %s", err)
 
 
+async def sync_in_flight_voice_creation_jobs():
+    """Background sweep: poll R2 receipts for in-flight Voice & SFX Studio jobs and auto-draft completions."""
+    if _voice_creation_sync_lock.locked():
+        return
+
+    async with _voice_creation_sync_lock:
+        try:
+            from app.services.sfx_creation import StandaloneSfxCreationService
+            from app.services.speech_to_text import SpeechToTextService
+            from app.services.voice_creation import StandaloneVoiceCreationService
+
+            await StandaloneVoiceCreationService.sweep_in_flight_jobs()
+            await StandaloneSfxCreationService.sweep_in_flight_jobs()
+            await SpeechToTextService.sweep_in_flight_jobs()
+        except Exception as err:
+            logger.warning("[Scheduler] sync_in_flight_voice_creation_jobs failed: %s", err)
+
+
 def setup_scheduled_jobs():
     """Register initial scheduled jobs."""
     # Poll R2 receipts for in-flight Kaggle audio chapters every 15 seconds (single-flight)
@@ -88,6 +107,18 @@ def setup_scheduled_jobs():
             trigger=IntervalTrigger(seconds=15),
             id="kaggle_receipt_sync",
             name="In-Flight Kaggle Audio Receipt Sync",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+
+    # Poll R2 receipts & auto-draft completed Voice Design Studio jobs every 20 seconds
+    if not scheduler.get_job("voice_creation_auto_draft_sync"):
+        scheduler.add_job(
+            sync_in_flight_voice_creation_jobs,
+            trigger=IntervalTrigger(seconds=20),
+            id="voice_creation_auto_draft_sync",
+            name="Voice Creation Studio Auto-Draft Sync",
             replace_existing=True,
             max_instances=1,
             coalesce=True,

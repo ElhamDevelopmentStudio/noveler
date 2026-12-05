@@ -13,7 +13,9 @@ from app.api.v1.endpoints import (
     pronunciation,
     scheduler,
     sfx,
+    sfx_creation,
     sfx_design,
+    speech_to_text,
     tagging,
     tagged_dataset,
     telegram,
@@ -37,8 +39,10 @@ api_router.include_router(voices.router, prefix="/voices", tags=["Voices"])
 api_router.include_router(arena.router, prefix="/arena", tags=["Arena"])
 api_router.include_router(local_inference.router, prefix="/local-inference", tags=["Local Inference"])
 api_router.include_router(voice_design.router, tags=["Voice Design"])
+api_router.include_router(sfx_creation.router, tags=["SFX Creation"])
 api_router.include_router(sfx_design.router, tags=["SFX Design"])
 api_router.include_router(sfx.router, prefix="/sfx", tags=["SFX"])
+api_router.include_router(speech_to_text.router, tags=["Speech to Text"])
 api_router.include_router(pronunciation.router, tags=["Pronunciation"])
 api_router.include_router(tagging.router, tags=["Tagging"])
 api_router.include_router(tagged_dataset.router, prefix="/exports/tagged", tags=["Dataset Export"])

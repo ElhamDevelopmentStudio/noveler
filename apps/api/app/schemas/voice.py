@@ -39,6 +39,9 @@ class VoiceResponseSchema(BaseModel):
     description: str | None = None
     duration_seconds: float | None = None
     default_seed: int | None = None
+    status: str = "bank"
+    source_type: str = "upload"
+    design_settings_json: dict | None = None
     is_default: bool = False
     default_for_gender: str | None = None
     created_at: datetime

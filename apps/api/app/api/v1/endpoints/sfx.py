@@ -47,15 +47,22 @@ def _parse_triggers(raw: str | None) -> list[str] | None:
 async def list_sfx(
     project_id: str | None = Query(None, description="Project ID to include local project sounds alongside global sounds"),
     category: str | None = Query(None, description="Filter by category ('foley' or 'atmosphere')"),
+    status: str = Query("bank", description="Filter by status ('bank', 'draft', or 'all')"),
+    favorite_only: bool = Query(False, description="Return only favorited sounds"),
+    looping_only: bool = Query(False, description="Return only seamlessly looping sounds"),
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[SFXListResponse]:
     """Retrieve sound effects belonging to the authenticated user."""
+    effective_status = None if (status == "all" or favorite_only) else status
     items = await SFXService.list_sfx(
         user_id=current_user.id,
         project_id=project_id,
         category=category,
         db=db,
+        status=effective_status,
+        favorite_only=favorite_only,
+        looping_only=looping_only,
     )
     res_items = [SFXService.to_response(item) for item in items]
     return ApiResponse(
@@ -181,6 +188,35 @@ async def update_sfx(
     return ApiResponse(
         data=SFXService.to_response(item),
         message=f"Sound effect '{item.name}' updated successfully",
+    )
+
+
+@router.post("/{sfx_id}/favorite", response_model=ApiResponse[SFXResponseSchema])
+async def toggle_sfx_favorite(
+    sfx_id: str,
+    value: bool | None = Query(None, description="Optional explicit boolean; toggles when omitted"),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ApiResponse[SFXResponseSchema]:
+    """Toggle or set favorite status on a sound effect."""
+    item = await SFXService.toggle_favorite(sfx_id, current_user.id, db, value=value)
+    return ApiResponse(
+        data=SFXService.to_response(item),
+        message="Added to Favorites" if item.is_favorite else "Removed from Favorites",
+    )
+
+
+@router.post("/{sfx_id}/publish", response_model=ApiResponse[SFXResponseSchema])
+async def publish_sfx_draft(
+    sfx_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ApiResponse[SFXResponseSchema]:
+    """Promote a Sound Effects Studio draft into the main Sound Bank."""
+    item = await SFXService.publish_draft(sfx_id, current_user.id, db)
+    return ApiResponse(
+        data=SFXService.to_response(item),
+        message=f"'{item.name}' moved to Sound Bank",
     )
 
 

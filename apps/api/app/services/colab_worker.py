@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -18,6 +19,20 @@ from novelova_core.exceptions import ValidationError
 from novelova_core.logging import setup_logger
 
 logger = setup_logger("novelova.colab_worker")
+
+
+def _clean_colab_error_body(raw_text: str) -> str:
+    """Extract a readable summary from Google HTML/JSON error pages instead of dumping raw HTML."""
+    text = (raw_text or "").strip()
+    if not text:
+        return "Empty error response"
+    if "<html" in text.lower() or "<!doctype" in text.lower():
+        m = re.search(r"<title[^>]*>(.*?)</title>", text, flags=re.IGNORECASE | re.DOTALL)
+        if m:
+            return re.sub(r"\s+", " ", m.group(1)).strip()
+        stripped = re.sub(r"<[^>]+>", " ", text)
+        return re.sub(r"\s+", " ", stripped).strip()[:180]
+    return text[:220]
 
 
 class ColabWorkerService:
@@ -81,9 +96,14 @@ class ColabWorkerService:
                         )
                         await asyncio.sleep(3.0 * attempt)
                         continue
+                    if get_resp.status_code in (401, 403):
+                        raise ValidationError(
+                            f"Google Colab authentication expired for '{account.label}' (HTTP {get_resp.status_code}). "
+                            "Reconnect this account in Profile → Google Colab GPU."
+                        )
                     if get_resp.status_code != 200:
                         raise ValidationError(
-                            f"Colab assign GET failed ({get_resp.status_code}): {get_resp.text[:200]}"
+                            f"Colab assign GET failed ({get_resp.status_code}): {_clean_colab_error_body(get_resp.text)}"
                         )
                     get_data = json.loads(strip_colab_xssi_prefix(get_resp.text))
                     xsrf_token = get_data.get("token")
@@ -96,6 +116,30 @@ class ColabWorkerService:
                         params=params,
                         headers=cls._colab_headers(access_token, {"X-Goog-Colab-Token": xsrf_token}),
                     )
+                    if post_resp.status_code == 412 and attempt < 3:
+                        # HTTP 412 on Colab /tun/m/assign typically means an existing runtime is still
+                        # assigned on this account (free tier allows only 1 GPU runtime). Clean up
+                        # stale assignments and retry automatically!
+                        logger.warning(
+                            "Colab assign POST returned 412 for '%s' (attempt %d); releasing stale assignments and retrying...",
+                            account.label,
+                            attempt,
+                        )
+                        released = await cls._release_active_assignments(client, access_token)
+                        if released > 0:
+                            await asyncio.sleep(2.0)
+                            continue
+                        raise ValidationError(
+                            f"Google Colab account '{account.label}' could not allocate a {accelerator} GPU "
+                            f"(HTTP 412: active session limit or daily GPU quota reached). "
+                            f"Close open Colab tabs, switch Colab accounts, or try again later."
+                        )
+                    if post_resp.status_code == 412:
+                        raise ValidationError(
+                            f"Google Colab account '{account.label}' could not allocate a {accelerator} GPU "
+                            f"(HTTP 412: active session limit or daily GPU quota reached). "
+                            f"Close open Colab tabs, switch Colab accounts, or try again later."
+                        )
                     if post_resp.status_code in (429, 500, 502, 503, 504) and attempt < 4:
                         logger.warning(
                             "Colab assign POST transient %s for '%s' (attempt %d/4); retrying...",
@@ -105,9 +149,14 @@ class ColabWorkerService:
                         )
                         await asyncio.sleep(3.0 * attempt)
                         continue
+                    if post_resp.status_code in (401, 403):
+                        raise ValidationError(
+                            f"Google Colab authentication expired for '{account.label}' (HTTP {post_resp.status_code}). "
+                            "Reconnect this account in Profile → Google Colab GPU."
+                        )
                     if post_resp.status_code != 200:
                         raise ValidationError(
-                            f"Colab assign POST failed ({post_resp.status_code}): {post_resp.text[:250]}"
+                            f"Colab assign POST failed ({post_resp.status_code}): {_clean_colab_error_body(post_resp.text)}"
                         )
                     assign_data = json.loads(strip_colab_xssi_prefix(post_resp.text))
                     break
@@ -310,6 +359,49 @@ class ColabWorkerService:
             await asyncio.wait_for(_wait_for_reply(), timeout=timeout_seconds)
 
         return "".join(stdout_chunks)
+
+    @classmethod
+    async def _release_active_assignments(
+        cls,
+        client: httpx.AsyncClient,
+        access_token: str,
+    ) -> int:
+        """Query Colab active runtime assignments and unassign them to clear HTTP 412 limits."""
+        released = 0
+        try:
+            resp = await client.get(
+                f"{COLAB_DOMAIN}/tun/m/assignments",
+                params={"authuser": "0"},
+                headers=cls._colab_headers(access_token),
+            )
+            if resp.status_code != 200:
+                return 0
+            data = json.loads(strip_colab_xssi_prefix(resp.text))
+            assignments = data.get("assignments") or []
+            for item in assignments:
+                endpoint = item.get("endpoint")
+                if not endpoint:
+                    continue
+                unassign_url = f"{COLAB_DOMAIN}/tun/m/unassign/{endpoint}"
+                get_r = await client.get(
+                    unassign_url,
+                    params={"authuser": "0"},
+                    headers=cls._colab_headers(access_token),
+                )
+                if get_r.status_code == 200:
+                    tok = json.loads(strip_colab_xssi_prefix(get_r.text)).get("token")
+                    if tok:
+                        post_r = await client.post(
+                            unassign_url,
+                            params={"authuser": "0"},
+                            headers=cls._colab_headers(access_token, {"X-Goog-Colab-Token": tok}),
+                        )
+                        if post_r.status_code == 200:
+                            released += 1
+                            logger.info("Released stale Colab runtime '%s' after HTTP 412", endpoint)
+        except Exception as exc:
+            logger.warning("Could not release active Colab assignments: %s", exc)
+        return released
 
     @classmethod
     async def unassign_runtime(cls, account: ColabAccountModel, endpoint: str) -> bool:

@@ -23,14 +23,33 @@ interface SFXListResponse {
 export async function getSFXItems(
   projectId?: string,
   category?: SFXCategory,
+  options?: {
+    status?: "bank" | "draft" | "all";
+    favoriteOnly?: boolean;
+    loopingOnly?: boolean;
+  },
 ): Promise<SFXItem[]> {
   const params = new URLSearchParams();
   if (projectId) params.append("project_id", projectId);
   if (category) params.append("category", category);
+  if (options?.status) params.append("status", options.status);
+  if (options?.favoriteOnly) params.append("favorite_only", "true");
+  if (options?.loopingOnly) params.append("looping_only", "true");
 
   const query = params.toString() ? `?${params.toString()}` : "";
   const response = await apiClient.get<ApiResponse<SFXListResponse>>(`/sfx${query}`);
   return response.data.data.items;
+}
+
+export async function toggleSFXFavorite(id: string, value?: boolean): Promise<SFXItem> {
+  const query = typeof value === "boolean" ? `?value=${value}` : "";
+  const response = await apiClient.post<ApiResponse<SFXItem>>(`/sfx/${id}/favorite${query}`);
+  return response.data.data;
+}
+
+export async function publishSFXDraft(id: string): Promise<SFXItem> {
+  const response = await apiClient.post<ApiResponse<SFXItem>>(`/sfx/${id}/publish`);
+  return response.data.data;
 }
 
 export async function getSFXItem(id: string): Promise<SFXItem> {
