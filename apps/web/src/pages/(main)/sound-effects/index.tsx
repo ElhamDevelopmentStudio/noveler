@@ -1,39 +1,33 @@
 import { useState } from "react";
 import useSWR from "swr";
-import {
-  RiEqualizerLine,
-  RiFolderLine,
-  RiSoundModuleLine,
-  RiSparklingLine,
-  RiStarLine,
-} from "@remixicon/react";
 import type { SFXItem } from "@novelova/shared-types";
 import { AppHeader } from "@/components/app-header";
 import { getSFXItems } from "@/services/sfx";
-import { SfxCreatePanel } from "./components/sfx-create-panel";
+import { listStandaloneSfxJobs } from "@/services/sfx-creation";
+import { SfxFloatingComposer, type SfxComposerSeed } from "./components/sfx-floating-composer";
+import { SfxHistoryView } from "./components/sfx-history-view";
 import { SfxLibraryView } from "./components/sfx-library-view";
 import { cn } from "@/lib/utils";
 
-type SfxStudioTab = "create" | "bank" | "favorites" | "drafts";
+type SfxStudioTab = "bank" | "history" | "favorites" | "drafts";
 
 const TAB_STORAGE_KEY = "novelova:sound-effects:tab";
 
 function loadInitialTab(): SfxStudioTab {
   try {
     const saved = window.localStorage.getItem(TAB_STORAGE_KEY);
-    if (saved === "create" || saved === "bank" || saved === "favorites" || saved === "drafts") {
+    if (saved === "bank" || saved === "history" || saved === "favorites" || saved === "drafts") {
       return saved;
     }
   } catch {
     // ignore
   }
-  return "create";
+  return "bank";
 }
 
 export function SoundEffectsPage() {
   const [tab, setTabState] = useState<SfxStudioTab>(loadInitialTab);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [reusedItem, setReusedItem] = useState<SFXItem | null>(null);
+  const [composerSeed, setComposerSeed] = useState<SfxComposerSeed | null>(null);
 
   const setTab = (next: SfxStudioTab) => {
     setTabState(next);
@@ -53,137 +47,103 @@ export function SoundEffectsPage() {
   const { data: favoriteItems = [], mutate: mutateFavorites } = useSWR("sfx-studio-favorites", () =>
     getSFXItems(undefined, undefined, { status: "all", favoriteOnly: true }),
   );
+  const { data: historyJobs = [], mutate: mutateJobs } = useSWR(
+    "sfx-creation-standalone-jobs",
+    () => listStandaloneSfxJobs(20),
+  );
 
-  const refreshAll = () => {
+  const refreshLibrary = () => {
     void mutateBank();
     void mutateDrafts();
     void mutateFavorites();
   };
 
+  const handleUseItemPrompt = (item: SFXItem) => {
+    const cfg = (item.design_settings_json || {}) as Record<string, unknown>;
+    setComposerSeed({
+      prompt: item.prompt || item.name,
+      looping: Boolean(item.is_looping),
+      durationAuto: typeof cfg.duration_auto === "boolean" ? cfg.duration_auto : true,
+      durationSeconds: typeof cfg.duration_seconds === "number" ? cfg.duration_seconds : undefined,
+      promptInfluence: typeof cfg.prompt_influence === "number" ? cfg.prompt_influence : undefined,
+      modelId: typeof cfg.model_id === "string" ? cfg.model_id : undefined,
+      category: item.category === "atmosphere" ? "atmosphere" : "foley",
+    });
+  };
+
+  const tabs: { id: SfxStudioTab; label: string; count?: number }[] = [
+    { id: "bank", label: "Sound Bank", count: bankItems.length },
+    { id: "history", label: "History", count: historyJobs.length },
+    { id: "favorites", label: "Favorites", count: favoriteItems.length },
+    { id: "drafts", label: "Drafts", count: draftItems.length },
+  ];
+
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <AppHeader breadcrumbs={[{ label: "Sound Effects" }]} />
 
-      {/* Unified Architectural Studio Sub-Header */}
-      <div className="sticky top-0 z-20 h-13 border-b border-border/60 bg-background/85 backdrop-blur-md px-5 sm:px-8 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-1 h-full overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setTab("create")}
-            className={cn(
-              "relative h-full inline-flex items-center gap-1.5 px-3 text-xs font-medium transition-colors cursor-pointer shrink-0",
-              tab === "create" ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <RiSparklingLine className="h-3.5 w-3.5" />
-            <span>Create</span>
-            {tab === "create" && (
-              <span className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-foreground" />
-            )}
-          </button>
+      {/* Clean Single-Column Studio Canvas (ElevenLabs Sound Effects Reference) */}
+      <main className="flex-1 w-full max-w-5xl mx-auto px-6 sm:px-10 pt-8 pb-48 space-y-6">
+        <div className="space-y-4">
+          <h1 className="font-display text-2xl font-medium tracking-tight text-foreground">
+            Sound Effects
+          </h1>
 
-          <button
-            type="button"
-            onClick={() => setTab("bank")}
-            className={cn(
-              "relative h-full inline-flex items-center gap-1.5 px-3 text-xs font-medium transition-colors cursor-pointer shrink-0",
-              tab === "bank" ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <RiSoundModuleLine className="h-3.5 w-3.5" />
-            <span>Sound Bank</span>
-            {bankItems.length > 0 && (
-              <span className="text-[10px] font-mono text-muted-foreground">
-                {bankItems.length}
-              </span>
-            )}
-            {tab === "bank" && (
-              <span className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-foreground" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTab("favorites")}
-            className={cn(
-              "relative h-full inline-flex items-center gap-1.5 px-3 text-xs font-medium transition-colors cursor-pointer shrink-0",
-              tab === "favorites"
-                ? "text-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <RiStarLine className="h-3.5 w-3.5" />
-            <span>Favorites</span>
-            {favoriteItems.length > 0 && (
-              <span className="text-[10px] font-mono text-muted-foreground">
-                {favoriteItems.length}
-              </span>
-            )}
-            {tab === "favorites" && (
-              <span className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-foreground" />
-            )}
-          </button>
+          {/* Crisp Underline Tabs */}
+          <div className="flex items-center gap-6 border-b border-border/50 overflow-x-auto">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={cn(
+                  "relative pb-2.5 text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 shrink-0",
+                  tab === t.id
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span>{t.label}</span>
+                {typeof t.count === "number" && t.count > 0 && (
+                  <span className="text-[10px] font-mono text-muted-foreground/75">
+                    {t.count}
+                  </span>
+                )}
+                {tab === t.id && (
+                  <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-foreground" />
+                )}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setTab(tab === "drafts" ? "create" : "drafts")}
-            className={cn(
-              "inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer",
-              tab === "drafts"
-                ? "bg-muted text-foreground border-border"
-                : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/50",
-            )}
-          >
-            <RiFolderLine className="h-3.5 w-3.5" />
-            <span>Drafts</span>
-            {draftItems.length > 0 && (
-              <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-muted text-[10px] font-mono text-foreground/80">
-                {draftItems.length}
-              </span>
-            )}
-          </button>
-
-          {tab === "create" && (
-            <button
-              type="button"
-              onClick={() => setInspectorOpen((o) => !o)}
-              className={cn(
-                "inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer",
-                inspectorOpen
-                  ? "bg-muted text-foreground border-border"
-                  : "border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/50",
-              )}
-              title="Toggle Settings & History rail"
-            >
-              <RiEqualizerLine className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Settings</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {tab === "create" ? (
-        <SfxCreatePanel
-          initialItem={reusedItem}
-          inspectorOpen={inspectorOpen}
-          onToggleInspector={() => setInspectorOpen((o) => !o)}
-          onLibraryChanged={refreshAll}
-        />
-      ) : (
-        <main className="flex-1 w-full">
+        {/* Active Tab Content */}
+        {tab === "history" ? (
+          <SfxHistoryView
+            jobs={historyJobs}
+            onJobsChanged={() => void mutateJobs()}
+            onLibraryChanged={refreshLibrary}
+            onUsePrompt={(seed) => setComposerSeed(seed)}
+          />
+        ) : (
           <SfxLibraryView
             mode={tab}
             items={tab === "bank" ? bankItems : tab === "favorites" ? favoriteItems : draftItems}
-            onChanged={refreshAll}
-            onUsePrompt={(item) => {
-              setReusedItem(item);
-              setTab("create");
-            }}
+            onChanged={refreshLibrary}
+            onUsePrompt={handleUseItemPrompt}
           />
-        </main>
-      )}
+        )}
+      </main>
+
+      {/* Persistent Floating Bottom Composer Dock */}
+      <SfxFloatingComposer
+        externalSeed={composerSeed}
+        onJobStarted={(started) => {
+          void mutateJobs();
+          if (started.auto_drafted) refreshLibrary();
+          setTab("history");
+        }}
+      />
     </div>
   );
 }
