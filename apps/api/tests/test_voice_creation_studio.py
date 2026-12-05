@@ -20,6 +20,10 @@ from app.services.voice_design_models import (
     get_voice_design_adapter,
     list_voice_design_models,
 )
+from app.services.voice_design_models.omnivoice import (
+    VALID_OMNIVOICE_ENGLISH_ITEMS,
+    map_prompt_to_omnivoice_instruct,
+)
 from app.services.voice_design_models.spark_tts import extract_spark_attributes_from_prompt
 from novelova_core.exceptions import ValidationError
 from sqlalchemy import delete, select
@@ -74,6 +78,22 @@ def test_all_8_voice_design_models_registry_and_valid_colab_scripts():
         # Every generated Colab worker script must be syntactically valid Python
         ast.parse(src)
         assert adapter.info.hf_repo in src
+
+    # OmniVoice strict whitelist mapping for natural-language prompts
+    omni_instruct = map_prompt_to_omnivoice_instruct(
+        "A warm, resonant adult male narrator with a calm pace, velvety low register, and gentle storytelling cadence."
+    )
+    omni_items = [item.strip() for item in omni_instruct.split(",")]
+    assert len(omni_items) >= 2
+    assert all(item in VALID_OMNIVOICE_ENGLISH_ITEMS for item in omni_items)
+    assert "male" in omni_items
+    assert "low pitch" in omni_items
+
+    # Exact OmniVoice instruct passthrough
+    assert (
+        map_prompt_to_omnivoice_instruct("female, british accent, whisper")
+        == "female, british accent, whisper"
+    )
 
     # Spark-TTS structured CoT attribute extraction
     attrs = extract_spark_attributes_from_prompt(
