@@ -5,6 +5,7 @@ import { MediaRecorder as ExtMediaRecorder, register } from "extendable-media-re
 import { connect } from "extendable-media-recorder-wav-encoder";
 import {
   RiCloseLine,
+  RiEqualizerLine,
   RiFileMusicLine,
   RiLoader4Line,
   RiMicLine,
@@ -13,6 +14,7 @@ import {
 } from "@remixicon/react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -170,7 +172,7 @@ export function SttUploadDock({ onJobStarted }: SttUploadDockProps) {
       if (err?.code === "file-too-large") {
         toast.error("File exceeds the 250 MB maximum upload limit.");
       } else {
-        toast.error("Unsupported file type. Upload WAV, MP3, M4A, OGG, FLAC, WEBM, MP4, or MOV.");
+        toast.error("Unsupported format. Use WAV, MP3, M4A, OGG, FLAC, WEBM, MP4, or MOV.");
       }
     },
   });
@@ -197,7 +199,6 @@ export function SttUploadDock({ onJobStarted }: SttUploadDockProps) {
         stopMicResources();
       };
 
-      // Level meter
       const ctx = new AudioContext();
       meterCtxRef.current = ctx;
       const source = ctx.createMediaStreamSource(stream);
@@ -272,154 +273,167 @@ export function SttUploadDock({ onJobStarted }: SttUploadDockProps) {
   };
 
   return (
-    <section className="rounded-2xl border border-border/60 bg-card/40 p-5 sm:p-6 space-y-5">
-      {/* Mode Switcher */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="inline-flex items-center rounded-lg border border-border/60 bg-muted/30 p-0.5">
-          <button
-            type="button"
-            onClick={() => setMode("upload")}
+    <section className="rounded-2xl border border-border/60 bg-card/40 overflow-hidden">
+      {/* Main Input Surface (Dropzone or Mic Recorder) */}
+      <div className="p-5 sm:p-6">
+        {mode === "upload" ? (
+          <div
+            {...getRootProps()}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-              mode === "upload"
-                ? "bg-background text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground",
+              "rounded-xl border border-dashed transition-colors px-6 py-9 text-center cursor-pointer",
+              isDragActive
+                ? "border-foreground bg-muted/40"
+                : "border-border/70 hover:border-foreground/40 bg-background/30",
             )}
           >
-            <RiUploadCloud2Line className="size-3.5" />
-            Upload File
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode("record")}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-              mode === "record"
-                ? "bg-background text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <RiMicLine className="size-3.5" />
-            Record Mic
-          </button>
-        </div>
-
-        <span className="text-[11px] text-muted-foreground hidden sm:inline">
-          Audio or video up to 250 MB · Auto-normalized to 16 kHz mono
-        </span>
-      </div>
-
-      {/* Dropzone OR Live Recorder */}
-      {mode === "upload" ? (
-        <div
-          {...getRootProps()}
-          className={cn(
-            "rounded-xl border border-dashed transition-colors px-5 py-7 text-center cursor-pointer",
-            isDragActive
-              ? "border-foreground bg-muted/40"
-              : "border-border/70 hover:border-foreground/40 bg-background/40",
-          )}
-        >
-          <input {...getInputProps()} />
-          {selectedFile ? (
-            <div className="flex items-center justify-between gap-3 max-w-lg mx-auto text-left">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="size-9 rounded-lg bg-muted flex items-center justify-center shrink-0">
-                  <RiFileMusicLine className="size-4 text-foreground" />
+            <input {...getInputProps()} />
+            {selectedFile ? (
+              <div className="flex items-center justify-between gap-3 max-w-md mx-auto text-left">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="size-9 rounded-lg bg-muted flex items-center justify-center shrink-0">
+                    <RiFileMusicLine className="size-4 text-foreground" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-foreground truncate">
+                      {selectedFile.name}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatFileSize(selectedFile.size)} · Ready to transcribe
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground truncate">
-                    {selectedFile.name}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {formatFileSize(selectedFile.size)} · Ready to transcribe
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedFile(null);
+                  }}
+                  className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                  aria-label="Remove file"
+                >
+                  <RiCloseLine className="size-4" />
+                </button>
               </div>
+            ) : (
+              <div className="space-y-1.5">
+                <RiUploadCloud2Line className="size-5 mx-auto text-muted-foreground" />
+                <p className="text-sm font-medium text-foreground">
+                  {isDragActive
+                    ? "Drop your file to transcribe"
+                    : "Drop audio or video here, or click to browse"}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  WAV, MP3, M4A, OGG, FLAC, WEBM, MP4, MOV · Up to 250 MB
+                </p>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-border/60 bg-background/30 px-6 py-7 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedFile(null);
-                }}
-                className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-                aria-label="Remove file"
+                onClick={isRecording ? stopRecording : startRecording}
+                className={cn(
+                  "size-10 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                  isRecording
+                    ? "bg-destructive text-destructive-foreground"
+                    : "bg-foreground text-background hover:opacity-90",
+                )}
+                aria-label={isRecording ? "Stop recording" : "Start recording"}
               >
-                <RiCloseLine className="size-4" />
+                {isRecording ? (
+                  <RiStopFill className="size-4" />
+                ) : (
+                  <RiMicLine className="size-4" />
+                )}
               </button>
+              <div>
+                <p className="text-sm font-medium text-foreground">
+                  {isRecording
+                    ? `Recording · ${formatTimer(recordSeconds)}`
+                    : selectedFile
+                      ? selectedFile.name
+                      : "Record directly from your microphone"}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {isRecording
+                    ? "Click stop when finished"
+                    : selectedFile
+                      ? `${formatFileSize(selectedFile.size)} · Ready to transcribe`
+                      : "Uncompressed PCM16 WAV capture"}
+                </p>
+              </div>
             </div>
-          ) : (
-            <div className="space-y-1.5">
-              <RiUploadCloud2Line className="size-6 mx-auto text-muted-foreground" />
-              <p className="text-sm font-medium text-foreground">
-                {isDragActive ? "Drop your file here" : "Drop audio or video here, or click to browse"}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                WAV, MP3, M4A, OGG, FLAC, WEBM, MP4, MOV · up to 250 MB
-              </p>
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="rounded-xl border border-border/60 bg-background/40 px-5 py-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <button
-              type="button"
-              onClick={isRecording ? stopRecording : startRecording}
-              className={cn(
-                "size-11 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0",
-                isRecording
-                  ? "bg-destructive text-destructive-foreground"
-                  : "bg-foreground text-background hover:opacity-90",
-              )}
-              aria-label={isRecording ? "Stop recording" : "Start recording"}
-            >
-              {isRecording ? <RiStopFill className="size-5" /> : <RiMicLine className="size-5" />}
-            </button>
-            <div>
-              <p className="text-sm font-medium text-foreground">
-                {isRecording
-                  ? `Recording · ${formatTimer(recordSeconds)}`
-                  : selectedFile
-                    ? `Captured: ${selectedFile.name}`
-                    : "Click to record crisp PCM16 WAV"}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {isRecording
-                  ? "Speak clearly — click stop when finished"
-                  : selectedFile
-                    ? `${formatFileSize(selectedFile.size)} · Ready to transcribe`
-                    : "Recorded directly in your browser without compression"}
-              </p>
-            </div>
+
+            {isRecording ? (
+              <div className="w-full sm:w-44 h-1.5 rounded-full bg-muted overflow-hidden">
+                <div
+                  className="h-full bg-foreground transition-[width] duration-75"
+                  style={{ width: `${Math.max(6, Math.round(inputLevel * 100))}%` }}
+                />
+              </div>
+            ) : selectedFile ? (
+              <button
+                type="button"
+                onClick={() => setSelectedFile(null)}
+                className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                Clear
+              </button>
+            ) : null}
           </div>
+        )}
+      </div>
 
-          {isRecording && (
-            <div className="w-full sm:w-44 h-2 rounded-full bg-muted overflow-hidden">
-              <div
-                className="h-full bg-foreground transition-[width] duration-75"
-                style={{ width: `${Math.max(6, Math.round(inputLevel * 100))}%` }}
-              />
-            </div>
-          )}
-        </div>
-      )}
+      {/* Single-Row Aligned Action Footer */}
+      <div className="border-t border-border/50 bg-background/40 px-5 sm:px-6 py-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap sm:flex-nowrap">
+          {/* Upload / Mic quick switch */}
+          <button
+            type="button"
+            onClick={() => setMode(mode === "upload" ? "record" : "upload")}
+            className={cn(
+              "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+              mode === "record"
+                ? "border-foreground/40 bg-muted text-foreground"
+                : "border-border/60 bg-background text-muted-foreground hover:text-foreground",
+            )}
+            title={mode === "upload" ? "Switch to microphone recording" : "Switch to file upload"}
+          >
+            {mode === "upload" ? (
+              <>
+                <RiMicLine className="size-3.5" />
+                <span>Mic</span>
+              </>
+            ) : (
+              <>
+                <RiUploadCloud2Line className="size-3.5" />
+                <span>Upload</span>
+              </>
+            )}
+          </button>
 
-      {/* Compact Inline Settings & Primary CTA */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* ASR Model */}
+          {/* ASR Model — single-line trigger, rich dropdown */}
           <Select value={modelId} onValueChange={setModelId}>
-            <SelectTrigger className="h-8 text-xs w-[225px] bg-background">
-              <SelectValue placeholder="Select ASR model" />
+            <SelectTrigger className="h-8 w-[195px] text-xs bg-background [&>span]:truncate whitespace-nowrap shrink-0">
+              <SelectValue placeholder="Model">
+                {activeModel?.name ?? "Whisper Large v3 Turbo"}
+              </SelectValue>
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="w-[300px]">
               {models.map((m) => (
-                <SelectItem key={m.id} value={m.id} className="text-xs">
-                  <div className="flex items-center justify-between gap-3 w-full">
-                    <span className="font-medium">{m.name}</span>
-                    <span className="text-[10px] text-muted-foreground font-mono">
-                      {m.vram_gb}
+                <SelectItem key={m.id} value={m.id} className="text-xs py-2">
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-medium text-foreground">{m.name}</span>
+                      <span className="text-[10px] font-mono text-muted-foreground">
+                        {m.vram_gb}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-muted-foreground leading-snug">
+                      {m.tagline}
+                      {m.requires_hf_token ? " · HF token" : ""}
                     </span>
                   </div>
                 </SelectItem>
@@ -427,9 +441,9 @@ export function SttUploadDock({ onJobStarted }: SttUploadDockProps) {
             </SelectContent>
           </Select>
 
-          {/* Language */}
+          {/* Language — compact single-line */}
           <Select value={language} onValueChange={setLanguage}>
-            <SelectTrigger className="h-8 text-xs w-[132px] bg-background">
+            <SelectTrigger className="h-8 w-[124px] text-xs bg-background [&>span]:truncate whitespace-nowrap shrink-0">
               <SelectValue placeholder="Language" />
             </SelectTrigger>
             <SelectContent>
@@ -441,77 +455,90 @@ export function SttUploadDock({ onJobStarted }: SttUploadDockProps) {
             </SelectContent>
           </Select>
 
-          {/* Diarization */}
-          <label
-            className={cn(
-              "inline-flex items-center gap-2 h-8 px-2.5 rounded-md border border-border/60 bg-background text-xs",
-              activeModel?.supports_diarization
-                ? "cursor-pointer text-foreground"
-                : "opacity-50 cursor-not-allowed text-muted-foreground",
-            )}
-            title={
-              activeModel?.supports_diarization
-                ? "Identify multiple speakers (Speaker 1, Speaker 2...)"
-                : "Select WhisperX Large v3 for multi-speaker diarization"
-            }
-          >
-            <Switch
-              checked={Boolean(diarize && activeModel?.supports_diarization)}
-              onCheckedChange={setDiarize}
-              disabled={!activeModel?.supports_diarization}
-              className="scale-75"
-            />
-            <span>Speakers</span>
-          </label>
+          {/* Secondary Options Popover (keeps main bar calm & aligned) */}
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-border/60 bg-background text-xs text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                  allowDevOffline && "border-foreground/40 text-foreground",
+                )}
+              >
+                <RiEqualizerLine className="size-3.5" />
+                <span>Options</span>
+                {allowDevOffline && (
+                  <span className="size-1.5 rounded-full bg-foreground" />
+                )}
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-72 p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-medium text-foreground">Speaker diarization</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {activeModel?.supports_diarization
+                      ? "Label multiple speakers automatically"
+                      : "Switch to WhisperX Large v3 to enable"}
+                  </p>
+                </div>
+                <Switch
+                  checked={Boolean(diarize && activeModel?.supports_diarization)}
+                  onCheckedChange={setDiarize}
+                  disabled={!activeModel?.supports_diarization}
+                />
+              </div>
 
-          {/* Word timestamps */}
-          <label className="inline-flex items-center gap-2 h-8 px-2.5 rounded-md border border-border/60 bg-background text-xs cursor-pointer">
-            <Switch
-              checked={wordTimestamps}
-              onCheckedChange={setWordTimestamps}
-              className="scale-75"
-            />
-            <span>Word sync</span>
-          </label>
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-medium text-foreground">Word-level sync</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Clickable karaoke playback & timestamps
+                  </p>
+                </div>
+                <Switch checked={wordTimestamps} onCheckedChange={setWordTimestamps} />
+              </div>
 
-          {/* Colab GPU selector */}
-          {activeColabAccounts.length > 1 && !allowDevOffline && (
-            <Select value={colabAccountId} onValueChange={setColabAccountId}>
-              <SelectTrigger className="h-8 text-xs w-[140px] bg-background">
-                <SelectValue placeholder="Colab GPU" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="auto" className="text-xs">
-                  Auto GPU Pool
-                </SelectItem>
-                {activeColabAccounts.map((a) => (
-                  <SelectItem key={a.id} value={a.id} className="text-xs">
-                    {a.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
+              {activeColabAccounts.length > 1 && !allowDevOffline && (
+                <div className="space-y-1.5 pt-1 border-t border-border/50">
+                  <p className="text-xs font-medium text-foreground">Colab GPU account</p>
+                  <Select value={colabAccountId} onValueChange={setColabAccountId}>
+                    <SelectTrigger className="h-8 w-full text-xs bg-background">
+                      <SelectValue placeholder="Auto GPU Pool" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto" className="text-xs">
+                        Auto GPU Pool
+                      </SelectItem>
+                      {activeColabAccounts.map((a) => (
+                        <SelectItem key={a.id} value={a.id} className="text-xs">
+                          {a.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
 
-          {/* Offline Preview */}
-          <label
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-border/50 text-[11px] text-muted-foreground cursor-pointer"
-            title="Generate an instant mock 2-speaker transcript locally without Colab GPU"
-          >
-            <Switch
-              checked={allowDevOffline}
-              onCheckedChange={setAllowDevOffline}
-              className="scale-75"
-            />
-            <span>Offline</span>
-          </label>
+              <div className="flex items-center justify-between gap-3 pt-1 border-t border-border/50">
+                <div>
+                  <p className="text-xs font-medium text-foreground">Offline preview</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Instant local mock without Colab GPU
+                  </p>
+                </div>
+                <Switch checked={allowDevOffline} onCheckedChange={setAllowDevOffline} />
+              </div>
+            </PopoverContent>
+          </Popover>
         </div>
 
+        {/* Primary CTA — always anchored right on the same row */}
         <Button
           size="sm"
           onClick={handleTranscribe}
           disabled={!selectedFile || submitting || isRecording}
-          className="h-8 px-4 text-xs font-medium"
+          className="h-8 px-4 text-xs font-medium rounded-lg whitespace-nowrap shrink-0"
         >
           {submitting ? (
             <>
@@ -523,14 +550,6 @@ export function SttUploadDock({ onJobStarted }: SttUploadDockProps) {
           )}
         </Button>
       </div>
-
-      {activeModel && (
-        <p className="text-[11px] text-muted-foreground">
-          <span className="text-foreground font-medium">{activeModel.name}</span> —{" "}
-          {activeModel.tagline} ({activeModel.languages}
-          {activeModel.requires_hf_token ? " · Requires Hugging Face token in Profile" : ""})
-        </p>
-      )}
     </section>
   );
 }
