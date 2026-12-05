@@ -15,6 +15,7 @@ import type { Voice } from "@novelova/shared-types";
 import { Button } from "@/components/ui/button";
 import { getColabAccounts } from "@/services/colab";
 import {
+  cancelStandaloneVoiceDesignJob,
   fetchStandaloneVariationArrayBuffer,
   generateVoiceDesignPreviewText,
   getStandaloneVoiceDesignJob,
@@ -262,6 +263,7 @@ export function VoiceDesignPanel({
   // Generation & 3-Variation Audition State
   const [writingPreview, setWritingPreview] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [job, setJob] = useState<StandaloneVoiceDesignJob | null>(null);
   const [selectedIndices, setSelectedIndices] = useState<number[]>([0]);
   const hydratedJobRef = useRef(false);
@@ -382,12 +384,31 @@ export function VoiceDesignPanel({
           void mutateRecentJobs();
           toast.error(fresh.error || "Voice Design job failed on Colab.");
         }
-      } catch {
-        // ignore transient poll error
+      } catch (err: unknown) {
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        if (status === 404) {
+          setJob(null);
+        }
       }
     }, 4000);
     return () => window.clearInterval(timer);
   }, [job, mutateRecentJobs, onDraftsChanged]);
+
+  const handleCancelJob = async () => {
+    if (!job || cancelling) return;
+    setCancelling(true);
+    try {
+      const updated = await cancelStandaloneVoiceDesignJob(job.job_id);
+      setJob(updated);
+      void mutateRecentJobs();
+      if (updated.auto_drafted) onDraftsChanged?.();
+      toast.info("Generation cancelled and Colab GPU released.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to cancel job.");
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   const activeModel = useMemo(
     () => models.find((m) => m.id === modelId) || models[0],
@@ -684,11 +705,24 @@ export function VoiceDesignPanel({
                     ? "All 3 takes are safely saved in Drafts. Select 1, 2, or all 3 to rename or promote to Voice Bank."
                     : job.status === "failed"
                       ? job.error || "Generation failed."
-                      : "Synthesizing 3 seed variations on Google Colab (~2 min cold boot). Safe to refresh — progress is persisted."}
+                      : job.stage ||
+                        "Synthesizing 3 seed variations on Google Colab (~2 min cold boot). Safe to refresh — progress is persisted."}
                 </p>
               </div>
-              {job.status === "running" && (
-                <RiLoader4Line className="h-4 w-4 animate-spin text-muted-foreground shrink-0" />
+              {(job.status === "running" || job.status === "queued") && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <RiLoader4Line className="h-4 w-4 animate-spin text-muted-foreground" />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={cancelling}
+                    onClick={() => void handleCancelJob()}
+                    className="h-7 px-2.5 text-[11px]"
+                  >
+                    {cancelling ? "Cancelling..." : "Cancel"}
+                  </Button>
+                </div>
               )}
             </div>
 

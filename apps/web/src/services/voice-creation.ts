@@ -47,6 +47,7 @@ export interface StandaloneVoiceDesignJob {
   };
   seeds: number[];
   status: "queued" | "running" | "complete" | "failed";
+  stage?: string | null;
   variations: StandaloneVoiceDesignVariation[];
   auto_drafted?: boolean;
   error?: string | null;
@@ -99,6 +100,15 @@ export async function getStandaloneVoiceDesignJob(
 ): Promise<StandaloneVoiceDesignJob> {
   const res = await apiClient.get<ApiResponse<StandaloneVoiceDesignJob>>(
     `/voice-design/standalone/${jobId}`,
+  );
+  return res.data.data;
+}
+
+export async function cancelStandaloneVoiceDesignJob(
+  jobId: string,
+): Promise<StandaloneVoiceDesignJob> {
+  const res = await apiClient.post<ApiResponse<StandaloneVoiceDesignJob>>(
+    `/voice-design/standalone/${jobId}/cancel`,
   );
   return res.data.data;
 }
