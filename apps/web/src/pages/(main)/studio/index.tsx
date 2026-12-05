@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import useSWR from "swr";
-import { RiArrowLeftLine, RiEqualizerLine, RiFolderOpenLine } from "@remixicon/react";
 import type { Chapter, Project, SegmentAlignment } from "@novelova/shared-types";
 import {
   ResizableHandle,
@@ -19,6 +18,7 @@ import { StudioScriptPane } from "./components/studio-script-pane";
 import { StudioClipInspector } from "./components/studio-clip-inspector";
 import { StudioJoinInspector } from "./components/studio-join-inspector";
 import { StudioQualityReport } from "./components/studio-quality-report";
+import { StudioProjectPicker } from "./components/studio-project-picker";
 import { StudioTimeline } from "./components/studio-timeline";
 import { cn } from "@/lib/utils";
 
@@ -129,56 +129,10 @@ export function StudioPage() {
       ? segments[joinLeftIndex + 1]
       : undefined;
 
-  // Standalone /studio picker view
+  // Standalone /studio project picker view
   if (!projectId) {
     if (loadingProjects) return <GlobalLoading text="Loading Studio...." />;
-    return (
-      <div className="min-h-screen bg-background text-foreground flex flex-col">
-        <header className="h-13 border-b border-border/80 px-4 sm:px-6 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <Link
-              to="/projects"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
-            >
-              <RiArrowLeftLine className="h-4 w-4" />
-              <span>Projects</span>
-            </Link>
-            <span className="text-border">/</span>
-            <span className="text-sm font-semibold flex items-center gap-1.5">
-              <RiEqualizerLine className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              Audio Studio
-            </span>
-          </div>
-        </header>
-
-        <main className="max-w-3xl w-full mx-auto px-6 py-10 space-y-6">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">Open a project in Audio Studio</h1>
-            <p className="text-sm text-muted-foreground mt-1">
-              Inspect audio joins, audition waveforms, manage takes, and rebuild chapter masters.
-            </p>
-          </div>
-
-          <div className="grid gap-3">
-            {projectsList.map((p) => (
-              <Link
-                key={p.id}
-                to={`/studio/${p.id}`}
-                className="rounded-xl border border-border/80 bg-card px-4 py-3.5 hover:border-foreground/30 transition-colors flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-foreground truncate">{p.title}</div>
-                  <div className="text-xs text-muted-foreground mt-0.5">
-                    {p.status_label || p.status}
-                  </div>
-                </div>
-                <RiFolderOpenLine className="h-4 w-4 text-muted-foreground shrink-0" />
-              </Link>
-            ))}
-          </div>
-        </main>
-      </div>
-    );
+    return <StudioProjectPicker projects={projectsList} />;
   }
 
   if (loadingChapter || !chapter || !project) {

@@ -22,7 +22,6 @@ export function LauncherPage() {
 
   const { data: projectsPage } = useSWR("launcher-recent-projects", () => getProjects());
   const recentProjects = (projectsPage?.items || []).slice(0, 3);
-  const firstProject = recentProjects[0];
 
   // Silent keyboard shortcuts: 1, 2, 3... matching LAUNCHER_DESTINATIONS
   useEffect(() => {
@@ -39,16 +38,11 @@ export function LauncherPage() {
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const match = LAUNCHER_DESTINATIONS.find((d) => d.shortcut === e.key);
-      if (!match) return;
-      if (match.id === "studio" && firstProject) {
-        navigate(`/studio/${firstProject.id}`);
-      } else {
-        navigate(match.to);
-      }
+      if (match) navigate(match.to);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navigate, firstProject]);
+  }, [navigate]);
 
   const firstName = user?.name?.split(" ")[0] || "there";
 
@@ -99,13 +93,11 @@ export function LauncherPage() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {LAUNCHER_DESTINATIONS.map((dest) => {
               const Icon = dest.icon;
-              const href =
-                dest.id === "studio" && firstProject ? `/studio/${firstProject.id}` : dest.to;
 
               return (
                 <Link
                   key={dest.id}
-                  to={href}
+                  to={dest.to}
                   className="group relative rounded-2xl border border-white/[0.11] bg-white/[0.045] hover:bg-white/[0.085] hover:border-white/[0.24] backdrop-blur-xl p-6 min-h-[168px] flex flex-col justify-between transition-all duration-200 ease-out hover:-translate-y-0.5 shadow-[0_8px_32px_rgba(0,0,0,0.35)]"
                 >
                   <div className="flex items-center justify-between">
