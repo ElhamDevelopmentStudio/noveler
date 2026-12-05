@@ -81,15 +81,17 @@ async def sync_in_flight_kaggle_jobs():
 
 
 async def sync_in_flight_voice_creation_jobs():
-    """Background sweep: poll R2 receipts for in-flight Voice Design jobs and auto-draft completions."""
+    """Background sweep: poll R2 receipts for in-flight Voice & SFX Studio jobs and auto-draft completions."""
     if _voice_creation_sync_lock.locked():
         return
 
     async with _voice_creation_sync_lock:
         try:
+            from app.services.sfx_creation import StandaloneSfxCreationService
             from app.services.voice_creation import StandaloneVoiceCreationService
 
             await StandaloneVoiceCreationService.sweep_in_flight_jobs()
+            await StandaloneSfxCreationService.sweep_in_flight_jobs()
         except Exception as err:
             logger.warning("[Scheduler] sync_in_flight_voice_creation_jobs failed: %s", err)
 
