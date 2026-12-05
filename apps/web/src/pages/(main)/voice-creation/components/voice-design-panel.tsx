@@ -4,13 +4,11 @@ import {
   RiArrowDownSLine,
   RiCheckLine,
   RiCloseLine,
+  RiEqualizerLine,
   RiFlaskLine,
   RiHistoryLine,
   RiLoader4Line,
   RiMagicLine,
-  RiPauseFill,
-  RiPlayFill,
-  RiEqualizerLine,
   RiSparklingLine,
 } from "@remixicon/react";
 import { toast } from "sonner";
@@ -19,7 +17,6 @@ import { Button } from "@/components/ui/button";
 import { getColabAccounts } from "@/services/colab";
 import {
   cancelStandaloneVoiceDesignJob,
-  fetchStandaloneVariationArrayBuffer,
   generateVoiceDesignPreviewText,
   getStandaloneVoiceDesignJob,
   listStandaloneVoiceDesignJobs,
@@ -29,6 +26,7 @@ import {
   type StandaloneVoiceDesignJob,
   type VoiceDesignModelOption,
 } from "@/services/voice-creation";
+import { VariationWaveform } from "./variation-waveform";
 import { cn } from "@/lib/utils";
 
 interface VoiceDesignPanelProps {
@@ -268,13 +266,6 @@ function suggestVoiceNameFromPrompt(prompt: string): string {
     .join(" ");
 }
 
-function formatDuration(sec?: number | null): string {
-  if (!sec || !Number.isFinite(sec)) return "0:00";
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
-  return `${m}:${s.toString().padStart(2, "0")}`;
-}
-
 function formatRelativeTime(iso?: string | null): string {
   if (!iso) return "";
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -282,38 +273,6 @@ function formatRelativeTime(iso?: string | null): string {
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
   return `${Math.floor(diffSec / 86400)}d ago`;
-}
-
-/** Deterministic tasteful bar heights for a track before its WAV is decoded. */
-function buildPlaceholderBars(seed: number, count = 42): number[] {
-  const bars: number[] = [];
-  let x = (seed || 1337) % 9973;
-  for (let i = 0; i < count; i++) {
-    x = (x * 16807) % 2147483647;
-    const norm = (x % 1000) / 1000;
-    const envelope = Math.sin((i / (count - 1)) * Math.PI);
-    bars.push(Math.max(0.14, Math.min(1, 0.18 + norm * 0.82 * (0.45 + 0.55 * envelope))));
-  }
-  return bars;
-}
-
-function extractWaveformBars(buf: AudioBuffer, count = 42): number[] {
-  const data = buf.getChannelData(0);
-  const blockSize = Math.max(1, Math.floor(data.length / count));
-  const peaks: number[] = [];
-  let maxPeak = 0.001;
-  for (let i = 0; i < count; i++) {
-    let sum = 0;
-    const start = i * blockSize;
-    const end = Math.min(data.length, start + blockSize);
-    for (let j = start; j < end; j++) {
-      const a = Math.abs(data[j]);
-      if (a > sum) sum = a;
-    }
-    peaks.push(sum);
-    if (sum > maxPeak) maxPeak = sum;
-  }
-  return peaks.map((p) => Math.max(0.12, p / maxPeak));
 }
 
 export function VoiceDesignPanel({
@@ -353,21 +312,8 @@ export function VoiceDesignPanel({
   const [cancelling, setCancelling] = useState(false);
   const [job, setJob] = useState<StandaloneVoiceDesignJob | null>(null);
   const [selectedIndices, setSelectedIndices] = useState<number[]>([0]);
+  const [activePlayIdx, setActivePlayIdx] = useState<number | null>(null);
   const hydratedJobRef = useRef(false);
-
-  // Playback & live progress sweep
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const sourceRef = useRef<AudioBufferSourceNode | null>(null);
-  const bufferCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
-  const rafRef = useRef<number | null>(null);
-  const playStartRef = useRef<{ startedAt: number; duration: number }>({
-    startedAt: 0,
-    duration: 1,
-  });
-  const [waveformMap, setWaveformMap] = useState<Record<string, number[]>>({});
-  const [playingIdx, setPlayingIdx] = useState<number | null>(null);
-  const [playProgress, setPlayProgress] = useState(0);
-  const [loadingPlayIdx, setLoadingPlayIdx] = useState<number | null>(null);
 
   // Save state
   const [voiceName, setVoiceName] = useState("");
@@ -396,33 +342,6 @@ export function VoiceDesignPanel({
     setVoiceName(initialDraft.name);
     setGender(initialDraft.gender);
   }, [initialDraft, models]);
-
-  const stopAudio = () => {
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (sourceRef.current) {
-      try {
-        sourceRef.current.stop();
-        sourceRef.current.disconnect();
-      } catch {
-        // ignore
-      }
-      sourceRef.current = null;
-    }
-    setPlayingIdx(null);
-    setPlayProgress(0);
-  };
-
-  useEffect(() => {
-    return () => {
-      stopAudio();
-      if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
-        void audioCtxRef.current.close();
-      }
-    };
-  }, []);
 
   // Persist form inputs so accidental refreshes never lose prompt/settings
   useEffect(() => {
@@ -520,8 +439,7 @@ export function VoiceDesignPanel({
       toast.error("Describe the voice you want to design first.");
       return;
     }
-    stopAudio();
-    bufferCacheRef.current.clear();
+    setActivePlayIdx(null);
     setGenerating(true);
     try {
       const started = await startStandaloneVoiceDesign({
@@ -571,61 +489,6 @@ export function VoiceDesignPanel({
       toast.error(err instanceof Error ? err.message : "Failed to cancel job.");
     } finally {
       setCancelling(false);
-    }
-  };
-
-  const handlePlayVariation = async (idx: number) => {
-    if (!job) return;
-    if (playingIdx === idx) {
-      stopAudio();
-      return;
-    }
-    stopAudio();
-    const cacheKey = `${job.job_id}:${idx}`;
-    try {
-      if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
-        audioCtxRef.current = new AudioContext();
-      }
-      const ctx = audioCtxRef.current;
-      if (ctx.state === "suspended") await ctx.resume();
-
-      let buf = bufferCacheRef.current.get(cacheKey);
-      if (!buf) {
-        setLoadingPlayIdx(idx);
-        const bytes = await fetchStandaloneVariationArrayBuffer(job.job_id, idx);
-        buf = await ctx.decodeAudioData(bytes.slice(0));
-        bufferCacheRef.current.set(cacheKey, buf);
-        setWaveformMap((prev) => ({ ...prev, [cacheKey]: extractWaveformBars(buf!, 42) }));
-        setLoadingPlayIdx(null);
-      }
-
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(ctx.destination);
-      src.onended = () => {
-        if (sourceRef.current === src) {
-          stopAudio();
-        }
-      };
-      sourceRef.current = src;
-      playStartRef.current = { startedAt: ctx.currentTime, duration: Math.max(0.1, buf.duration) };
-      setPlayingIdx(idx);
-      setPlayProgress(0);
-      src.start(0);
-
-      const tick = () => {
-        if (!audioCtxRef.current || sourceRef.current !== src) return;
-        const elapsed = audioCtxRef.current.currentTime - playStartRef.current.startedAt;
-        const pct = Math.max(0, Math.min(1, elapsed / playStartRef.current.duration));
-        setPlayProgress(pct);
-        if (pct < 1) {
-          rafRef.current = window.requestAnimationFrame(tick);
-        }
-      };
-      rafRef.current = window.requestAnimationFrame(tick);
-    } catch (err: unknown) {
-      setLoadingPlayIdx(null);
-      toast.error(err instanceof Error ? err.message : "Failed to play variation.");
     }
   };
 
@@ -830,80 +693,29 @@ export function VoiceDesignPanel({
                 )}
               </div>
 
-              {/* 3 Horizontal Audio Track Rows */}
+              {/* 3 Horizontal WaveSurfer.js Audio Track Rows */}
               {job.variations.length > 0 && (
                 <div className="divide-y divide-border/40 rounded-xl border border-border/50 bg-muted/[0.14] overflow-hidden">
                   {job.variations.map((v) => {
                     const isSelected = selectedIndices.includes(v.index);
-                    const isPlayingThis = playingIdx === v.index;
-                    const isLoadingThis = loadingPlayIdx === v.index;
-                    const cacheKey = `${job.job_id}:${v.index}`;
-                    const bars = waveformMap[cacheKey] || buildPlaceholderBars(v.seed, 42);
 
                     return (
                       <div
-                        key={v.index}
+                        key={`${job.job_id}-${v.index}`}
                         onClick={() => toggleVariationSelected(v.index)}
                         className={cn(
-                          "group flex items-center gap-4 px-4 py-3.5 cursor-pointer transition-colors",
+                          "group flex items-center gap-4 px-4 py-3 cursor-pointer transition-colors",
                           isSelected ? "bg-muted/[0.42]" : "hover:bg-muted/[0.22]",
                         )}
                       >
-                        {/* Transport Button */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handlePlayVariation(v.index);
-                          }}
-                          className={cn(
-                            "h-9 w-9 rounded-full shrink-0 flex items-center justify-center transition-all cursor-pointer",
-                            isPlayingThis
-                              ? "bg-foreground text-background scale-105"
-                              : "bg-muted/80 text-foreground hover:bg-foreground hover:text-background",
-                          )}
-                          aria-label={isPlayingThis ? `Pause ${v.label}` : `Play ${v.label}`}
-                        >
-                          {isLoadingThis ? (
-                            <RiLoader4Line className="h-4 w-4 animate-spin" />
-                          ) : isPlayingThis ? (
-                            <RiPauseFill className="h-4 w-4" />
-                          ) : (
-                            <RiPlayFill className="h-4 w-4 ml-0.5" />
-                          )}
-                        </button>
-
-                        {/* Label */}
-                        <div className="w-20 shrink-0">
-                          <div className="text-xs font-medium text-foreground">{v.label}</div>
-                          <div className="text-[10px] font-mono text-muted-foreground/70">
-                            {formatDuration(v.duration_seconds)}
-                          </div>
-                        </div>
-
-                        {/* Visual Waveform Bar Strip with Live Sweep */}
-                        <div className="flex-1 h-8 flex items-center gap-[3px] min-w-0">
-                          {bars.map((h, barIdx) => {
-                            const barPos = barIdx / Math.max(1, bars.length - 1);
-                            const isLit = isPlayingThis && barPos <= playProgress;
-                            return (
-                              <span
-                                key={barIdx}
-                                style={{ height: `${Math.round(h * 100)}%` }}
-                                className={cn(
-                                  "flex-1 rounded-full transition-colors duration-100",
-                                  isLit
-                                    ? "bg-foreground"
-                                    : isPlayingThis
-                                      ? "bg-foreground/30"
-                                      : isSelected
-                                        ? "bg-foreground/45"
-                                        : "bg-foreground/20 group-hover:bg-foreground/30",
-                                )}
-                              />
-                            );
-                          })}
-                        </div>
+                        <VariationWaveform
+                          jobId={job.job_id}
+                          variationIndex={v.index}
+                          label={v.label}
+                          durationSeconds={v.duration_seconds}
+                          isActive={activePlayIdx === v.index}
+                          onActivate={() => setActivePlayIdx(v.index)}
+                        />
 
                         {/* Subtle Selection Check */}
                         <span
@@ -1254,7 +1066,7 @@ export function VoiceDesignPanel({
                       key={item.job_id}
                       type="button"
                       onClick={() => {
-                        stopAudio();
+                        setActivePlayIdx(null);
                         setJob(item);
                         setSelectedIndices([0]);
                         setVoiceName(suggestVoiceNameFromPrompt(item.prompt));
