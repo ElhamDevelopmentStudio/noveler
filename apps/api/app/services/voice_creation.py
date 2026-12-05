@@ -247,6 +247,26 @@ class StandaloneVoiceCreationService:
             if drafted:
                 changed = True
 
+        # Release the Colab GPU runtime once the job finishes or fails so it never triggers HTTP 412
+        sp = dict(job.sampling_params_json or {})
+        colab_ep = sp.get("_colab_endpoint")
+        if (
+            job.status in ("complete", "failed")
+            and colab_ep
+            and not sp.get("_colab_unassigned")
+            and job.colab_account_id
+        ):
+            account = (
+                await db.execute(
+                    select(ColabAccountModel).where(ColabAccountModel.id == job.colab_account_id)
+                )
+            ).scalar_one_or_none()
+            if account:
+                await ColabWorkerService.unassign_runtime(account, str(colab_ep))
+            sp["_colab_unassigned"] = True
+            job.sampling_params_json = sp
+            changed = True
+
         if changed:
             await db.commit()
             await db.refresh(job)
@@ -415,10 +435,10 @@ class StandaloneVoiceCreationService:
             raise ValidationError(
                 "No active Google Colab accounts found. Connect one in Profile → Google Colab GPU or enable Offline Preview."
             )
-        account = next(
-            (a for a in colab_accounts if a.id == colab_account_id),
-            colab_accounts[0],
-        )
+        if colab_account_id:
+            candidates = [a for a in colab_accounts if a.id == colab_account_id] or colab_accounts[:1]
+        else:
+            candidates = colab_accounts
 
         script_src = build_standalone_voice_design_colab_script(
             job_id=job_id,
@@ -432,19 +452,37 @@ class StandaloneVoiceCreationService:
             r2_secret_key=settings.R2_SECRET_ACCESS_KEY,
             model_id=adapter.info.id,
         )
-        runtime = await ColabWorkerService.provision_gpu_runtime(account=account)
-        endpoint = runtime["endpoint"]
-        try:
-            await ColabWorkerService.upload_and_launch_script(
-                runtime=runtime,
-                script_source=script_src,
-                remote_filename=f"novelova_vd_{job_id[:10]}.py",
-            )
-        except Exception:
-            await ColabWorkerService.unassign_runtime(account, endpoint)
-            raise
 
-        job.colab_account_id = account.id
+        chosen_account: ColabAccountModel | None = None
+        chosen_endpoint: str | None = None
+        last_err: Exception | None = None
+        for acct in candidates:
+            try:
+                runtime = await ColabWorkerService.provision_gpu_runtime(account=acct)
+                endpoint = runtime["endpoint"]
+                try:
+                    await ColabWorkerService.upload_and_launch_script(
+                        runtime=runtime,
+                        script_source=script_src,
+                        remote_filename=f"novelova_vd_{job_id[:10]}.py",
+                    )
+                except Exception:
+                    await ColabWorkerService.unassign_runtime(acct, endpoint)
+                    raise
+                chosen_account = acct
+                chosen_endpoint = endpoint
+                break
+            except Exception as exc:
+                last_err = exc
+                logger.warning(
+                    "Voice Design Colab dispatch failed on account '%s': %s", acct.label, exc
+                )
+
+        if not chosen_account or not chosen_endpoint:
+            raise last_err or ValidationError("Failed to provision a Google Colab GPU runtime.")
+
+        job.colab_account_id = chosen_account.id
+        job.sampling_params_json = {**sampling, "_colab_endpoint": chosen_endpoint}
         db.add(job)
         await db.commit()
         await db.refresh(job)
