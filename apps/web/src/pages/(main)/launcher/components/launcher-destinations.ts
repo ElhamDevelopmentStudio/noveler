@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import {
   RiBookOpenLine,
   RiEqualizerLine,
+  RiFileTextLine,
   RiMicLine,
   RiSoundModuleLine,
   RiSparklingLine,
@@ -60,5 +61,13 @@ export const LAUNCHER_DESTINATIONS: LauncherDestination[] = [
     to: "/sound-effects",
     shortcut: "5",
     icon: RiSoundModuleLine,
+  },
+  {
+    id: "speech-to-text",
+    title: "Speech to Text",
+    subtitle: "Transcribe, diarize & export captions",
+    to: "/speech-to-text",
+    shortcut: "6",
+    icon: RiFileTextLine,
   },
 ];
