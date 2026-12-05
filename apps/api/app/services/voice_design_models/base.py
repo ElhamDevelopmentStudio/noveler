@@ -45,6 +45,7 @@ def render_t4_colab_script(
     r2_access_key: str | None,
     r2_secret_key: str | None,
     hf_token: str | None = None,
+    no_deps_packages: list[str] | None = None,
 ) -> str:
     """Render a self-contained, T4-16GB-safe Google Colab GPU worker script.
 
@@ -68,6 +69,7 @@ def render_t4_colab_script(
         }
     )
     pip_list_literal = json.dumps(pip_packages)
+    no_deps_literal = json.dumps(no_deps_packages or [])
 
     load_block = "\n".join(
         f"    {line}" if line.strip() else "" for line in load_model_code.strip().splitlines()
@@ -150,8 +152,34 @@ try:
             text=True,
         )
         if res.returncode != 0:
-            err_tail = (res.stderr or res.stdout or "").strip().splitlines()[-4:]
-            raise RuntimeError(f"pip install failed: {{' | '.join(err_tail)}}")
+            err_text = (res.stderr or res.stdout or "").strip()
+            if "torch==" in err_text or "torchaudio==" in err_text:
+                subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "-q", "transformers", "accelerate", "einops", "safetensors", "huggingface_hub", "scipy"],
+                    check=False,
+                )
+                res2 = subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "-q", "--no-deps"] + extra_pkgs,
+                    capture_output=True,
+                    text=True,
+                )
+                if res2.returncode != 0:
+                    err_tail = (res2.stderr or res2.stdout or "").strip().splitlines()[-4:]
+                    raise RuntimeError(f"pip install (--no-deps fallback) failed: {{' | '.join(err_tail)}}")
+            else:
+                err_tail = err_text.splitlines()[-4:]
+                raise RuntimeError(f"pip install failed: {{' | '.join(err_tail)}}")
+
+    no_deps_pkgs = {no_deps_literal}
+    if no_deps_pkgs:
+        res_nd = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-q", "--no-deps"] + no_deps_pkgs,
+            capture_output=True,
+            text=True,
+        )
+        if res_nd.returncode != 0:
+            err_tail = (res_nd.stderr or res_nd.stdout or "").strip().splitlines()[-4:]
+            raise RuntimeError(f"pip install (--no-deps) failed: {{' | '.join(err_tail)}}")
 
     import torch
 
