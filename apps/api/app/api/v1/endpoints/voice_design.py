@@ -112,6 +112,17 @@ async def get_standalone_voice_design_job(
     return ApiResponse(data=data, message="Voice Design job retrieved")
 
 
+@router.post("/voice-design/standalone/{job_id}/cancel")
+async def cancel_standalone_voice_design_job(
+    job_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Cancel an in-flight Voice Design job and release its Colab GPU runtime immediately."""
+    data = await StandaloneVoiceCreationService.cancel_job(job_id, current_user.id, db)
+    return ApiResponse(data=data, message="Voice Design job cancelled")
+
+
 @router.get("/voice-design/standalone/{job_id}/audio/{variation_index}")
 async def get_standalone_voice_design_audio(
     job_id: str,

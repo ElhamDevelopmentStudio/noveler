@@ -44,6 +44,8 @@ class VoiceCreationJobModel(Base):
     )
 
     def to_payload(self) -> dict[str, Any]:
+        raw_sp = self.sampling_params_json or {}
+        public_sp = {k: v for k, v in raw_sp.items() if not str(k).startswith("_")}
         return {
             "job_id": self.id,
             "user_id": self.user_id,
@@ -53,9 +55,10 @@ class VoiceCreationJobModel(Base):
             "prompt": self.prompt,
             "preview_text": self.preview_text,
             "generate_preview_text": self.generate_preview_text,
-            "sampling_params": self.sampling_params_json or {},
+            "sampling_params": public_sp,
             "seeds": self.seeds_json or [],
             "status": self.status,
+            "stage": raw_sp.get("_stage"),
             "variations": self.variations_json or [],
             "auto_drafted": self.auto_drafted,
             "colab_account_id": self.colab_account_id,

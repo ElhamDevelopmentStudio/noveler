@@ -44,18 +44,22 @@ def render_t4_colab_script(
     r2_bucket: str | None,
     r2_access_key: str | None,
     r2_secret_key: str | None,
+    hf_token: str | None = None,
 ) -> str:
     """Render a self-contained, T4-16GB-safe Google Colab GPU worker script.
 
-    Enforces:
+    Hardened against real-world Colab failures:
     - Turing sm_75 safe dtype (`torch.float16` on T4; `torch.bfloat16` on Ampere+ L4/A100)
-    - Sequential 3-seed variation loop with `torch.cuda.empty_cache()` between seeds
-    - Peak normalization (0.89), PCM_16 WAV export, and incremental R2 receipt updates
+    - Live stage reporting in R2 `receipt.json` (installing -> loading -> generating 1/3..3/3)
+    - Per-seed isolation: if 1 variation fails (OOM/transient), remaining takes are preserved
+    - NaN/Inf & empty-audio guard before peak normalization and PCM_16 WAV export
+    - Optional HuggingFace token injection for gated/rate-limited HF Hub downloads
     """
     cfg_json = json.dumps(
         {
             "job_id": job_id,
             "model_id": model_info.id,
+            "model_name": model_info.name,
             "hf_repo": model_info.hf_repo,
             "prompt": prompt,
             "preview_text": preview_text,
@@ -65,12 +69,11 @@ def render_t4_colab_script(
     )
     pip_list_literal = json.dumps(pip_packages)
 
-    # Indent model-specific blocks cleanly for try / for scopes
     load_block = "\n".join(
         f"    {line}" if line.strip() else "" for line in load_model_code.strip().splitlines()
     )
     gen_block = "\n".join(
-        f"        {line}" if line.strip() else ""
+        f"            {line}" if line.strip() else ""
         for line in generate_variation_code.strip().splitlines()
     )
 
@@ -82,6 +85,7 @@ import gc
 import inspect
 import io
 import json
+import os
 import subprocess
 import sys
 import time
@@ -90,17 +94,22 @@ from datetime import datetime, timezone
 CFG = json.loads({cfg_json!r})
 JOB_ID = CFG["job_id"]
 MODEL_ID = CFG["hf_repo"]
+MODEL_NAME = CFG["model_name"]
 R2_ENDPOINT = "{r2_endpoint or ''}"
 R2_BUCKET = "{r2_bucket or 'novelova'}"
 R2_ACCESS_KEY = "{r2_access_key or ''}"
 R2_SECRET_KEY = "{r2_secret_key or ''}"
+HF_TOKEN = "{hf_token or ''}"
 
-subprocess.check_call([sys.executable, "-m", "pip", "install", "-q"] + {pip_list_literal})
+if HF_TOKEN:
+    os.environ["HF_TOKEN"] = HF_TOKEN
+    os.environ["HUGGING_FACE_HUB_TOKEN"] = HF_TOKEN
+
+subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "boto3", "soundfile"])
 
 import boto3
 import numpy as np
 import soundfile as sf
-import torch
 
 s3 = boto3.client(
     "s3",
@@ -110,12 +119,13 @@ s3 = boto3.client(
     region_name="auto",
 )
 
-def write_receipt(status, variations, error=None):
+def write_receipt(status, variations, error=None, stage=None):
     payload = {{
         "job_id": JOB_ID,
         "model_id": CFG["model_id"],
         "hf_repo": MODEL_ID,
         "status": status,
+        "stage": stage,
         "variations": variations,
         "error": error,
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -128,56 +138,84 @@ def write_receipt(status, variations, error=None):
     )
 
 variations = []
-write_receipt("running", variations)
+seed_errors = []
+write_receipt("running", variations, stage=f"Installing {{MODEL_NAME}} dependencies...")
 
 try:
+    extra_pkgs = [p for p in {pip_list_literal} if p not in ("boto3", "soundfile")]
+    if extra_pkgs:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q"] + extra_pkgs)
+
+    import torch
+
     is_ampere_plus = torch.cuda.is_available() and torch.cuda.get_device_capability(0)[0] >= 8
     dtype = torch.bfloat16 if is_ampere_plus else torch.float16
     sp = CFG["sampling_params"]
 
+    write_receipt("running", variations, stage=f"Loading {{MODEL_NAME}} on GPU...")
 {load_block}
 
+    total_seeds = len(CFG["seeds"])
     for idx, seed in enumerate(CFG["seeds"]):
+        write_receipt("running", variations, stage=f"Generating Voice {{idx + 1}} of {{total_seeds}}...")
         t0 = time.time()
-        torch.manual_seed(int(seed))
-        if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(int(seed))
-        np.random.seed(int(seed) % (2**32 - 1))
+        try:
+            torch.manual_seed(int(seed))
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(int(seed))
+            np.random.seed(int(seed) % (2**32 - 1))
 
 {gen_block}
 
-        audio_np = np.asarray(audio_np, dtype=np.float32).squeeze()
-        if audio_np.ndim > 1:
-            audio_np = audio_np[0]
-        peak = float(np.max(np.abs(audio_np))) if audio_np.size > 0 else 0.0
-        if peak > 1e-6:
+            audio_np = np.asarray(audio_np, dtype=np.float32).squeeze()
+            if audio_np.ndim > 1:
+                audio_np = audio_np[0]
+            audio_np = np.nan_to_num(audio_np, nan=0.0, posinf=0.0, neginf=0.0)
+            if audio_np.size < 400:
+                raise RuntimeError("Model produced empty or truncated audio output.")
+            peak = float(np.max(np.abs(audio_np)))
+            if peak <= 1e-6:
+                raise RuntimeError("Model produced silent audio output.")
             audio_np = audio_np * (0.89 / peak)
-        buf = io.BytesIO()
-        sf.write(buf, audio_np, int(sr), format="WAV", subtype="PCM_16")
-        wav_bytes = buf.getvalue()
-        dur_sec = round(len(audio_np) / float(sr), 2) if sr else 0.0
 
-        r2_key = f"voices/studio_jobs/{{JOB_ID}}/var_{{idx}}.wav"
-        s3.put_object(Bucket=R2_BUCKET, Key=r2_key, Body=wav_bytes, ContentType="audio/wav")
-        variations.append({{
-            "index": idx,
-            "label": f"Voice {{idx + 1}}",
-            "seed": int(seed),
-            "storage_key": r2_key,
-            "duration_seconds": dur_sec,
-            "sample_rate": int(sr),
-            "gen_seconds": round(time.time() - t0, 2),
-        }})
-        write_receipt("running", variations)
+            buf = io.BytesIO()
+            sf.write(buf, audio_np, int(sr), format="WAV", subtype="PCM_16")
+            wav_bytes = buf.getvalue()
+            dur_sec = round(len(audio_np) / float(sr), 2) if sr else 0.0
 
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        gc.collect()
+            r2_key = f"voices/studio_jobs/{{JOB_ID}}/var_{{idx}}.wav"
+            s3.put_object(Bucket=R2_BUCKET, Key=r2_key, Body=wav_bytes, ContentType="audio/wav")
+            variations.append({{
+                "index": idx,
+                "label": f"Voice {{idx + 1}}",
+                "seed": int(seed),
+                "storage_key": r2_key,
+                "duration_seconds": dur_sec,
+                "sample_rate": int(sr),
+                "gen_seconds": round(time.time() - t0, 2),
+            }})
+            write_receipt("running", variations, stage=f"Uploaded Voice {{idx + 1}} of {{total_seeds}}")
+        except Exception as seed_exc:
+            seed_errors.append(f"Voice {{idx + 1}}: {{seed_exc}}")
+            print(f"[WARN] Variation {{idx + 1}} failed: {{seed_exc}}")
+        finally:
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            gc.collect()
 
-    write_receipt("complete", variations)
-    print(f"Done! Uploaded {{len(variations)}} variations for {{JOB_ID}} using {{MODEL_ID}}")
+    if variations:
+        warn_msg = "; ".join(seed_errors) if seed_errors else None
+        write_receipt("complete", variations, error=warn_msg, stage="Complete")
+        print(f"Done! Uploaded {{len(variations)}}/{{total_seeds}} variations for {{JOB_ID}} using {{MODEL_ID}}")
+    else:
+        err_summary = "; ".join(seed_errors) or "All 3 variations failed to synthesize."
+        write_receipt("failed", variations, error=err_summary, stage="Failed")
+        raise RuntimeError(err_summary)
 except Exception as exc:
-    write_receipt("failed", variations, error=str(exc))
+    if not variations:
+        write_receipt("failed", variations, error=str(exc), stage="Failed")
+    else:
+        write_receipt("complete", variations, error=str(exc), stage="Complete (partial)")
     raise
 '''
 

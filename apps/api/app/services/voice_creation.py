@@ -21,6 +21,7 @@ import tempfile
 import uuid
 import wave
 from array import array
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -213,6 +214,7 @@ class StandaloneVoiceCreationService:
 
                     new_status = receipt.get("status", job.status)
                     new_error = receipt.get("error")
+                    new_stage = receipt.get("stage")
                     incoming_vars = receipt.get("variations") or []
 
                     # Merge any existing draft_voice_id onto incoming variations
@@ -228,9 +230,16 @@ class StandaloneVoiceCreationService:
                             merged["draft_voice_id"] = prev["draft_voice_id"]
                         merged_vars.append(merged)
 
+                    sp_cur = dict(job.sampling_params_json or {})
+                    stage_changed = bool(new_stage and sp_cur.get("_stage") != new_stage)
+                    if stage_changed:
+                        sp_cur["_stage"] = new_stage
+                        job.sampling_params_json = sp_cur
+
                     if (
                         new_status != job.status
                         or new_error != job.error_message
+                        or stage_changed
                         or len(merged_vars) != len(job.variations_json or [])
                     ):
                         job.status = new_status
@@ -241,8 +250,29 @@ class StandaloneVoiceCreationService:
                     # Receipt not yet written by Colab worker
                     pass
 
-        # Unequivocally auto-draft every completed variation so nothing is ever lost
-        if job.status == "complete" and not job.auto_drafted and (job.variations_json or []):
+            # Stale-job watchdog: if Colab VM was preempted or crashed before writing receipt
+            ref_time = job.updated_at or job.created_at
+            if ref_time is not None:
+                if ref_time.tzinfo is None:
+                    ref_time = ref_time.replace(tzinfo=UTC)
+                if job.status in ("running", "queued") and (
+                    datetime.now(UTC) - ref_time > timedelta(minutes=15)
+                ):
+                    job.status = "failed"
+                    job.error_message = (
+                        "Colab runtime timed out or was preempted before finishing. Please retry."
+                    )
+                    sp_timeout = dict(job.sampling_params_json or {})
+                    sp_timeout["_stage"] = "Timed out"
+                    job.sampling_params_json = sp_timeout
+                    changed = True
+
+        # Unequivocally auto-draft every completed (or partially ready) variation so nothing is ever lost
+        if (
+            job.status in ("complete", "failed")
+            and not job.auto_drafted
+            and (job.variations_json or [])
+        ):
             drafted = await cls._ensure_variations_auto_drafted(job, db)
             if drafted:
                 changed = True
@@ -535,6 +565,37 @@ class StandaloneVoiceCreationService:
     ) -> dict[str, Any]:
         job = await cls._get_job_row(job_id, user_id, db)
         await cls._sync_job_from_r2_and_auto_draft(job, db)
+        return job.to_payload()
+
+    @classmethod
+    async def cancel_job(
+        cls,
+        job_id: str,
+        user_id: str,
+        db: AsyncSession,
+    ) -> dict[str, Any]:
+        """Cancel a running Voice Design job and immediately release its Colab GPU runtime."""
+        job = await cls._get_job_row(job_id, user_id, db)
+        if job.status in ("running", "queued"):
+            job.status = "failed"
+            job.error_message = "Cancelled by user."
+            sp = dict(job.sampling_params_json or {})
+            sp["_stage"] = "Cancelled"
+            colab_ep = sp.get("_colab_endpoint")
+            if colab_ep and not sp.get("_colab_unassigned") and job.colab_account_id:
+                account = (
+                    await db.execute(
+                        select(ColabAccountModel).where(ColabAccountModel.id == job.colab_account_id)
+                    )
+                ).scalar_one_or_none()
+                if account:
+                    await ColabWorkerService.unassign_runtime(account, str(colab_ep))
+                sp["_colab_unassigned"] = True
+            job.sampling_params_json = sp
+            if job.variations_json and not job.auto_drafted:
+                await cls._ensure_variations_auto_drafted(job, db)
+            await db.commit()
+            await db.refresh(job)
         return job.to_payload()
 
     @classmethod

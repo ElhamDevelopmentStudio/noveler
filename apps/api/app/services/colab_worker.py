@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -18,6 +19,20 @@ from novelova_core.exceptions import ValidationError
 from novelova_core.logging import setup_logger
 
 logger = setup_logger("novelova.colab_worker")
+
+
+def _clean_colab_error_body(raw_text: str) -> str:
+    """Extract a readable summary from Google HTML/JSON error pages instead of dumping raw HTML."""
+    text = (raw_text or "").strip()
+    if not text:
+        return "Empty error response"
+    if "<html" in text.lower() or "<!doctype" in text.lower():
+        m = re.search(r"<title[^>]*>(.*?)</title>", text, flags=re.IGNORECASE | re.DOTALL)
+        if m:
+            return re.sub(r"\s+", " ", m.group(1)).strip()
+        stripped = re.sub(r"<[^>]+>", " ", text)
+        return re.sub(r"\s+", " ", stripped).strip()[:180]
+    return text[:220]
 
 
 class ColabWorkerService:
@@ -81,9 +96,14 @@ class ColabWorkerService:
                         )
                         await asyncio.sleep(3.0 * attempt)
                         continue
+                    if get_resp.status_code in (401, 403):
+                        raise ValidationError(
+                            f"Google Colab authentication expired for '{account.label}' (HTTP {get_resp.status_code}). "
+                            "Reconnect this account in Profile → Google Colab GPU."
+                        )
                     if get_resp.status_code != 200:
                         raise ValidationError(
-                            f"Colab assign GET failed ({get_resp.status_code}): {get_resp.text[:200]}"
+                            f"Colab assign GET failed ({get_resp.status_code}): {_clean_colab_error_body(get_resp.text)}"
                         )
                     get_data = json.loads(strip_colab_xssi_prefix(get_resp.text))
                     xsrf_token = get_data.get("token")
@@ -129,9 +149,14 @@ class ColabWorkerService:
                         )
                         await asyncio.sleep(3.0 * attempt)
                         continue
+                    if post_resp.status_code in (401, 403):
+                        raise ValidationError(
+                            f"Google Colab authentication expired for '{account.label}' (HTTP {post_resp.status_code}). "
+                            "Reconnect this account in Profile → Google Colab GPU."
+                        )
                     if post_resp.status_code != 200:
                         raise ValidationError(
-                            f"Colab assign POST failed ({post_resp.status_code}): {post_resp.text[:250]}"
+                            f"Colab assign POST failed ({post_resp.status_code}): {_clean_colab_error_body(post_resp.text)}"
                         )
                     assign_data = json.loads(strip_colab_xssi_prefix(post_resp.text))
                     break
