@@ -6,10 +6,22 @@ import type {
   VoiceListResponse,
 } from "@novelova/shared-types";
 
-export async function getVoices(projectId?: string): Promise<Voice[]> {
-  const url = projectId ? `/voices?project_id=${encodeURIComponent(projectId)}` : "/voices";
+export async function getVoices(
+  projectId?: string,
+  status: "bank" | "draft" | "all" = "bank",
+): Promise<Voice[]> {
+  const params = new URLSearchParams();
+  if (projectId) params.set("project_id", projectId);
+  if (status && status !== "bank") params.set("status", status);
+  const qs = params.toString();
+  const url = qs ? `/voices?${qs}` : "/voices";
   const response = await apiClient.get<ApiResponse<VoiceListResponse>>(url);
   return response.data.data.voices;
+}
+
+export async function publishVoiceDraft(voiceId: string): Promise<Voice> {
+  const response = await apiClient.post<ApiResponse<Voice>>(`/voices/${voiceId}/publish`);
+  return response.data.data;
 }
 
 export async function getVoice(voiceId: string): Promise<Voice> {

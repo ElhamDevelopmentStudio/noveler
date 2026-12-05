@@ -1186,6 +1186,9 @@ export interface Voice {
   description?: string | null;
   duration_seconds?: number | null;
   default_seed?: number | null;
+  status?: "bank" | "draft";
+  source_type?: "upload" | "clone" | "design";
+  design_settings_json?: Record<string, unknown> | null;
   is_default?: boolean;
   default_for_gender?: "male" | "female" | null;
   created_at: string;
