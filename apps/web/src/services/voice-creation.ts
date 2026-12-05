@@ -24,6 +24,7 @@ export interface StandaloneVoiceDesignVariation {
   duration_seconds?: number | null;
   sample_rate?: number | null;
   gen_seconds?: number | null;
+  draft_voice_id?: string | null;
 }
 
 export interface StandaloneVoiceDesignJob {
@@ -47,8 +48,10 @@ export interface StandaloneVoiceDesignJob {
   seeds: number[];
   status: "queued" | "running" | "complete" | "failed";
   variations: StandaloneVoiceDesignVariation[];
+  auto_drafted?: boolean;
   error?: string | null;
   created_at: string;
+  updated_at?: string | null;
 }
 
 export async function listVoiceDesignModels(): Promise<VoiceDesignModelOption[]> {
@@ -80,6 +83,15 @@ export async function startStandaloneVoiceDesign(payload: {
     payload,
   );
   return res.data.data;
+}
+
+export async function listStandaloneVoiceDesignJobs(
+  limit = 15,
+): Promise<StandaloneVoiceDesignJob[]> {
+  const res = await apiClient.get<
+    ApiResponse<{ jobs: StandaloneVoiceDesignJob[]; total: number }>
+  >(`/voice-design/standalone/jobs`, { params: { limit } });
+  return res.data.data.jobs;
 }
 
 export async function getStandaloneVoiceDesignJob(

@@ -18,6 +18,7 @@ import {
   fetchStandaloneVariationArrayBuffer,
   generateVoiceDesignPreviewText,
   getStandaloneVoiceDesignJob,
+  listStandaloneVoiceDesignJobs,
   listVoiceDesignModels,
   saveStandaloneVoiceDesignVariations,
   startStandaloneVoiceDesign,
@@ -29,6 +30,28 @@ import { cn } from "@/lib/utils";
 interface VoiceDesignPanelProps {
   initialDraft?: Voice | null;
   onVoicesSaved: (voices: Voice[], destination: "bank" | "draft") => void;
+  onDraftsChanged?: () => void;
+}
+
+const ACTIVE_JOB_STORAGE_KEY = "novelova:voice-design:active-job-id";
+const FORM_CACHE_STORAGE_KEY = "novelova:voice-design:form-cache";
+
+interface CachedFormState {
+  modelId?: string;
+  prompt?: string;
+  previewText?: string;
+  generatePreviewText?: boolean;
+  guidanceScale?: number;
+}
+
+function readCachedForm(): CachedFormState {
+  try {
+    const raw = window.localStorage.getItem(FORM_CACHE_STORAGE_KEY);
+    if (raw) return JSON.parse(raw) as CachedFormState;
+  } catch {
+    // ignore
+  }
+  return {};
 }
 
 const PROMPT_PRESETS = [
@@ -89,6 +112,76 @@ const FALLBACK_MODELS: VoiceDesignModelOption[] = [
     inline_tags: ["[laughter]", "[sigh]", "[chuckle]", "[cough]"],
     is_default: false,
   },
+  {
+    id: "maya1",
+    name: "Maya1",
+    hf_repo: "maya-research/maya1",
+    tagline: "3B character acting · 20+ inline tags",
+    sample_rate: 24000,
+    vram_gb: "~8 GB",
+    languages: "English",
+    license: "Apache 2.0",
+    guidance_kind: "sampling",
+    guidance_label: "Llama Sampling Focus",
+    inline_tags: ["<laugh>", "<whisper>", "<sigh>", "<gasp>", "<cry>", "<chuckle>"],
+    is_default: false,
+  },
+  {
+    id: "parler-tts-large",
+    name: "Parler-TTS Large v1",
+    hf_repo: "parler-tts/parler-tts-large-v1",
+    tagline: "44.1 kHz · Studio acoustic control",
+    sample_rate: 44100,
+    vram_gb: "~9 GB",
+    languages: "English",
+    license: "Apache 2.0",
+    guidance_kind: "sampling",
+    guidance_label: "Decoder Sampling Focus",
+    inline_tags: [],
+    is_default: false,
+  },
+  {
+    id: "moss-voicegenerator",
+    name: "MOSS-VoiceGenerator",
+    hf_repo: "OpenMOSS-Team/MOSS-VoiceGenerator",
+    tagline: "Free-form timbre · T4 staged offload",
+    sample_rate: 24000,
+    vram_gb: "~8 GB (offload)",
+    languages: "EN, ZH & multi",
+    license: "Apache 2.0",
+    guidance_kind: "sampling",
+    guidance_label: "Audio Token Focus",
+    inline_tags: [],
+    is_default: false,
+  },
+  {
+    id: "spark-tts-0.5b",
+    name: "Spark-TTS 0.5B",
+    hf_repo: "SparkAudio/Spark-TTS-0.5B",
+    tagline: "Ultra-fast ~4 GB · CoT attributes",
+    sample_rate: 16000,
+    vram_gb: "~4 GB",
+    languages: "EN & ZH",
+    license: "Apache 2.0",
+    guidance_kind: "sampling",
+    guidance_label: "CoT Sampling Focus",
+    inline_tags: [],
+    is_default: false,
+  },
+  {
+    id: "voicesculptor-vd",
+    name: "VoiceSculptor-VD",
+    hf_repo: "ASLP-lab/VoiceSculptor-VD",
+    tagline: "3B InstructTTS leader · EN & ZH",
+    sample_rate: 16000,
+    vram_gb: "~9 GB (offload)",
+    languages: "EN & ZH",
+    license: "Apache 2.0",
+    guidance_kind: "sampling",
+    guidance_label: "LLaSA Sampling Focus",
+    inline_tags: [],
+    is_default: false,
+  },
 ];
 
 function computeLiveGuidanceReadout(modelId: string, guidance: number): string[] {
@@ -104,6 +197,24 @@ function computeLiveGuidanceReadout(modelId: string, guidance: number): string[]
     const steps =
       g <= 0.5 ? Math.round(24 + 8 * (g / 0.5)) : Math.round(32 + 8 * ((g - 0.5) / 0.5));
     return [`cfg ${cfg.toFixed(2)}`, `${steps} steps`, "24 kHz"];
+  }
+  if (modelId === "maya1") {
+    const temp = g <= 0.5 ? 0.95 + (0.65 - 0.95) * (g / 0.5) : 0.65 + (0.4 - 0.65) * ((g - 0.5) / 0.5);
+    const topP = g <= 0.5 ? 0.95 + (0.9 - 0.95) * (g / 0.5) : 0.9 + (0.8 - 0.9) * ((g - 0.5) / 0.5);
+    const topK = g <= 0.5 ? Math.round(50 - 10 * (g / 0.5)) : Math.round(40 - 15 * ((g - 0.5) / 0.5));
+    return [`temp ${temp.toFixed(2)}`, `top_p ${topP.toFixed(2)}`, `top_k ${topK}`];
+  }
+  if (modelId === "moss-voicegenerator") {
+    const temp = g <= 0.5 ? 1.6 + (1.2 - 1.6) * (g / 0.5) : 1.2 + (0.8 - 1.2) * ((g - 0.5) / 0.5);
+    const topP = g <= 0.5 ? 0.85 + (0.7 - 0.85) * (g / 0.5) : 0.7 + (0.55 - 0.7) * ((g - 0.5) / 0.5);
+    const topK = g <= 0.5 ? Math.round(60 - 10 * (g / 0.5)) : Math.round(50 - 20 * ((g - 0.5) / 0.5));
+    return [`temp ${temp.toFixed(2)}`, `top_p ${topP.toFixed(2)}`, `top_k ${topK}`];
+  }
+  if (modelId === "parler-tts-large") {
+    const temp = g <= 0.5 ? 1.1 + (0.85 - 1.1) * (g / 0.5) : 0.85 + (0.6 - 0.85) * ((g - 0.5) / 0.5);
+    const topP = g <= 0.5 ? 0.95 + (0.9 - 0.95) * (g / 0.5) : 0.9 + (0.8 - 0.9) * ((g - 0.5) / 0.5);
+    const topK = g <= 0.5 ? Math.round(50 - 10 * (g / 0.5)) : Math.round(40 - 15 * ((g - 0.5) / 0.5));
+    return [`temp ${temp.toFixed(2)}`, `top_p ${topP.toFixed(2)}`, `top_k ${topK}`];
   }
   if (g <= 0.5) {
     const t = g / 0.5;
@@ -121,19 +232,30 @@ function computeLiveGuidanceReadout(modelId: string, guidance: number): string[]
   ];
 }
 
-export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPanelProps) {
+export function VoiceDesignPanel({
+  initialDraft,
+  onVoicesSaved,
+  onDraftsChanged,
+}: VoiceDesignPanelProps) {
+  const cachedForm = useMemo(() => readCachedForm(), []);
   const { data: colabAccounts = [] } = useSWR("voice-creation-colab-accounts", getColabAccounts);
   const { data: fetchedModels } = useSWR("voice-design-models", listVoiceDesignModels);
+  const { data: recentJobs = [], mutate: mutateRecentJobs } = useSWR(
+    "voice-design-standalone-jobs",
+    () => listStandaloneVoiceDesignJobs(10),
+  );
   const models = fetchedModels && fetchedModels.length > 0 ? fetchedModels : FALLBACK_MODELS;
 
-  const [modelId, setModelId] = useState("qwen3-voicedesign");
-  const [prompt, setPrompt] = useState("");
-  const [previewText, setPreviewText] = useState("");
+  const [modelId, setModelId] = useState(cachedForm.modelId || "qwen3-voicedesign");
+  const [prompt, setPrompt] = useState(cachedForm.prompt || "");
+  const [previewText, setPreviewText] = useState(cachedForm.previewText || "");
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Advanced Settings (Right Panel)
-  const [generatePreviewText, setGeneratePreviewText] = useState(true);
-  const [guidanceScale, setGuidanceScale] = useState(0.5);
+  const [generatePreviewText, setGeneratePreviewText] = useState(
+    cachedForm.generatePreviewText ?? true,
+  );
+  const [guidanceScale, setGuidanceScale] = useState(cachedForm.guidanceScale ?? 0.5);
   const [colabAccountId, setColabAccountId] = useState("");
   const [allowDevOffline, setAllowDevOffline] = useState(false);
 
@@ -142,6 +264,7 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
   const [generating, setGenerating] = useState(false);
   const [job, setJob] = useState<StandaloneVoiceDesignJob | null>(null);
   const [selectedIndices, setSelectedIndices] = useState<number[]>([0]);
+  const hydratedJobRef = useRef(false);
 
   // Playback refs
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -200,6 +323,49 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
     };
   }, []);
 
+  // Persist form inputs to localStorage so accidental refreshes never lose your prompt/settings
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        FORM_CACHE_STORAGE_KEY,
+        JSON.stringify({
+          modelId,
+          prompt,
+          previewText,
+          generatePreviewText,
+          guidanceScale,
+        }),
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [modelId, prompt, previewText, generatePreviewText, guidanceScale]);
+
+  // Restore active or running job from DB on page mount/refresh
+  useEffect(() => {
+    if (hydratedJobRef.current || recentJobs.length === 0) return;
+    hydratedJobRef.current = true;
+    let savedJobId: string | null = null;
+    try {
+      savedJobId = window.localStorage.getItem(ACTIVE_JOB_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    const target =
+      recentJobs.find((j) => j.status === "running" || j.status === "queued") ||
+      (savedJobId ? recentJobs.find((j) => j.job_id === savedJobId) : null) ||
+      recentJobs[0];
+    if (target) {
+      setJob(target);
+      if (!voiceName && target.prompt) {
+        setVoiceName(target.prompt.trim().split(/[,.]/)[0].slice(0, 40));
+      }
+      if (target.auto_drafted) {
+        onDraftsChanged?.();
+      }
+    }
+  }, [recentJobs, voiceName, onDraftsChanged]);
+
   // Poll Colab VoiceDesign job every 4s until complete/failed
   useEffect(() => {
     if (!job || (job.status !== "running" && job.status !== "queued")) return;
@@ -209,8 +375,11 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
         setJob(fresh);
         if (fresh.status === "complete") {
           setSelectedIndices([0]);
-          toast.success("3 voice variations ready to audition!");
+          void mutateRecentJobs();
+          onDraftsChanged?.();
+          toast.success("3 voice variations ready & auto-saved to Studio Drafts!");
         } else if (fresh.status === "failed") {
+          void mutateRecentJobs();
           toast.error(fresh.error || "Voice Design job failed on Colab.");
         }
       } catch {
@@ -218,7 +387,7 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
       }
     }, 4000);
     return () => window.clearInterval(timer);
-  }, [job]);
+  }, [job, mutateRecentJobs, onDraftsChanged]);
 
   const activeModel = useMemo(
     () => models.find((m) => m.id === modelId) || models[0],
@@ -261,6 +430,15 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
         allow_dev_offline: allowDevOffline,
       });
       setJob(started);
+      try {
+        window.localStorage.setItem(ACTIVE_JOB_STORAGE_KEY, started.job_id);
+      } catch {
+        // ignore
+      }
+      void mutateRecentJobs();
+      if (started.auto_drafted) {
+        onDraftsChanged?.();
+      }
       setPreviewText(started.preview_text);
       setSelectedIndices([0]);
       if (!voiceName) {
@@ -268,8 +446,8 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
       }
       toast.success(
         started.status === "complete"
-          ? "3 offline preview variations ready!"
-          : `${activeModel.name} dispatched to Colab (generating 3 variations)...`,
+          ? "3 variations ready & auto-saved to Studio Drafts!"
+          : `${activeModel.name} dispatched to Colab (will auto-save to Studio Drafts when done)...`,
       );
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to start Voice Design.");
@@ -488,17 +666,29 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
           <div className="rounded-2xl border border-border/80 bg-card p-6 space-y-5">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="text-sm font-medium text-foreground">Generated Variations</div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-medium text-foreground">Generated Variations</span>
+                  {job.model_name && (
+                    <span className="text-[11px] font-mono text-muted-foreground">
+                      · {job.model_name}
+                    </span>
+                  )}
+                  {job.auto_drafted && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full border border-border/70 bg-muted/40 text-muted-foreground">
+                      Auto-saved to Drafts
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-muted-foreground">
                   {job.status === "complete"
-                    ? "Audition each take and select 1, 2, or all 3 to save."
+                    ? "All 3 takes are safely saved in Drafts. Select 1, 2, or all 3 to rename or promote to Voice Bank."
                     : job.status === "failed"
                       ? job.error || "Generation failed."
-                      : "Synthesizing 3 seed variations on Google Colab (~2 min cold boot)..."}
+                      : "Synthesizing 3 seed variations on Google Colab (~2 min cold boot). Safe to refresh — progress is persisted."}
                 </p>
               </div>
               {job.status === "running" && (
-                <RiLoader4Line className="h-4 w-4 animate-spin text-muted-foreground" />
+                <RiLoader4Line className="h-4 w-4 animate-spin text-muted-foreground shrink-0" />
               )}
             </div>
 
@@ -646,6 +836,44 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
                 </div>
               </>
             )}
+          </div>
+        )}
+
+        {/* Compact Recent Generations Strip (survives refresh) */}
+        {recentJobs.length > 1 && (
+          <div className="flex items-center gap-2 flex-wrap text-xs text-muted-foreground pt-1">
+            <span className="text-[10px] uppercase tracking-wider text-muted-foreground/70">
+              Recent
+            </span>
+            {recentJobs.slice(0, 5).map((item) => {
+              const isCurrent = job?.job_id === item.job_id;
+              return (
+                <button
+                  key={item.job_id}
+                  type="button"
+                  onClick={() => {
+                    stopAudio();
+                    setJob(item);
+                    setSelectedIndices([0]);
+                    try {
+                      window.localStorage.setItem(ACTIVE_JOB_STORAGE_KEY, item.job_id);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className={cn(
+                    "px-2.5 py-1 rounded-full border text-[11px] transition-colors cursor-pointer max-w-[200px] truncate",
+                    isCurrent
+                      ? "border-foreground bg-muted/60 text-foreground font-medium"
+                      : "border-border/70 bg-background hover:bg-muted/40 text-muted-foreground hover:text-foreground",
+                  )}
+                  title={`${item.model_name || item.model_id}: ${item.prompt}`}
+                >
+                  {item.status === "running" ? "⏳ " : ""}
+                  {item.prompt.slice(0, 28)}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

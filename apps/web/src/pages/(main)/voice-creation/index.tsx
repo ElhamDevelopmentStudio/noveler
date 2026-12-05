@@ -11,9 +11,33 @@ import { cn } from "@/lib/utils";
 
 type CreationMode = "clone" | "design" | "drafts";
 
+const MODE_STORAGE_KEY = "novelova:voice-creation:mode";
+
+function loadInitialMode(): CreationMode {
+  try {
+    const saved = window.localStorage.getItem(MODE_STORAGE_KEY);
+    if (saved === "clone" || saved === "design" || saved === "drafts") return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return "clone";
+}
+
 export function VoiceCreationPage() {
-  const [mode, setMode] = useState<CreationMode>("clone");
+  const [mode, setModeState] = useState<CreationMode>(loadInitialMode);
   const [editingDraft, setEditingDraft] = useState<Voice | null>(null);
+
+  const setMode = (next: CreationMode | ((prev: CreationMode) => CreationMode)) => {
+    setModeState((prev) => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      try {
+        window.localStorage.setItem(MODE_STORAGE_KEY, resolved);
+      } catch {
+        // ignore storage errors
+      }
+      return resolved;
+    });
+  };
 
   const { data: drafts = [], mutate: mutateDrafts } = useSWR("voice-creation-drafts", () =>
     getVoices(undefined, "draft"),
@@ -92,9 +116,10 @@ export function VoiceCreationPage() {
         ) : mode === "design" ? (
           <VoiceDesignPanel
             initialDraft={editingDraft}
-            onVoicesSaved={(_voices, dest) => {
-              if (dest === "draft") void mutateDrafts();
+            onVoicesSaved={() => {
+              void mutateDrafts();
             }}
+            onDraftsChanged={() => void mutateDrafts()}
           />
         ) : (
           <StudioDraftsDrawer
