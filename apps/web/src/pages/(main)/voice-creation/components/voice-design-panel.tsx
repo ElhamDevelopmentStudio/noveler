@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import {
+  RiArrowDownSLine,
   RiCheckLine,
+  RiCloseLine,
   RiFlaskLine,
+  RiHistoryLine,
   RiLoader4Line,
   RiMagicLine,
   RiPauseFill,
   RiPlayFill,
-  RiSettings3Line,
+  RiEqualizerLine,
   RiSparklingLine,
 } from "@remixicon/react";
 import { toast } from "sonner";
@@ -30,6 +33,8 @@ import { cn } from "@/lib/utils";
 
 interface VoiceDesignPanelProps {
   initialDraft?: Voice | null;
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
   onVoicesSaved: (voices: Voice[], destination: "bank" | "draft") => void;
   onDraftsChanged?: () => void;
 }
@@ -58,15 +63,23 @@ function readCachedForm(): CachedFormState {
 const PROMPT_PRESETS = [
   {
     label: "Warm Narrator",
-    prompt: "A warm, resonant adult male narrator with a calm pace, velvety low register, and gentle storytelling cadence.",
+    prompt:
+      "A warm, resonant adult male narrator with a calm pace, velvety low register, and gentle storytelling cadence.",
   },
   {
     label: "Crisp Commander",
-    prompt: "A sharp, authoritative female commander in her late 30s with crisp diction, steady composure, and quiet intensity.",
+    prompt:
+      "A sharp, authoritative female commander in her late 30s with crisp diction, steady composure, and quiet intensity.",
   },
   {
     label: "Sarcastic Southern",
-    prompt: "An older woman with a warm Southern accent, playful cadence, subtle rasp, and dry sarcastic wit.",
+    prompt:
+      "An older woman with a warm Southern accent, playful cadence, subtle rasp, and dry sarcastic wit.",
+  },
+  {
+    label: "Midnight Whisper",
+    prompt:
+      "A hushed, intimate young female voice speaking softly in a close-mic whisper with eerie calm.",
   },
 ];
 
@@ -200,21 +213,30 @@ function computeLiveGuidanceReadout(modelId: string, guidance: number): string[]
     return [`cfg ${cfg.toFixed(2)}`, `${steps} steps`, "24 kHz"];
   }
   if (modelId === "maya1") {
-    const temp = g <= 0.5 ? 0.95 + (0.65 - 0.95) * (g / 0.5) : 0.65 + (0.4 - 0.65) * ((g - 0.5) / 0.5);
-    const topP = g <= 0.5 ? 0.95 + (0.9 - 0.95) * (g / 0.5) : 0.9 + (0.8 - 0.9) * ((g - 0.5) / 0.5);
-    const topK = g <= 0.5 ? Math.round(50 - 10 * (g / 0.5)) : Math.round(40 - 15 * ((g - 0.5) / 0.5));
+    const temp =
+      g <= 0.5 ? 0.95 + (0.65 - 0.95) * (g / 0.5) : 0.65 + (0.4 - 0.65) * ((g - 0.5) / 0.5);
+    const topP =
+      g <= 0.5 ? 0.95 + (0.9 - 0.95) * (g / 0.5) : 0.9 + (0.8 - 0.9) * ((g - 0.5) / 0.5);
+    const topK =
+      g <= 0.5 ? Math.round(50 - 10 * (g / 0.5)) : Math.round(40 - 15 * ((g - 0.5) / 0.5));
     return [`temp ${temp.toFixed(2)}`, `top_p ${topP.toFixed(2)}`, `top_k ${topK}`];
   }
   if (modelId === "moss-voicegenerator") {
-    const temp = g <= 0.5 ? 1.6 + (1.2 - 1.6) * (g / 0.5) : 1.2 + (0.8 - 1.2) * ((g - 0.5) / 0.5);
-    const topP = g <= 0.5 ? 0.85 + (0.7 - 0.85) * (g / 0.5) : 0.7 + (0.55 - 0.7) * ((g - 0.5) / 0.5);
-    const topK = g <= 0.5 ? Math.round(60 - 10 * (g / 0.5)) : Math.round(50 - 20 * ((g - 0.5) / 0.5));
+    const temp =
+      g <= 0.5 ? 1.6 + (1.2 - 1.6) * (g / 0.5) : 1.2 + (0.8 - 1.2) * ((g - 0.5) / 0.5);
+    const topP =
+      g <= 0.5 ? 0.85 + (0.7 - 0.85) * (g / 0.5) : 0.7 + (0.55 - 0.7) * ((g - 0.5) / 0.5);
+    const topK =
+      g <= 0.5 ? Math.round(60 - 10 * (g / 0.5)) : Math.round(50 - 20 * ((g - 0.5) / 0.5));
     return [`temp ${temp.toFixed(2)}`, `top_p ${topP.toFixed(2)}`, `top_k ${topK}`];
   }
   if (modelId === "parler-tts-large") {
-    const temp = g <= 0.5 ? 1.1 + (0.85 - 1.1) * (g / 0.5) : 0.85 + (0.6 - 0.85) * ((g - 0.5) / 0.5);
-    const topP = g <= 0.5 ? 0.95 + (0.9 - 0.95) * (g / 0.5) : 0.9 + (0.8 - 0.9) * ((g - 0.5) / 0.5);
-    const topK = g <= 0.5 ? Math.round(50 - 10 * (g / 0.5)) : Math.round(40 - 15 * ((g - 0.5) / 0.5));
+    const temp =
+      g <= 0.5 ? 1.1 + (0.85 - 1.1) * (g / 0.5) : 0.85 + (0.6 - 0.85) * ((g - 0.5) / 0.5);
+    const topP =
+      g <= 0.5 ? 0.95 + (0.9 - 0.95) * (g / 0.5) : 0.9 + (0.8 - 0.9) * ((g - 0.5) / 0.5);
+    const topK =
+      g <= 0.5 ? Math.round(50 - 10 * (g / 0.5)) : Math.round(40 - 15 * ((g - 0.5) / 0.5));
     return [`temp ${temp.toFixed(2)}`, `top_p ${topP.toFixed(2)}`, `top_k ${topK}`];
   }
   if (g <= 0.5) {
@@ -233,8 +255,71 @@ function computeLiveGuidanceReadout(modelId: string, guidance: number): string[]
   ];
 }
 
+function suggestVoiceNameFromPrompt(prompt: string): string {
+  const stopWords = new Set(["a", "an", "the", "with", "in", "of", "and", "or", "her", "his"]);
+  const words = prompt
+    .replace(/[^a-zA-Z0-9\s-]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && !stopWords.has(w.toLowerCase()));
+  if (words.length === 0) return "Designed Voice";
+  return words
+    .slice(0, 3)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(" ");
+}
+
+function formatDuration(sec?: number | null): string {
+  if (!sec || !Number.isFinite(sec)) return "0:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+function formatRelativeTime(iso?: string | null): string {
+  if (!iso) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return "just now";
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+/** Deterministic tasteful bar heights for a track before its WAV is decoded. */
+function buildPlaceholderBars(seed: number, count = 42): number[] {
+  const bars: number[] = [];
+  let x = (seed || 1337) % 9973;
+  for (let i = 0; i < count; i++) {
+    x = (x * 16807) % 2147483647;
+    const norm = (x % 1000) / 1000;
+    const envelope = Math.sin((i / (count - 1)) * Math.PI);
+    bars.push(Math.max(0.14, Math.min(1, 0.18 + norm * 0.82 * (0.45 + 0.55 * envelope))));
+  }
+  return bars;
+}
+
+function extractWaveformBars(buf: AudioBuffer, count = 42): number[] {
+  const data = buf.getChannelData(0);
+  const blockSize = Math.max(1, Math.floor(data.length / count));
+  const peaks: number[] = [];
+  let maxPeak = 0.001;
+  for (let i = 0; i < count; i++) {
+    let sum = 0;
+    const start = i * blockSize;
+    const end = Math.min(data.length, start + blockSize);
+    for (let j = start; j < end; j++) {
+      const a = Math.abs(data[j]);
+      if (a > sum) sum = a;
+    }
+    peaks.push(sum);
+    if (sum > maxPeak) maxPeak = sum;
+  }
+  return peaks.map((p) => Math.max(0.12, p / maxPeak));
+}
+
 export function VoiceDesignPanel({
   initialDraft,
+  inspectorOpen,
+  onToggleInspector,
   onVoicesSaved,
   onDraftsChanged,
 }: VoiceDesignPanelProps) {
@@ -243,16 +328,18 @@ export function VoiceDesignPanel({
   const { data: fetchedModels } = useSWR("voice-design-models", listVoiceDesignModels);
   const { data: recentJobs = [], mutate: mutateRecentJobs } = useSWR(
     "voice-design-standalone-jobs",
-    () => listStandaloneVoiceDesignJobs(10),
+    () => listStandaloneVoiceDesignJobs(12),
   );
   const models = fetchedModels && fetchedModels.length > 0 ? fetchedModels : FALLBACK_MODELS;
+
+  const [inspectorTab, setInspectorTab] = useState<"settings" | "history">("settings");
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
 
   const [modelId, setModelId] = useState(cachedForm.modelId || "qwen3-voicedesign");
   const [prompt, setPrompt] = useState(cachedForm.prompt || "");
   const [previewText, setPreviewText] = useState(cachedForm.previewText || "");
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Advanced Settings (Right Panel)
+  // Advanced Settings (Right Inspector Rail)
   const [generatePreviewText, setGeneratePreviewText] = useState(
     cachedForm.generatePreviewText ?? true,
   );
@@ -268,11 +355,18 @@ export function VoiceDesignPanel({
   const [selectedIndices, setSelectedIndices] = useState<number[]>([0]);
   const hydratedJobRef = useRef(false);
 
-  // Playback refs
+  // Playback & live progress sweep
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
   const bufferCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
+  const rafRef = useRef<number | null>(null);
+  const playStartRef = useRef<{ startedAt: number; duration: number }>({
+    startedAt: 0,
+    duration: 1,
+  });
+  const [waveformMap, setWaveformMap] = useState<Record<string, number[]>>({});
   const [playingIdx, setPlayingIdx] = useState<number | null>(null);
+  const [playProgress, setPlayProgress] = useState(0);
   const [loadingPlayIdx, setLoadingPlayIdx] = useState<number | null>(null);
 
   // Save state
@@ -304,6 +398,10 @@ export function VoiceDesignPanel({
   }, [initialDraft, models]);
 
   const stopAudio = () => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
     if (sourceRef.current) {
       try {
         sourceRef.current.stop();
@@ -314,6 +412,7 @@ export function VoiceDesignPanel({
       sourceRef.current = null;
     }
     setPlayingIdx(null);
+    setPlayProgress(0);
   };
 
   useEffect(() => {
@@ -325,7 +424,7 @@ export function VoiceDesignPanel({
     };
   }, []);
 
-  // Persist form inputs to localStorage so accidental refreshes never lose your prompt/settings
+  // Persist form inputs so accidental refreshes never lose prompt/settings
   useEffect(() => {
     try {
       window.localStorage.setItem(
@@ -339,7 +438,7 @@ export function VoiceDesignPanel({
         }),
       );
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, [modelId, prompt, previewText, generatePreviewText, guidanceScale]);
 
@@ -360,7 +459,7 @@ export function VoiceDesignPanel({
     if (target) {
       setJob(target);
       if (!voiceName && target.prompt) {
-        setVoiceName(target.prompt.trim().split(/[,.]/)[0].slice(0, 40));
+        setVoiceName(suggestVoiceNameFromPrompt(target.prompt));
       }
       if (target.auto_drafted) {
         onDraftsChanged?.();
@@ -379,7 +478,7 @@ export function VoiceDesignPanel({
           setSelectedIndices([0]);
           void mutateRecentJobs();
           onDraftsChanged?.();
-          toast.success("3 voice variations ready & auto-saved to Studio Drafts!");
+          toast.success("3 voice variations ready & auto-saved to Drafts!");
         } else if (fresh.status === "failed") {
           void mutateRecentJobs();
           toast.error(fresh.error || "Voice Design job failed on Colab.");
@@ -393,22 +492,6 @@ export function VoiceDesignPanel({
     }, 4000);
     return () => window.clearInterval(timer);
   }, [job, mutateRecentJobs, onDraftsChanged]);
-
-  const handleCancelJob = async () => {
-    if (!job || cancelling) return;
-    setCancelling(true);
-    try {
-      const updated = await cancelStandaloneVoiceDesignJob(job.job_id);
-      setJob(updated);
-      void mutateRecentJobs();
-      if (updated.auto_drafted) onDraftsChanged?.();
-      toast.info("Generation cancelled and Colab GPU released.");
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to cancel job.");
-    } finally {
-      setCancelling(false);
-    }
-  };
 
   const activeModel = useMemo(
     () => models.find((m) => m.id === modelId) || models[0],
@@ -462,18 +545,32 @@ export function VoiceDesignPanel({
       }
       setPreviewText(started.preview_text);
       setSelectedIndices([0]);
-      if (!voiceName) {
-        setVoiceName(prompt.trim().split(/[,.]/)[0].slice(0, 40));
-      }
+      setVoiceName(suggestVoiceNameFromPrompt(prompt.trim()));
       toast.success(
         started.status === "complete"
-          ? "3 variations ready & auto-saved to Studio Drafts!"
-          : `${activeModel.name} dispatched to Colab (will auto-save to Studio Drafts when done)...`,
+          ? "3 variations ready & auto-saved to Drafts!"
+          : `${activeModel.name} dispatched to Colab (auto-saves to Drafts when done).`,
       );
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to start Voice Design.");
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleCancelJob = async () => {
+    if (!job || cancelling) return;
+    setCancelling(true);
+    try {
+      const updated = await cancelStandaloneVoiceDesignJob(job.job_id);
+      setJob(updated);
+      void mutateRecentJobs();
+      if (updated.auto_drafted) onDraftsChanged?.();
+      toast.info("Generation cancelled and Colab GPU released.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to cancel job.");
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -498,6 +595,7 @@ export function VoiceDesignPanel({
         const bytes = await fetchStandaloneVariationArrayBuffer(job.job_id, idx);
         buf = await ctx.decodeAudioData(bytes.slice(0));
         bufferCacheRef.current.set(cacheKey, buf);
+        setWaveformMap((prev) => ({ ...prev, [cacheKey]: extractWaveformBars(buf!, 42) }));
         setLoadingPlayIdx(null);
       }
 
@@ -506,13 +604,25 @@ export function VoiceDesignPanel({
       src.connect(ctx.destination);
       src.onended = () => {
         if (sourceRef.current === src) {
-          sourceRef.current = null;
-          setPlayingIdx(null);
+          stopAudio();
         }
       };
       sourceRef.current = src;
+      playStartRef.current = { startedAt: ctx.currentTime, duration: Math.max(0.1, buf.duration) };
       setPlayingIdx(idx);
+      setPlayProgress(0);
       src.start(0);
+
+      const tick = () => {
+        if (!audioCtxRef.current || sourceRef.current !== src) return;
+        const elapsed = audioCtxRef.current.currentTime - playStartRef.current.startedAt;
+        const pct = Math.max(0, Math.min(1, elapsed / playStartRef.current.duration));
+        setPlayProgress(pct);
+        if (pct < 1) {
+          rafRef.current = window.requestAnimationFrame(tick);
+        }
+      };
+      rafRef.current = window.requestAnimationFrame(tick);
     } catch (err: unknown) {
       setLoadingPlayIdx(null);
       toast.error(err instanceof Error ? err.message : "Failed to play variation.");
@@ -527,10 +637,10 @@ export function VoiceDesignPanel({
 
   const handleSaveSelected = async () => {
     if (!job || selectedIndices.length === 0) {
-      toast.error("Select at least one variation (1, 2, or all 3) to save.");
+      toast.error("Select at least one variation to save.");
       return;
     }
-    const cleanName = voiceName.trim() || "Designed Voice";
+    const cleanName = voiceName.trim() || suggestVoiceNameFromPrompt(job.prompt);
     setSaving(true);
     try {
       const res = await saveStandaloneVoiceDesignVariations(job.job_id, {
@@ -542,7 +652,7 @@ export function VoiceDesignPanel({
       });
       toast.success(
         `Saved ${res.count} voice${res.count > 1 ? "s" : ""} to ${
-          destination === "bank" ? "Voice Bank" : "Voice Studio Drafts"
+          destination === "bank" ? "Voice Bank" : "Drafts"
         }`,
       );
       onVoicesSaved(res.voices, destination);
@@ -553,91 +663,117 @@ export function VoiceDesignPanel({
     }
   };
 
+  const isRunning = job?.status === "running" || job?.status === "queued";
+
   return (
-    <div
-      className={cn(
-        "mx-auto grid gap-6 transition-all",
-        settingsOpen ? "max-w-5xl grid-cols-1 lg:grid-cols-12" : "max-w-3xl grid-cols-1",
-      )}
-    >
-      {/* Main Voice Design Canvas */}
-      <div className={cn("space-y-5", settingsOpen ? "lg:col-span-8" : "")}>
-        <div className="rounded-2xl border border-border/80 bg-card p-6 space-y-5">
-          {/* Prompt + Model Selector */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <label className="text-xs font-medium text-foreground">Prompt</label>
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label="Voice Design Model"
-                  value={activeModel.id}
-                  onChange={(e) => setModelId(e.target.value)}
-                  className="h-7 rounded-lg border border-border bg-background px-2 text-[11px] font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-ring cursor-pointer"
-                >
-                  {models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({Math.round(m.sample_rate / 1000)} kHz · {m.vram_gb})
-                    </option>
-                  ))}
-                </select>
-              </div>
+    <div className="flex-1 flex min-h-[calc(100vh-7.5rem)] relative">
+      {/* Subtle Studio Ambient Lighting (barely-there depth, never gaudy) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-24 h-72 bg-[radial-gradient(ellipse_60%_50%_at_50%_0%,rgba(255,255,255,0.035),transparent_70%)]"
+      />
+
+      {/* CENTER EDITORIAL CANVAS (OpenAI Audio / ElevenLabs / Artlist pattern) */}
+      <div className="flex-1 min-w-0 flex flex-col justify-between">
+        <div className="w-full max-w-3xl mx-auto px-6 sm:px-10 py-8 sm:py-10 space-y-8 flex-1">
+          {/* 1. Voice Description Composer */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="vd-prompt"
+                className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground"
+              >
+                Voice Description
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!inspectorOpen) onToggleInspector();
+                  setInspectorTab("settings");
+                  setModelPickerOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400/80" />
+                <span className="font-medium text-foreground/85">{activeModel.name}</span>
+                <span className="text-muted-foreground/70">
+                  · {Math.round(activeModel.sample_rate / 1000)} kHz
+                </span>
+              </button>
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              {activeModel.tagline} · {activeModel.languages}
-            </p>
+
             <textarea
+              id="vd-prompt"
               rows={3}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Describe age, gender, accent, pacing, and tone (e.g. 'An older woman with a thick Southern accent, warm and dryly sarcastic')..."
-              className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  void handleGenerate();
+                }
+              }}
+              placeholder="Describe the voice you imagine — age, timbre, accent, pacing, and emotional character..."
+              className="w-full resize-none rounded-xl border border-border/50 bg-muted/[0.22] hover:border-border/80 focus:border-foreground/30 focus:bg-muted/[0.3] px-4 py-3.5 text-[15px] leading-relaxed text-foreground placeholder:text-muted-foreground/60 focus:outline-none transition-colors"
             />
+
+            {/* Quiet Quick-Start Presets */}
             <div className="flex items-center gap-1.5 flex-wrap">
               {PROMPT_PRESETS.map((p) => (
                 <button
                   key={p.label}
                   type="button"
                   onClick={() => setPrompt(p.prompt)}
-                  className="px-2.5 py-1 rounded-full border border-border/70 bg-muted/40 hover:bg-muted text-[11px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                  className="px-2.5 py-1 rounded-md border border-border/45 bg-transparent hover:bg-muted/50 text-[11px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                 >
                   {p.label}
                 </button>
               ))}
             </div>
-          </div>
+          </section>
 
-          {/* Preview Text */}
-          <div className="space-y-2">
+          {/* 2. Audition Script */}
+          <section className="space-y-2.5 pt-2 border-t border-border/40">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-medium text-foreground">Preview Text</label>
+              <label
+                htmlFor="vd-preview"
+                className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground"
+              >
+                Audition Script
+              </label>
               <button
                 type="button"
                 disabled={!prompt.trim() || writingPreview}
                 onClick={() => void handleWritePreviewText()}
-                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-40 cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-35 transition-colors cursor-pointer"
               >
                 {writingPreview ? (
                   <RiLoader4Line className="h-3 w-3 animate-spin" />
                 ) : (
                   <RiMagicLine className="h-3 w-3" />
                 )}
-                <span>Auto-write script</span>
+                <span>Auto-write</span>
               </button>
             </div>
+
             <textarea
-              rows={3}
+              id="vd-preview"
+              rows={2}
               value={previewText}
               onChange={(e) => setPreviewText(e.target.value)}
               placeholder={
                 generatePreviewText
-                  ? "Will be generated automatically alongside your voice (or type your own preview script here)..."
-                  : "Enter the exact text you want the designed voice to speak..."
+                  ? "An in-character preview script will be written automatically (or type your own line here)..."
+                  : "Type the exact line you want the designed voice to speak..."
               }
-              className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              className="w-full resize-none rounded-xl border border-border/40 bg-transparent hover:border-border/70 focus:border-foreground/30 focus:bg-muted/[0.18] px-4 py-3 text-sm leading-relaxed text-foreground/90 placeholder:text-muted-foreground/50 focus:outline-none transition-colors"
             />
+
             {activeModel.inline_tags.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[10px] text-muted-foreground">Inline tags:</span>
+                <span className="text-[10px] uppercase tracking-wider text-muted-foreground/60">
+                  Tags
+                </span>
                 {activeModel.inline_tags.map((tag) => (
                   <button
                     key={tag}
@@ -645,374 +781,523 @@ export function VoiceDesignPanel({
                     onClick={() =>
                       setPreviewText((prev) => (prev ? `${prev.trimEnd()} ${tag} ` : `${tag} `))
                     }
-                    className="px-2 py-0.5 rounded-md border border-border/70 bg-muted/40 hover:bg-muted text-[10px] font-mono text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                    className="px-2 py-0.5 rounded border border-border/50 bg-muted/30 hover:bg-muted text-[10px] font-mono text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                   >
                     {tag}
                   </button>
                 ))}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* Primary Action Row: Generate Voice + Settings Toggle (ElevenLabs pattern) */}
-          <div className="flex items-center gap-2.5 pt-1">
-            <Button
-              type="button"
-              disabled={generating || !prompt.trim()}
-              onClick={() => void handleGenerate()}
-              className="flex-1 h-10 text-xs font-medium gap-1.5"
-            >
-              {generating ? (
-                <RiLoader4Line className="h-4 w-4 animate-spin" />
-              ) : (
-                <RiSparklingLine className="h-4 w-4" />
-              )}
-              <span>{generating ? "Dispatching..." : "Generate Voice (3 Variations)"}</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant={settingsOpen ? "secondary" : "outline"}
-              onClick={() => setSettingsOpen((o) => !o)}
-              className="h-10 px-3.5 text-xs gap-1.5 shrink-0"
-            >
-              <RiSettings3Line className="h-4 w-4" />
-              <span>Settings</span>
-            </Button>
-          </div>
-        </div>
-
-        {/* 3 Generated Voice Variations (Multi-Select: 1, 2, or all 3) */}
-        {job && (
-          <div className="rounded-2xl border border-border/80 bg-card p-6 space-y-5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-medium text-foreground">Generated Variations</span>
-                  {job.model_name && (
-                    <span className="text-[11px] font-mono text-muted-foreground">
-                      · {job.model_name}
-                    </span>
-                  )}
-                  {job.auto_drafted && (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full border border-border/70 bg-muted/40 text-muted-foreground">
-                      Auto-saved to Drafts
-                    </span>
-                  )}
+          {/* 3. Audition Stage — Sleek Horizontal Waveform Tracks (Artlist / OpenAI Audio pattern) */}
+          {job && (
+            <section className="space-y-4 pt-4 border-t border-border/40">
+              <div className="flex items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-xs font-medium uppercase tracking-[0.12em] text-foreground/90">
+                      Audition Takes
+                    </h2>
+                    {job.auto_drafted && (
+                      <span className="text-[10px] text-emerald-400/90 font-medium">
+                        · Saved in Drafts
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {job.status === "complete"
+                      ? "Play each take and pick 1, 2, or all 3 to promote to your Voice Bank."
+                      : job.status === "failed"
+                        ? job.error || "Generation failed."
+                        : job.stage ||
+                          "Synthesizing 3 variations on Google Colab — safe to refresh."}
+                  </p>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  {job.status === "complete"
-                    ? "All 3 takes are safely saved in Drafts. Select 1, 2, or all 3 to rename or promote to Voice Bank."
-                    : job.status === "failed"
-                      ? job.error || "Generation failed."
-                      : job.stage ||
-                        "Synthesizing 3 seed variations on Google Colab (~2 min cold boot). Safe to refresh — progress is persisted."}
-                </p>
+
+                {isRunning && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <RiLoader4Line className="h-4 w-4 animate-spin text-muted-foreground" />
+                    <button
+                      type="button"
+                      disabled={cancelling}
+                      onClick={() => void handleCancelJob()}
+                      className="h-7 px-2.5 rounded-md border border-border/70 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
+                    >
+                      {cancelling ? "Cancelling..." : "Cancel"}
+                    </button>
+                  </div>
+                )}
               </div>
-              {(job.status === "running" || job.status === "queued") && (
-                <div className="flex items-center gap-2 shrink-0">
-                  <RiLoader4Line className="h-4 w-4 animate-spin text-muted-foreground" />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={cancelling}
-                    onClick={() => void handleCancelJob()}
-                    className="h-7 px-2.5 text-[11px]"
-                  >
-                    {cancelling ? "Cancelling..." : "Cancel"}
-                  </Button>
-                </div>
-              )}
-            </div>
 
-            {job.variations.length > 0 && (
-              <>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {/* 3 Horizontal Audio Track Rows */}
+              {job.variations.length > 0 && (
+                <div className="divide-y divide-border/40 rounded-xl border border-border/50 bg-muted/[0.14] overflow-hidden">
                   {job.variations.map((v) => {
                     const isSelected = selectedIndices.includes(v.index);
                     const isPlayingThis = playingIdx === v.index;
                     const isLoadingThis = loadingPlayIdx === v.index;
+                    const cacheKey = `${job.job_id}:${v.index}`;
+                    const bars = waveformMap[cacheKey] || buildPlaceholderBars(v.seed, 42);
 
                     return (
                       <div
                         key={v.index}
                         onClick={() => toggleVariationSelected(v.index)}
                         className={cn(
-                          "rounded-xl border p-3.5 space-y-3 cursor-pointer transition-all",
-                          isSelected
-                            ? "border-foreground bg-muted/40"
-                            : "border-border/70 bg-background/60 hover:border-border",
+                          "group flex items-center gap-4 px-4 py-3.5 cursor-pointer transition-colors",
+                          isSelected ? "bg-muted/[0.42]" : "hover:bg-muted/[0.22]",
                         )}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handlePlayVariation(v.index);
-                            }}
-                            className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground cursor-pointer"
-                          >
-                            <span className="h-7 w-7 rounded-full bg-foreground text-background flex items-center justify-center">
-                              {isLoadingThis ? (
-                                <RiLoader4Line className="h-3.5 w-3.5 animate-spin" />
-                              ) : isPlayingThis ? (
-                                <RiPauseFill className="h-3.5 w-3.5" />
-                              ) : (
-                                <RiPlayFill className="h-3.5 w-3.5 ml-0.5" />
-                              )}
-                            </span>
-                            <span>{v.label}</span>
-                          </button>
+                        {/* Transport Button */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handlePlayVariation(v.index);
+                          }}
+                          className={cn(
+                            "h-9 w-9 rounded-full shrink-0 flex items-center justify-center transition-all cursor-pointer",
+                            isPlayingThis
+                              ? "bg-foreground text-background scale-105"
+                              : "bg-muted/80 text-foreground hover:bg-foreground hover:text-background",
+                          )}
+                          aria-label={isPlayingThis ? `Pause ${v.label}` : `Play ${v.label}`}
+                        >
+                          {isLoadingThis ? (
+                            <RiLoader4Line className="h-4 w-4 animate-spin" />
+                          ) : isPlayingThis ? (
+                            <RiPauseFill className="h-4 w-4" />
+                          ) : (
+                            <RiPlayFill className="h-4 w-4 ml-0.5" />
+                          )}
+                        </button>
 
-                          <span
-                            className={cn(
-                              "h-5 w-5 rounded-full border flex items-center justify-center transition-colors",
-                              isSelected
-                                ? "bg-foreground text-background border-foreground"
-                                : "border-border bg-background",
-                            )}
-                          >
-                            {isSelected && <RiCheckLine className="h-3 w-3" />}
-                          </span>
+                        {/* Label */}
+                        <div className="w-20 shrink-0">
+                          <div className="text-xs font-medium text-foreground">{v.label}</div>
+                          <div className="text-[10px] font-mono text-muted-foreground/70">
+                            {formatDuration(v.duration_seconds)}
+                          </div>
                         </div>
 
-                        <div className="text-[10px] font-mono text-muted-foreground flex items-center justify-between">
-                          <span>{v.duration_seconds ? `${v.duration_seconds}s` : "WAV"}</span>
-                          <span>seed {v.seed}</span>
+                        {/* Visual Waveform Bar Strip with Live Sweep */}
+                        <div className="flex-1 h-8 flex items-center gap-[3px] min-w-0">
+                          {bars.map((h, barIdx) => {
+                            const barPos = barIdx / Math.max(1, bars.length - 1);
+                            const isLit = isPlayingThis && barPos <= playProgress;
+                            return (
+                              <span
+                                key={barIdx}
+                                style={{ height: `${Math.round(h * 100)}%` }}
+                                className={cn(
+                                  "flex-1 rounded-full transition-colors duration-100",
+                                  isLit
+                                    ? "bg-foreground"
+                                    : isPlayingThis
+                                      ? "bg-foreground/30"
+                                      : isSelected
+                                        ? "bg-foreground/45"
+                                        : "bg-foreground/20 group-hover:bg-foreground/30",
+                                )}
+                              />
+                            );
+                          })}
                         </div>
+
+                        {/* Subtle Selection Check */}
+                        <span
+                          className={cn(
+                            "h-5 w-5 rounded-full border shrink-0 flex items-center justify-center transition-colors",
+                            isSelected
+                              ? "bg-foreground text-background border-foreground"
+                              : "border-border/80 bg-transparent group-hover:border-foreground/40",
+                          )}
+                        >
+                          {isSelected && <RiCheckLine className="h-3 w-3" />}
+                        </span>
                       </div>
                     );
                   })}
                 </div>
+              )}
 
-                {/* Save Selected Variations Bar */}
-                <div className="pt-4 border-t border-border/60 space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-medium text-foreground">Voice Name</label>
-                      <input
-                        type="text"
-                        value={voiceName}
-                        onChange={(e) => setVoiceName(e.target.value)}
-                        placeholder="e.g. Southern Narrator"
-                        className="w-full h-9 rounded-lg border border-border bg-background px-3 text-xs text-foreground"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-medium text-foreground">Gender</label>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(["male", "female", "neutral"] as const).map((g) => (
-                          <button
-                            key={g}
-                            type="button"
-                            onClick={() => setGender(g)}
-                            className={cn(
-                              "h-9 rounded-lg border text-xs capitalize cursor-pointer transition-colors",
-                              gender === g
-                                ? "bg-foreground text-background border-foreground font-medium"
-                                : "border-border bg-background text-muted-foreground hover:text-foreground",
-                            )}
-                          >
-                            {g}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+              {/* Sleek Inline Save / Promote Bar (Calm Hierarchy — No Competing White Blocks!) */}
+              {job.variations.length > 0 && (
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+                  <input
+                    type="text"
+                    value={voiceName}
+                    onChange={(e) => setVoiceName(e.target.value)}
+                    placeholder="Name your voice..."
+                    className="flex-1 h-9 rounded-lg border border-border/60 bg-muted/[0.2] px-3 text-xs text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-foreground/35"
+                  />
+
+                  {/* Quiet Gender Segmented Control */}
+                  <div className="inline-flex h-9 rounded-lg border border-border/60 bg-muted/[0.2] p-0.5 text-[11px] shrink-0">
+                    {(["male", "female", "neutral"] as const).map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => setGender(g)}
+                        className={cn(
+                          "px-2.5 rounded-md capitalize transition-colors cursor-pointer",
+                          gender === g
+                            ? "bg-muted text-foreground font-medium"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {g}
+                      </button>
+                    ))}
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setDestination("bank")}
-                        className={cn(
-                          "px-3 py-1 rounded-md transition-colors cursor-pointer",
-                          destination === "bank"
-                            ? "bg-foreground text-background font-medium"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        Upload to Voice Bank
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDestination("draft")}
-                        className={cn(
-                          "px-3 py-1 rounded-md transition-colors cursor-pointer",
-                          destination === "draft"
-                            ? "bg-foreground text-background font-medium"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        Save to Voice Studio
-                      </button>
-                    </div>
-
-                    <Button
+                  {/* Destination Segmented Control */}
+                  <div className="inline-flex h-9 rounded-lg border border-border/60 bg-muted/[0.2] p-0.5 text-[11px] shrink-0">
+                    <button
                       type="button"
-                      disabled={saving || selectedIndices.length === 0}
-                      onClick={() => void handleSaveSelected()}
-                      className="h-8 px-4 text-xs gap-1.5"
-                    >
-                      {saving ? (
-                        <RiLoader4Line className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <RiCheckLine className="h-3.5 w-3.5" />
+                      onClick={() => setDestination("bank")}
+                      className={cn(
+                        "px-2.5 rounded-md transition-colors cursor-pointer",
+                        destination === "bank"
+                          ? "bg-muted text-foreground font-medium"
+                          : "text-muted-foreground hover:text-foreground",
                       )}
-                      <span>
-                        Save {selectedIndices.length}{" "}
-                        {selectedIndices.length === 1 ? "Voice" : "Voices"}
-                      </span>
-                    </Button>
+                    >
+                      Voice Bank
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDestination("draft")}
+                      className={cn(
+                        "px-2.5 rounded-md transition-colors cursor-pointer",
+                        destination === "draft"
+                          ? "bg-muted text-foreground font-medium"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      Draft
+                    </button>
                   </div>
+
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={saving || selectedIndices.length === 0}
+                    onClick={() => void handleSaveSelected()}
+                    className="h-9 px-4 text-xs font-medium gap-1.5 shrink-0"
+                  >
+                    {saving ? (
+                      <RiLoader4Line className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RiCheckLine className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {destination === "bank" ? "Add to Bank" : "Update Draft"}
+                      {selectedIndices.length > 1 ? ` (${selectedIndices.length})` : ""}
+                    </span>
+                  </Button>
                 </div>
-              </>
-            )}
-          </div>
-        )}
+              )}
+            </section>
+          )}
+        </div>
 
-        {/* Compact Recent Generations Strip (survives refresh) */}
-        {recentJobs.length > 1 && (
-          <div className="flex items-center gap-2 flex-wrap text-xs text-muted-foreground pt-1">
-            <span className="text-[10px] uppercase tracking-wider text-muted-foreground/70">
-              Recent
-            </span>
-            {recentJobs.slice(0, 5).map((item) => {
-              const isCurrent = job?.job_id === item.job_id;
-              return (
-                <button
-                  key={item.job_id}
-                  type="button"
-                  onClick={() => {
-                    stopAudio();
-                    setJob(item);
-                    setSelectedIndices([0]);
-                    try {
-                      window.localStorage.setItem(ACTIVE_JOB_STORAGE_KEY, item.job_id);
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                  className={cn(
-                    "px-2.5 py-1 rounded-full border text-[11px] transition-colors cursor-pointer max-w-[200px] truncate",
-                    isCurrent
-                      ? "border-foreground bg-muted/60 text-foreground font-medium"
-                      : "border-border/70 bg-background hover:bg-muted/40 text-muted-foreground hover:text-foreground",
-                  )}
-                  title={`${item.model_name || item.model_id}: ${item.prompt}`}
-                >
-                  {item.status === "running" ? "⏳ " : ""}
-                  {item.prompt.slice(0, 28)}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Collapsible Right-Hand Advanced Settings Panel */}
-      {settingsOpen && (
-        <aside className="lg:col-span-4">
-          <div className="rounded-2xl border border-border/80 bg-card p-5 space-y-6 sticky top-20">
-            <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Voice Design Settings
+        {/* Sticky Bottom Action Bar (Hume AI / Artlist / ElevenLabs pattern) */}
+        <div className="sticky bottom-0 z-10 border-t border-border/50 bg-background/85 backdrop-blur-md">
+          <div className="w-full max-w-3xl mx-auto px-6 sm:px-10 h-16 flex items-center justify-between gap-4">
+            <div className="text-[11px] text-muted-foreground hidden sm:flex items-center gap-2">
+              <span>{prompt.trim().length} chars</span>
+              <span className="text-border">·</span>
+              <span>3 seed variations</span>
+              <span className="text-border">·</span>
+              <span>Auto-drafts enabled</span>
             </div>
 
-            {/* 1. Generate Preview Text Switch */}
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="text-xs font-medium text-foreground">Generate Preview Text</div>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Automatically write an in-character script alongside the voice to preview it.
-                </p>
-              </div>
+            <div className="flex items-center gap-2 ml-auto">
+              <Button
+                type="button"
+                disabled={generating || !prompt.trim()}
+                onClick={() => void handleGenerate()}
+                className="h-9 px-5 text-xs font-medium gap-2 rounded-lg"
+              >
+                {generating ? (
+                  <RiLoader4Line className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RiSparklingLine className="h-3.5 w-3.5" />
+                )}
+                <span>{generating ? "Dispatching..." : "Generate Voice"}</span>
+                {!generating && (
+                  <kbd className="hidden sm:inline-block ml-1 text-[10px] opacity-60 font-mono">
+                    ⌘↵
+                  </kbd>
+                )}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* DOCKED RIGHT INSPECTOR RAIL — Settings | History (ElevenLabs pattern, zero layout jump!) */}
+      {inspectorOpen && (
+        <aside className="w-full lg:w-[340px] shrink-0 border-t lg:border-t-0 lg:border-l border-border/60 bg-muted/[0.08] flex flex-col">
+          {/* Rail Tabs Header */}
+          <div className="h-11 px-4 border-b border-border/50 flex items-center justify-between">
+            <div className="flex items-center gap-4 h-full">
               <button
                 type="button"
-                role="switch"
-                aria-checked={generatePreviewText}
-                onClick={() => setGeneratePreviewText((v) => !v)}
+                onClick={() => setInspectorTab("settings")}
                 className={cn(
-                  "relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer mt-0.5",
-                  generatePreviewText ? "bg-foreground" : "bg-muted border border-border",
+                  "relative h-full inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer",
+                  inspectorTab === "settings"
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <span
-                  className={cn(
-                    "inline-block h-4 w-4 rounded-full bg-background shadow-xs transition-transform mt-0.5",
-                    generatePreviewText ? "translate-x-4" : "translate-x-0.5",
-                  )}
-                />
+                <RiEqualizerLine className="h-3.5 w-3.5" />
+                <span>Settings</span>
+                {inspectorTab === "settings" && (
+                  <span className="absolute inset-x-0 bottom-0 h-[2px] bg-foreground rounded-full" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab("history")}
+                className={cn(
+                  "relative h-full inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer",
+                  inspectorTab === "history"
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <RiHistoryLine className="h-3.5 w-3.5" />
+                <span>History</span>
+                {recentJobs.length > 0 && (
+                  <span className="text-[10px] font-mono text-muted-foreground">
+                    {recentJobs.length}
+                  </span>
+                )}
+                {inspectorTab === "history" && (
+                  <span className="absolute inset-x-0 bottom-0 h-[2px] bg-foreground rounded-full" />
+                )}
               </button>
             </div>
 
-            {/* 2. Guidance Scale Slider (Real Qwen3 Sampling Mapping) */}
-            <div className="space-y-2.5 pt-4 border-t border-border/60">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-foreground">Guidance Scale</span>
-                <span className="text-[11px] font-mono text-muted-foreground">
-                  {Math.round(guidanceScale * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={guidanceScale}
-                onChange={(e) => setGuidanceScale(Number(e.target.value))}
-                className="w-full accent-foreground cursor-pointer"
-                aria-label="Guidance Scale"
-              />
-              <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                <span>Low (Creative)</span>
-                <span>High (Strict)</span>
-              </div>
-              <p className="text-[11px] text-muted-foreground leading-relaxed">
-                Lower values give {activeModel.name} more creative freedom; higher values tighten
-                prompt adherence ({activeModel.guidance_label}).
-              </p>
-              <div className="rounded-lg bg-muted/40 border border-border/60 px-2.5 py-1.5 text-[10px] font-mono text-muted-foreground flex items-center justify-between">
-                {liveGuidanceChips.map((chip) => (
-                  <span key={chip}>{chip}</span>
-                ))}
-              </div>
-            </div>
-
-            {/* Colab Account & Offline Dev Preview */}
-            <div className="space-y-3 pt-4 border-t border-border/60">
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-muted-foreground">
-                  Google Colab Account
-                </label>
-                <select
-                  value={colabAccountId}
-                  disabled={allowDevOffline}
-                  onChange={(e) => setColabAccountId(e.target.value)}
-                  className="w-full h-8 rounded-lg border border-border bg-background px-2 text-xs text-foreground disabled:opacity-45"
-                >
-                  <option value="">Auto ({colabAccounts.length} active)</option>
-                  {colabAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.label} ({a.default_gpu})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={allowDevOffline}
-                  onChange={(e) => setAllowDevOffline(e.target.checked)}
-                  className="accent-foreground"
-                />
-                <RiFlaskLine className="h-3.5 w-3.5" />
-                <span>Offline Preview (instant test tones)</span>
-              </label>
-            </div>
+            <button
+              type="button"
+              onClick={onToggleInspector}
+              className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer lg:hidden"
+              aria-label="Close inspector"
+            >
+              <RiCloseLine className="h-4 w-4" />
+            </button>
           </div>
+
+          {inspectorTab === "settings" ? (
+            <div className="p-5 space-y-6 flex-1 overflow-y-auto">
+              {/* Sleek Custom Model Selector Card (ElevenLabs pattern) */}
+              <div className="space-y-2 relative">
+                <div className="text-[11px] font-medium text-muted-foreground">Model</div>
+                <button
+                  type="button"
+                  onClick={() => setModelPickerOpen((o) => !o)}
+                  className="w-full rounded-xl border border-border/60 bg-background/70 hover:border-border px-3.5 py-2.5 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-foreground truncate">
+                      {activeModel.name}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground truncate mt-0.5">
+                      {activeModel.tagline}
+                    </div>
+                  </div>
+                  <RiArrowDownSLine
+                    className={cn(
+                      "h-4 w-4 text-muted-foreground shrink-0 transition-transform",
+                      modelPickerOpen && "rotate-180",
+                    )}
+                  />
+                </button>
+
+                {modelPickerOpen && (
+                  <div className="rounded-xl border border-border bg-card shadow-lg p-1.5 space-y-0.5 max-h-72 overflow-y-auto">
+                    {models.map((m) => {
+                      const active = m.id === activeModel.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setModelId(m.id);
+                            setModelPickerOpen(false);
+                          }}
+                          className={cn(
+                            "w-full rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer flex items-start justify-between gap-2",
+                            active ? "bg-muted text-foreground" : "hover:bg-muted/50 text-foreground/90",
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium truncate">{m.name}</div>
+                            <div className="text-[10px] text-muted-foreground truncate mt-0.5">
+                              {Math.round(m.sample_rate / 1000)} kHz · {m.vram_gb} · {m.languages}
+                            </div>
+                          </div>
+                          {active && <RiCheckLine className="h-3.5 w-3.5 mt-0.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Generate Preview Text Switch */}
+              <div className="flex items-start justify-between gap-3 pt-5 border-t border-border/45">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-medium text-foreground">Generate Preview Text</div>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    Auto-write a matching audition line alongside the voice.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={generatePreviewText}
+                  onClick={() => setGeneratePreviewText((v) => !v)}
+                  className={cn(
+                    "relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer mt-0.5",
+                    generatePreviewText ? "bg-foreground" : "bg-muted border border-border",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "inline-block h-4 w-4 rounded-full bg-background shadow-xs transition-transform mt-0.5",
+                      generatePreviewText ? "translate-x-4" : "translate-x-0.5",
+                    )}
+                  />
+                </button>
+              </div>
+
+              {/* Guidance Scale Slider */}
+              <div className="space-y-3 pt-5 border-t border-border/45">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-foreground">Guidance Scale</span>
+                  <span className="text-[11px] font-mono text-muted-foreground">
+                    {Math.round(guidanceScale * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={guidanceScale}
+                  onChange={(e) => setGuidanceScale(Number(e.target.value))}
+                  className="w-full accent-foreground cursor-pointer"
+                  aria-label="Guidance Scale"
+                />
+                <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                  <span>Creative</span>
+                  <span>Strict</span>
+                </div>
+                <div className="rounded-lg bg-background/60 border border-border/50 px-3 py-1.5 text-[10px] font-mono text-muted-foreground flex items-center justify-between">
+                  {liveGuidanceChips.map((chip) => (
+                    <span key={chip}>{chip}</span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Compute / Colab */}
+              <div className="space-y-3 pt-5 border-t border-border/45">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-medium text-muted-foreground">
+                    Google Colab GPU
+                  </label>
+                  <select
+                    value={colabAccountId}
+                    disabled={allowDevOffline}
+                    onChange={(e) => setColabAccountId(e.target.value)}
+                    className="w-full h-8 rounded-lg border border-border/60 bg-background/70 px-2.5 text-xs text-foreground disabled:opacity-40 focus:outline-none"
+                  >
+                    <option value="">Auto ({colabAccounts.length} active)</option>
+                    {colabAccounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.label} ({a.default_gpu})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={allowDevOffline}
+                    onChange={(e) => setAllowDevOffline(e.target.checked)}
+                    className="accent-foreground"
+                  />
+                  <RiFlaskLine className="h-3.5 w-3.5" />
+                  <span>Offline Preview (instant test tones)</span>
+                </label>
+              </div>
+            </div>
+          ) : (
+            /* History Tab — Clean Chronological Runs List */
+            <div className="p-3 space-y-1.5 flex-1 overflow-y-auto">
+              {recentJobs.length === 0 ? (
+                <div className="py-12 text-center text-xs text-muted-foreground">
+                  No voice generations yet.
+                </div>
+              ) : (
+                recentJobs.map((item) => {
+                  const isCurrent = job?.job_id === item.job_id;
+                  return (
+                    <button
+                      key={item.job_id}
+                      type="button"
+                      onClick={() => {
+                        stopAudio();
+                        setJob(item);
+                        setSelectedIndices([0]);
+                        setVoiceName(suggestVoiceNameFromPrompt(item.prompt));
+                        try {
+                          window.localStorage.setItem(ACTIVE_JOB_STORAGE_KEY, item.job_id);
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className={cn(
+                        "w-full rounded-xl p-3 text-left transition-colors cursor-pointer border",
+                        isCurrent
+                          ? "bg-muted/60 border-border"
+                          : "bg-transparent border-transparent hover:bg-muted/35",
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-foreground/80 truncate">
+                          <span
+                            className={cn(
+                              "h-1.5 w-1.5 rounded-full shrink-0",
+                              item.status === "complete"
+                                ? "bg-emerald-400"
+                                : item.status === "failed"
+                                  ? "bg-rose-400"
+                                  : "bg-amber-400 animate-pulse",
+                            )}
+                          />
+                          {item.model_name || item.model_id}
+                        </span>
+                        <span className="shrink-0 font-mono">
+                          {formatRelativeTime(item.created_at)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-foreground/90 line-clamp-2 mt-1 leading-relaxed">
+                        {item.prompt}
+                      </p>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
         </aside>
       )}
     </div>

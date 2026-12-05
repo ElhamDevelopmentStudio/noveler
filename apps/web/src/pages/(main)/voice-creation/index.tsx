@@ -1,6 +1,6 @@
 import { useState } from "react";
 import useSWR from "swr";
-import { RiFolderLine, RiMicLine, RiSparklingLine } from "@remixicon/react";
+import { RiEqualizerLine, RiFolderLine, RiMicLine, RiSparklingLine } from "@remixicon/react";
 import type { Voice } from "@novelova/shared-types";
 import { AppHeader } from "@/components/app-header";
 import { getVoices } from "@/services/voices";
@@ -20,12 +20,13 @@ function loadInitialMode(): CreationMode {
   } catch {
     // ignore storage errors
   }
-  return "clone";
+  return "design";
 }
 
 export function VoiceCreationPage() {
   const [mode, setModeState] = useState<CreationMode>(loadInitialMode);
   const [editingDraft, setEditingDraft] = useState<Voice | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
 
   const setMode = (next: CreationMode | ((prev: CreationMode) => CreationMode)) => {
     setModeState((prev) => {
@@ -45,83 +46,108 @@ export function VoiceCreationPage() {
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
-      <AppHeader
-        breadcrumbs={[{ label: "Voice Creation" }]}
-        actions={
+      <AppHeader breadcrumbs={[{ label: "Voice Creation" }]} />
+
+      {/* Unified Architectural Studio Sub-Header (OpenAI Audio / Hume AI / ElevenLabs pattern) */}
+      <div className="sticky top-0 z-20 h-13 border-b border-border/60 bg-background/85 backdrop-blur-md px-5 sm:px-8 flex items-center justify-between gap-4">
+        {/* Left: Clean Underline Mode Tabs */}
+        <div className="flex items-center gap-1 h-full">
+          <button
+            type="button"
+            onClick={() => setMode("design")}
+            className={cn(
+              "relative h-full inline-flex items-center gap-1.5 px-3 text-xs font-medium transition-colors cursor-pointer",
+              mode === "design"
+                ? "text-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <RiSparklingLine className="h-3.5 w-3.5" />
+            <span>Voice Design</span>
+            {mode === "design" && (
+              <span className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-foreground" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMode("clone")}
+            className={cn(
+              "relative h-full inline-flex items-center gap-1.5 px-3 text-xs font-medium transition-colors cursor-pointer",
+              mode === "clone"
+                ? "text-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <RiMicLine className="h-3.5 w-3.5" />
+            <span>Instant Voice Clone</span>
+            {mode === "clone" && (
+              <span className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-foreground" />
+            )}
+          </button>
+        </div>
+
+        {/* Right: Drafts & Inspector Toggle */}
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setMode((m) => (m === "drafts" ? "design" : "drafts"))}
             className={cn(
               "inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer",
               mode === "drafts"
-                ? "bg-foreground text-background border-foreground"
-                : "border-border/80 text-muted-foreground hover:text-foreground hover:bg-muted",
+                ? "bg-muted text-foreground border-border"
+                : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/50",
             )}
           >
             <RiFolderLine className="h-3.5 w-3.5" />
-            <span>Drafts ({drafts.length})</span>
+            <span>Drafts</span>
+            {drafts.length > 0 && (
+              <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-muted text-[10px] font-mono text-foreground/80">
+                {drafts.length}
+              </span>
+            )}
           </button>
-        }
-      />
 
-      <main className="flex-1 w-full px-6 sm:px-8 py-10 sm:py-14 space-y-8">
-        {/* Clean Title + Mode Switcher */}
-        <div className="max-w-3xl mx-auto flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="space-y-1">
-            <h1 className="font-display text-2xl sm:text-3xl font-medium tracking-tight text-foreground">
-              Voice Creation
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Clone a voice from reference audio or design one from a prompt.
-            </p>
-          </div>
-
-          <div className="inline-flex rounded-xl border border-border/80 bg-muted/40 p-1 self-start sm:self-auto">
+          {mode === "design" && (
             <button
               type="button"
-              onClick={() => setMode("clone")}
+              onClick={() => setInspectorOpen((o) => !o)}
               className={cn(
-                "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer",
-                mode === "clone"
-                  ? "bg-card text-foreground shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground",
+                "inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer",
+                inspectorOpen
+                  ? "bg-muted text-foreground border-border"
+                  : "border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/50",
               )}
+              title="Toggle Settings & History rail"
             >
-              <RiMicLine className="h-3.5 w-3.5" />
-              <span>Instant Voice Clone</span>
+              <RiEqualizerLine className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Settings</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setMode("design")}
-              className={cn(
-                "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer",
-                mode === "design"
-                  ? "bg-card text-foreground shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <RiSparklingLine className="h-3.5 w-3.5" />
-              <span>Voice Design</span>
-            </button>
-          </div>
+          )}
         </div>
+      </div>
 
-        {/* Active Panel */}
-        {mode === "clone" ? (
+      {/* Main Workspace */}
+      {mode === "design" ? (
+        <VoiceDesignPanel
+          initialDraft={editingDraft}
+          inspectorOpen={inspectorOpen}
+          onToggleInspector={() => setInspectorOpen((o) => !o)}
+          onVoicesSaved={() => {
+            void mutateDrafts();
+          }}
+          onDraftsChanged={() => void mutateDrafts()}
+        />
+      ) : mode === "clone" ? (
+        <main className="flex-1 w-full px-6 sm:px-8 py-10">
           <InstantVoiceClonePanel
             onVoiceSaved={(_voice, dest) => {
               if (dest === "draft") void mutateDrafts();
             }}
           />
-        ) : mode === "design" ? (
-          <VoiceDesignPanel
-            initialDraft={editingDraft}
-            onVoicesSaved={() => {
-              void mutateDrafts();
-            }}
-            onDraftsChanged={() => void mutateDrafts()}
-          />
-        ) : (
+        </main>
+      ) : (
+        <main className="flex-1 w-full px-6 sm:px-8 py-10">
           <StudioDraftsDrawer
             drafts={drafts}
             onLoadDraft={(draft) => {
@@ -130,8 +156,8 @@ export function VoiceCreationPage() {
             }}
             onDraftsChanged={() => void mutateDrafts()}
           />
-        )}
-      </main>
+        </main>
+      )}
     </div>
   );
 }
