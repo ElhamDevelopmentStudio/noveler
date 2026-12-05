@@ -35,6 +35,9 @@ const ArenaPage = lazy(() =>
 const VoiceCreationPage = lazy(() =>
   import("../pages/(main)/voice-creation").then((m) => ({ default: m.VoiceCreationPage })),
 );
+const SoundEffectsPage = lazy(() =>
+  import("../pages/(main)/sound-effects").then((m) => ({ default: m.SoundEffectsPage })),
+);
 
 function LazyRoute({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<GlobalLoading />}>{children}</Suspense>;
@@ -169,6 +172,14 @@ export const mainRoutes: RouteObject[] = [
     element: (
       <ProtectedRoute>
         <VoiceCreationPage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/sound-effects",
+    element: (
+      <ProtectedRoute>
+        <SoundEffectsPage />
       </ProtectedRoute>
     ),
   },

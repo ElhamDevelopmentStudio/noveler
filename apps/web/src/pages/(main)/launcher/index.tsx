@@ -89,8 +89,8 @@ export function LauncherPage() {
             </p>
           </div>
 
-          {/* Clean, Extensible Destination Tiles */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Clean, Extensible Destination Tiles (3-top / 2-bottom balanced grid for 5 tiles) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {LAUNCHER_DESTINATIONS.map((dest) => {
               const Icon = dest.icon;
 

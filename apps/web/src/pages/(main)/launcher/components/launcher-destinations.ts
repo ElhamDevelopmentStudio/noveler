@@ -1,5 +1,11 @@
 import type { ComponentType } from "react";
-import { RiBookOpenLine, RiEqualizerLine, RiMicLine, RiSparklingLine } from "@remixicon/react";
+import {
+  RiBookOpenLine,
+  RiEqualizerLine,
+  RiMicLine,
+  RiSoundModuleLine,
+  RiSparklingLine,
+} from "@remixicon/react";
 
 export interface LauncherDestination {
   id: string;
@@ -42,9 +48,17 @@ export const LAUNCHER_DESTINATIONS: LauncherDestination[] = [
   {
     id: "voice-creation",
     title: "Voice Creation",
-    subtitle: "Instant clone & Qwen3 voice design",
+    subtitle: "Instant clone & AI voice design",
     to: "/voice-creation",
     shortcut: "4",
     icon: RiMicLine,
+  },
+  {
+    id: "sound-effects",
+    title: "Sound Effects",
+    subtitle: "Foley, ambiences & seamless loops",
+    to: "/sound-effects",
+    shortcut: "5",
+    icon: RiSoundModuleLine,
   },
 ];
