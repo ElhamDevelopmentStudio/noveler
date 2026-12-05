@@ -16,6 +16,7 @@ from app.models.sfx_creation_job import SfxCreationJobModel
 from app.models.sfx_cue_job import SfxCueJobModel
 from app.models.sfx_design_job import SfxDesignJobModel
 from app.models.tagging_job import TaggingJobModel
+from app.models.transcription_job import TranscriptionJobModel
 from app.models.user import UserModel, UserRole
 from app.models.voice import VoiceModel
 from app.models.voice_creation_job import VoiceCreationJobModel
@@ -46,6 +47,7 @@ __all__ = [
     "SfxCueJobModel",
     "SfxDesignJobModel",
     "TaggingJobModel",
+    "TranscriptionJobModel",
     "STATUS_LABELS",
     "DEFAULT_PROJECT_SETTINGS",
     "UserModel",

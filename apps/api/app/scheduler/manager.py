@@ -88,10 +88,12 @@ async def sync_in_flight_voice_creation_jobs():
     async with _voice_creation_sync_lock:
         try:
             from app.services.sfx_creation import StandaloneSfxCreationService
+            from app.services.speech_to_text import SpeechToTextService
             from app.services.voice_creation import StandaloneVoiceCreationService
 
             await StandaloneVoiceCreationService.sweep_in_flight_jobs()
             await StandaloneSfxCreationService.sweep_in_flight_jobs()
+            await SpeechToTextService.sweep_in_flight_jobs()
         except Exception as err:
             logger.warning("[Scheduler] sync_in_flight_voice_creation_jobs failed: %s", err)
 
