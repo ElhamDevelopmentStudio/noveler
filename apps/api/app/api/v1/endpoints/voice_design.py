@@ -15,6 +15,10 @@ from app.services.voice_creation import (
     generate_preview_text_for_prompt,
 )
 from app.services.voice_design import VoiceDesignService
+from app.services.voice_design_models import (
+    DEFAULT_VOICE_DESIGN_MODEL_ID,
+    list_voice_design_models,
+)
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from novelova_core.models import ApiResponse
@@ -33,6 +37,7 @@ class StandaloneVoiceDesignRequest(BaseModel):
     preview_text: str | None = Field(default=None, max_length=1500)
     generate_preview_text: bool = Field(default=True)
     guidance_scale: float = Field(default=0.5, ge=0.0, le=1.0)
+    model_id: str = Field(default=DEFAULT_VOICE_DESIGN_MODEL_ID, max_length=120)
     colab_account_id: str | None = Field(default=None)
     allow_dev_offline: bool = Field(default=False)
 
@@ -43,6 +48,15 @@ class StandaloneVoiceSaveRequest(BaseModel):
     gender: str = Field(default="neutral")
     destination: str = Field(default="bank", pattern="^(bank|draft)$")
     is_global: bool = Field(default=True)
+
+
+@router.get("/voice-design/models")
+async def get_voice_design_models(
+    current_user: UserModel = Depends(get_current_user),
+):
+    """List available zero-reference Voice Design models with T4 specs and guidance modes."""
+    models = list_voice_design_models()
+    return ApiResponse(data={"models": models, "total": len(models)}, message="Voice Design models retrieved")
 
 
 @router.post("/voice-design/preview-text")
@@ -61,7 +75,7 @@ async def create_standalone_voice_design(
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Run standalone Qwen3-TTS VoiceDesign generating 3 seed variations on Google Colab."""
+    """Run standalone Voice Design generating 3 seed variations on Google Colab."""
     data = await StandaloneVoiceCreationService.start_job(
         user=current_user,
         prompt=payload.prompt,
@@ -71,6 +85,7 @@ async def create_standalone_voice_design(
         colab_account_id=payload.colab_account_id,
         allow_dev_offline=payload.allow_dev_offline,
         db=db,
+        model_id=payload.model_id,
     )
     return ApiResponse(data=data, message="Voice Design generation started")
 

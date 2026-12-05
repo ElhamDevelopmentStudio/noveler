@@ -30,6 +30,11 @@ from app.models.user import UserModel
 from app.models.voice import VoiceModel
 from app.services.colab_worker import ColabWorkerService
 from app.services.voice import VoiceService
+from app.services.voice_design_models import (
+    DEFAULT_VOICE_DESIGN_MODEL_ID,
+    get_voice_design_adapter,
+    list_voice_design_models,
+)
 from novelova_core.exceptions import NotFoundError, ValidationError
 from novelova_core.logging import setup_logger
 from sqlalchemy import select
@@ -42,33 +47,8 @@ STUDIO_JOBS_DIR = Path(tempfile.gettempdir()) / "novelova_voice_creation_jobs"
 
 
 def map_guidance_scale_to_qwen3_params(guidance_scale: float) -> dict[str, Any]:
-    """Map Guidance Scale [0.0..1.0] honestly to Qwen3-TTS autoregressive sampling kwargs.
-
-    - 0.0 (Low / Creative): temperature=1.00, top_p=0.95, top_k=50, repetition_penalty=1.02
-    - 0.5 (Balanced):       temperature=0.80, top_p=0.90, top_k=40, repetition_penalty=1.05
-    - 1.0 (High / Strict):  temperature=0.55, top_p=0.80, top_k=25, repetition_penalty=1.08
-    """
-    g = max(0.0, min(1.0, float(guidance_scale)))
-    if g <= 0.5:
-        t = g / 0.5
-        temp = 1.00 + (0.80 - 1.00) * t
-        top_p = 0.95 + (0.90 - 0.95) * t
-        top_k = int(round(50 + (40 - 50) * t))
-        rep = 1.02 + (1.05 - 1.02) * t
-    else:
-        t = (g - 0.5) / 0.5
-        temp = 0.80 + (0.55 - 0.80) * t
-        top_p = 0.90 + (0.80 - 0.90) * t
-        top_k = int(round(40 + (25 - 40) * t))
-        rep = 1.05 + (1.08 - 1.05) * t
-
-    return {
-        "guidance_scale": round(g, 2),
-        "temperature": round(temp, 3),
-        "top_p": round(top_p, 3),
-        "top_k": top_k,
-        "repetition_penalty": round(rep, 3),
-    }
+    """Map Guidance Scale [0.0..1.0] honestly to Qwen3-TTS autoregressive sampling kwargs."""
+    return get_voice_design_adapter(DEFAULT_VOICE_DESIGN_MODEL_ID).map_guidance(guidance_scale)
 
 
 async def generate_preview_text_for_prompt(prompt: str) -> str:
@@ -148,118 +128,21 @@ def build_standalone_voice_design_colab_script(
     r2_bucket: str | None,
     r2_access_key: str | None,
     r2_secret_key: str | None,
+    model_id: str | None = None,
 ) -> str:
-    """Self-contained Colab GPU script running Qwen3-TTS VoiceDesign for 3 seed variations."""
-    cfg_json = json.dumps(
-        {
-            "job_id": job_id,
-            "prompt": prompt,
-            "preview_text": preview_text,
-            "sampling_params": sampling_params,
-            "seeds": seeds,
-        }
+    """Self-contained Colab GPU script running the selected Voice Design model for 3 seed variations."""
+    adapter = get_voice_design_adapter(model_id)
+    return adapter.build_colab_script(
+        job_id=job_id,
+        prompt=prompt,
+        preview_text=preview_text,
+        sampling_params=sampling_params,
+        seeds=seeds,
+        r2_endpoint=r2_endpoint,
+        r2_bucket=r2_bucket,
+        r2_access_key=r2_access_key,
+        r2_secret_key=r2_secret_key,
     )
-    return f'''# Novelova Standalone Voice Creation Studio Worker (Colab GPU)
-# Job ID: {job_id}
-# Model: {QWEN_VOICE_DESIGN_MODEL_ID}
-
-import io
-import json
-import subprocess
-import sys
-import time
-from datetime import datetime, timezone
-
-CFG = json.loads({cfg_json!r})
-JOB_ID = CFG["job_id"]
-MODEL_ID = "{QWEN_VOICE_DESIGN_MODEL_ID}"
-R2_ENDPOINT = "{r2_endpoint or ''}"
-R2_BUCKET = "{r2_bucket or 'novelova'}"
-R2_ACCESS_KEY = "{r2_access_key or ''}"
-R2_SECRET_KEY = "{r2_secret_key or ''}"
-
-subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "qwen-tts", "soundfile", "boto3"])
-
-import boto3
-import numpy as np
-import soundfile as sf
-import torch
-from qwen_tts import Qwen3TTSModel
-
-s3 = boto3.client(
-    "s3",
-    endpoint_url=R2_ENDPOINT,
-    aws_access_key_id=R2_ACCESS_KEY,
-    aws_secret_access_key=R2_SECRET_KEY,
-    region_name="auto",
-)
-
-def write_receipt(status, variations, error=None):
-    payload = {{
-        "job_id": JOB_ID,
-        "status": status,
-        "variations": variations,
-        "error": error,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }}
-    s3.put_object(
-        Bucket=R2_BUCKET,
-        Key=f"jobs/{{JOB_ID}}/receipt.json",
-        Body=json.dumps(payload, indent=2).encode("utf-8"),
-        ContentType="application/json",
-    )
-
-variations = []
-write_receipt("running", variations)
-
-try:
-    dtype = torch.bfloat16 if (torch.cuda.is_available() and torch.cuda.get_device_capability(0)[0] >= 8) else torch.float16
-    model = Qwen3TTSModel.from_pretrained(MODEL_ID, device_map="cuda:0", dtype=dtype)
-    sp = CFG["sampling_params"]
-
-    for idx, seed in enumerate(CFG["seeds"]):
-        t0 = time.time()
-        torch.manual_seed(int(seed))
-        if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(int(seed))
-        with torch.inference_mode():
-            wavs, sr = model.generate_voice_design(
-                text=CFG["preview_text"],
-                language="English",
-                instruct=CFG["prompt"],
-                temperature=float(sp["temperature"]),
-                top_p=float(sp["top_p"]),
-                top_k=int(sp["top_k"]),
-                repetition_penalty=float(sp["repetition_penalty"]),
-                max_new_tokens=1536,
-            )
-        audio_np = np.asarray(wavs[0], dtype=np.float32).squeeze()
-        peak = float(np.max(np.abs(audio_np))) if audio_np.size > 0 else 0.0
-        if peak > 1e-6:
-            audio_np = audio_np * (0.89 / peak)
-        buf = io.BytesIO()
-        sf.write(buf, audio_np, sr, format="WAV", subtype="PCM_16")
-        wav_bytes = buf.getvalue()
-        dur_sec = round(len(audio_np) / float(sr), 2) if sr else 0.0
-
-        r2_key = f"voices/studio_jobs/{{JOB_ID}}/var_{{idx}}.wav"
-        s3.put_object(Bucket=R2_BUCKET, Key=r2_key, Body=wav_bytes, ContentType="audio/wav")
-        variations.append({{
-            "index": idx,
-            "label": f"Voice {{idx + 1}}",
-            "seed": int(seed),
-            "storage_key": r2_key,
-            "duration_seconds": dur_sec,
-            "gen_seconds": round(time.time() - t0, 2),
-        }})
-        write_receipt("running", variations)
-
-    write_receipt("complete", variations)
-    print(f"Done! Uploaded {{len(variations)}} variations for {{JOB_ID}}")
-except Exception as exc:
-    write_receipt("failed", variations, error=str(exc))
-    raise
-'''
 
 
 class StandaloneVoiceCreationService:
@@ -313,23 +196,28 @@ class StandaloneVoiceCreationService:
         colab_account_id: str | None,
         allow_dev_offline: bool,
         db: AsyncSession,
+        model_id: str | None = None,
     ) -> dict[str, Any]:
         clean_prompt = prompt.strip()
         if len(clean_prompt) < 5:
             raise ValidationError("Please describe the voice (at least 5 characters).")
 
+        adapter = get_voice_design_adapter(model_id)
+
         resolved_preview = (preview_text or "").strip()
         if generate_preview_text or not resolved_preview:
             resolved_preview = await generate_preview_text_for_prompt(clean_prompt)
 
-        sampling = map_guidance_scale_to_qwen3_params(guidance_scale)
+        sampling = adapter.map_guidance(guidance_scale)
         seeds = [random.randint(1000, 999999) for _ in range(3)]
         job_id = f"vdstudio_{uuid.uuid4().hex[:12]}"
 
         meta: dict[str, Any] = {
             "job_id": job_id,
             "user_id": user.id,
-            "model_id": QWEN_VOICE_DESIGN_MODEL_ID,
+            "model_id": adapter.info.id,
+            "model_name": adapter.info.name,
+            "hf_repo": adapter.info.hf_repo,
             "prompt": clean_prompt,
             "preview_text": resolved_preview,
             "generate_preview_text": generate_preview_text,
@@ -393,6 +281,7 @@ class StandaloneVoiceCreationService:
             r2_bucket=settings.R2_BUCKET,
             r2_access_key=settings.R2_ACCESS_KEY_ID,
             r2_secret_key=settings.R2_SECRET_ACCESS_KEY,
+            model_id=adapter.info.id,
         )
         runtime = await ColabWorkerService.provision_gpu_runtime(account=account)
         endpoint = runtime["endpoint"]
@@ -511,7 +400,9 @@ class StandaloneVoiceCreationService:
                 status=status_val,
                 source_type="design",
                 design_settings_json={
-                    "model_id": meta.get("model_id", QWEN_VOICE_DESIGN_MODEL_ID),
+                    "model_id": meta.get("model_id", DEFAULT_VOICE_DESIGN_MODEL_ID),
+                    "model_name": meta.get("model_name"),
+                    "hf_repo": meta.get("hf_repo", QWEN_VOICE_DESIGN_MODEL_ID),
                     "prompt": meta.get("prompt"),
                     "preview_text": meta.get("preview_text"),
                     "generate_preview_text": meta.get("generate_preview_text", True),
