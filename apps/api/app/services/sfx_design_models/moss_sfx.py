@@ -114,7 +114,7 @@ sr = default_sr
             looping=looping,
             sampling_params=sampling_params,
             seeds=seeds,
-            pip_packages=["transformers>=4.46.0", "accelerate", "torchaudio", "soundfile", "boto3"],
+            pip_packages=["transformers>=4.46.0", "accelerate", "soundfile", "boto3"],
             load_model_code=load_code,
             generate_variation_code=gen_code,
             r2_endpoint=r2_endpoint,

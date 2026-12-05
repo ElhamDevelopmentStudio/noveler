@@ -205,7 +205,14 @@ write_receipt("running", variations, stage=f"Installing {{MODEL_NAME}} dependenc
 try:
     extra_pkgs = [p for p in {pip_list_literal} if p not in ("boto3", "soundfile")]
     if extra_pkgs:
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q"] + extra_pkgs)
+        res = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-q"] + extra_pkgs,
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0:
+            err_tail = (res.stderr or res.stdout or "").strip().splitlines()[-4:]
+            raise RuntimeError(f"pip install failed: {{' | '.join(err_tail)}}")
 
     import torch
 
