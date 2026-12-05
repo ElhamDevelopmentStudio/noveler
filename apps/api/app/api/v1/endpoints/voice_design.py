@@ -90,13 +90,25 @@ async def create_standalone_voice_design(
     return ApiResponse(data=data, message="Voice Design generation started")
 
 
+@router.get("/voice-design/standalone/jobs")
+async def list_standalone_voice_design_jobs(
+    limit: int = Query(default=15, ge=1, le=50),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List recent standalone Voice Design jobs for the current user (survives page refresh)."""
+    jobs = await StandaloneVoiceCreationService.list_jobs(current_user.id, db, limit=limit)
+    return ApiResponse(data={"jobs": jobs, "total": len(jobs)}, message="Voice Design jobs retrieved")
+
+
 @router.get("/voice-design/standalone/{job_id}")
 async def get_standalone_voice_design_job(
     job_id: str,
     current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """Poll standalone Voice Design job status and 3 generated variations."""
-    data = await StandaloneVoiceCreationService.get_job(job_id, current_user.id)
+    data = await StandaloneVoiceCreationService.get_job(job_id, current_user.id, db)
     return ApiResponse(data=data, message="Voice Design job retrieved")
 
 
@@ -105,10 +117,11 @@ async def get_standalone_voice_design_audio(
     job_id: str,
     variation_index: int,
     current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """Stream CORS-safe WAV bytes for one Voice Design variation (0, 1, or 2)."""
     wav_bytes = await StandaloneVoiceCreationService.get_variation_audio_bytes(
-        job_id, variation_index, current_user.id
+        job_id, variation_index, current_user.id, db
     )
     return Response(
         content=wav_bytes,

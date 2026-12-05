@@ -1,11 +1,13 @@
-"""Standalone Voice Creation Studio service (Voice Design with Qwen3-TTS-12Hz-1.7B-VoiceDesign).
+"""Standalone Voice Creation Studio service (multi-model, DB-persistent, auto-drafting).
 
-- Honest `guidance_scale` (0.0 Creative -> 1.0 Strict) mapped directly to Qwen3-TTS
-  autoregressive sampling kwargs (`temperature`, `top_p`, `top_k`, `repetition_penalty`).
-- Generates 3 distinct seed variations per run on Google Colab (or offline dev preview)
-  so the user can audition and save 1, 2, or all 3 to either Voice Bank (default) or
-  Voice Studio Draft.
-- LLM-powered `generate_preview_text_for_prompt` matching the user's voice prompt.
+- Supports 8 T4-safe zero-reference Voice Design models via `voice_design_models`.
+- Persists every job in `voice_creation_jobs` so page refreshes or server restarts
+  never lose in-flight or completed generations.
+- Automatically and idempotently saves every generated variation into Voice Studio
+  Drafts (`voices.status = 'draft'`) the moment it finishes (via API poll OR
+  background APScheduler sweep), so un-auditioned / unassigned generations NEVER
+  disappear. Promoting to Voice Bank updates the existing draft in place without
+  creating duplicates.
 """
 
 from __future__ import annotations
@@ -19,7 +21,6 @@ import tempfile
 import uuid
 import wave
 from array import array
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,16 +29,16 @@ from app.core.storage import get_s3_client
 from app.models.colab_account import ColabAccountModel
 from app.models.user import UserModel
 from app.models.voice import VoiceModel
+from app.models.voice_creation_job import VoiceCreationJobModel
 from app.services.colab_worker import ColabWorkerService
 from app.services.voice import VoiceService
 from app.services.voice_design_models import (
     DEFAULT_VOICE_DESIGN_MODEL_ID,
     get_voice_design_adapter,
-    list_voice_design_models,
 )
 from novelova_core.exceptions import NotFoundError, ValidationError
 from novelova_core.logging import setup_logger
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = setup_logger("novelova.voice_creation")
@@ -49,6 +50,23 @@ STUDIO_JOBS_DIR = Path(tempfile.gettempdir()) / "novelova_voice_creation_jobs"
 def map_guidance_scale_to_qwen3_params(guidance_scale: float) -> dict[str, Any]:
     """Map Guidance Scale [0.0..1.0] honestly to Qwen3-TTS autoregressive sampling kwargs."""
     return get_voice_design_adapter(DEFAULT_VOICE_DESIGN_MODEL_ID).map_guidance(guidance_scale)
+
+
+def _infer_gender_from_prompt(prompt: str) -> str:
+    low = (prompt or "").lower()
+    female_hits = sum(
+        1 for k in ("female", "woman", "girl", "lady", "mother", "grandmother", "she ", "soprano")
+        if k in low
+    )
+    male_hits = sum(
+        1 for k in ("male", "man", "boy", "gentleman", "father", "grandfather", "he ", "baritone")
+        if k in low
+    )
+    if female_hits > male_hits:
+        return "female"
+    if male_hits > female_hits:
+        return "male"
+    return "neutral"
 
 
 async def generate_preview_text_for_prompt(prompt: str) -> str:
@@ -76,7 +94,6 @@ async def generate_preview_text_for_prompt(prompt: str) -> str:
     except Exception as exc:
         logger.debug("LLM preview text fallback used: %s", exc)
 
-    # Clean deterministic fallback tailored to common voice traits
     low = clean.lower()
     if any(k in low for k in ("whisper", "eerie", "dark", "horror", "villain", "cold")):
         return "Do not look behind you when the corridor goes quiet. Every shadow in this hall remembers the name you tried to bury."
@@ -147,43 +164,170 @@ def build_standalone_voice_design_colab_script(
 
 class StandaloneVoiceCreationService:
     @staticmethod
-    def _meta_path(job_id: str) -> Path:
-        STUDIO_JOBS_DIR.mkdir(parents=True, exist_ok=True)
-        return STUDIO_JOBS_DIR / f"{job_id}_meta.json"
+    def _default_draft_base_name(prompt: str, model_name: str | None) -> str:
+        snippet = (prompt or "").strip().split(".")[0].split(",")[0].strip()
+        if len(snippet) > 42:
+            snippet = snippet[:42].rsplit(" ", 1)[0].strip()
+        return snippet or (model_name or "Designed Voice")
 
     @classmethod
-    def _save_job_meta(cls, job_id: str, meta: dict[str, Any]) -> None:
-        cls._meta_path(job_id).write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    async def _read_variation_wav_bytes_raw(
+        cls,
+        job_id: str,
+        prompt: str,
+        var: dict[str, Any],
+    ) -> bytes:
+        idx = int(var.get("index", 0))
+        key = str(var.get("storage_key") or "")
+        if key.startswith("dev_studio/"):
+            p = STUDIO_JOBS_DIR / f"{job_id}_var_{idx}.wav"
+            if p.is_file():
+                return p.read_bytes()
+            return _synthesize_dev_variation_wav(prompt, idx)
+
         s3 = get_s3_client()
-        if s3 and settings.is_r2_configured:
-            try:
-                s3.put_object(
-                    Bucket=settings.R2_BUCKET,
-                    Key=f"jobs/{job_id}/studio_meta.json",
-                    Body=json.dumps(meta).encode("utf-8"),
-                    ContentType="application/json",
-                )
-            except Exception:
-                pass
+        if s3 and settings.is_r2_configured and key:
+            obj = await asyncio.to_thread(s3.get_object, Bucket=settings.R2_BUCKET, Key=key)
+            return await asyncio.to_thread(obj["Body"].read)
+
+        raise NotFoundError("Variation audio bytes not available")
 
     @classmethod
-    async def _load_job_meta(cls, job_id: str) -> dict[str, Any]:
-        p = cls._meta_path(job_id)
-        if p.is_file():
-            return json.loads(p.read_text(encoding="utf-8"))
-        s3 = get_s3_client()
-        if s3 and settings.is_r2_configured:
+    async def _sync_job_from_r2_and_auto_draft(
+        cls,
+        job: VoiceCreationJobModel,
+        db: AsyncSession,
+    ) -> VoiceCreationJobModel:
+        """Poll R2 receipt if job is running/queued, and auto-draft any ready variations."""
+        changed = False
+
+        if job.status in ("running", "queued"):
+            s3 = get_s3_client()
+            if s3 and settings.is_r2_configured:
+                try:
+                    obj = await asyncio.to_thread(
+                        s3.get_object, Bucket=settings.R2_BUCKET, Key=f"jobs/{job.id}/receipt.json"
+                    )
+                    raw = await asyncio.to_thread(obj["Body"].read)
+                    receipt = json.loads(raw.decode("utf-8"))
+
+                    new_status = receipt.get("status", job.status)
+                    new_error = receipt.get("error")
+                    incoming_vars = receipt.get("variations") or []
+
+                    # Merge any existing draft_voice_id onto incoming variations
+                    existing_by_idx = {
+                        int(v.get("index", -1)): v for v in (job.variations_json or [])
+                    }
+                    merged_vars: list[dict[str, Any]] = []
+                    for iv in incoming_vars:
+                        idx = int(iv.get("index", -1))
+                        prev = existing_by_idx.get(idx, {})
+                        merged = dict(iv)
+                        if prev.get("draft_voice_id"):
+                            merged["draft_voice_id"] = prev["draft_voice_id"]
+                        merged_vars.append(merged)
+
+                    if (
+                        new_status != job.status
+                        or new_error != job.error_message
+                        or len(merged_vars) != len(job.variations_json or [])
+                    ):
+                        job.status = new_status
+                        job.error_message = new_error
+                        job.variations_json = merged_vars
+                        changed = True
+                except Exception:
+                    # Receipt not yet written by Colab worker
+                    pass
+
+        # Unequivocally auto-draft every completed variation so nothing is ever lost
+        if job.status == "complete" and not job.auto_drafted and (job.variations_json or []):
+            drafted = await cls._ensure_variations_auto_drafted(job, db)
+            if drafted:
+                changed = True
+
+        if changed:
+            await db.commit()
+            await db.refresh(job)
+
+        return job
+
+    @classmethod
+    async def _ensure_variations_auto_drafted(
+        cls,
+        job: VoiceCreationJobModel,
+        db: AsyncSession,
+    ) -> bool:
+        """Idempotently save all ready variations as Voice Studio Drafts (`status='draft'`)."""
+        variations = [dict(v) for v in (job.variations_json or [])]
+        if not variations:
+            return False
+
+        base_name = cls._default_draft_base_name(job.prompt, job.model_name)
+        inferred_gender = _infer_gender_from_prompt(job.prompt)
+        any_updated = False
+        all_drafted = True
+
+        for var in variations:
+            if var.get("draft_voice_id"):
+                continue
+            idx = int(var.get("index", 0))
             try:
-                obj = await asyncio.to_thread(
-                    s3.get_object, Bucket=settings.R2_BUCKET, Key=f"jobs/{job_id}/studio_meta.json"
+                wav_bytes = await cls._read_variation_wav_bytes_raw(job.id, job.prompt, var)
+            except Exception as exc:
+                logger.warning(
+                    "Could not read WAV for auto-drafting job %s var %s: %s",
+                    job.id,
+                    idx,
+                    exc,
                 )
-                raw = await asyncio.to_thread(obj["Body"].read)
-                data = json.loads(raw.decode("utf-8"))
-                p.write_text(json.dumps(data, indent=2), encoding="utf-8")
-                return data
-            except Exception:
-                pass
-        raise NotFoundError(f"Voice Design Studio job '{job_id}' not found")
+                all_drafted = False
+                continue
+
+            voice_id = str(uuid.uuid4())
+            voice_name = f"{base_name} #{idx + 1}"[:255]
+            storage_key = f"voices/{job.user_id}/{voice_id}/designed_var_{idx + 1}.wav"
+            VoiceService._upload_file_bytes(wav_bytes, storage_key, "audio/wav")
+
+            voice = VoiceModel(
+                id=voice_id,
+                user_id=job.user_id,
+                project_id=None,
+                name=voice_name,
+                gender=inferred_gender,
+                is_global=True,
+                audio_storage_key=storage_key,
+                reference_text=job.preview_text,
+                description=job.prompt,
+                duration_seconds=var.get("duration_seconds")
+                or VoiceService._calculate_audio_duration(wav_bytes),
+                default_seed=var.get("seed"),
+                status="draft",
+                source_type="design",
+                design_settings_json={
+                    "job_id": job.id,
+                    "model_id": job.model_id,
+                    "model_name": job.model_name,
+                    "hf_repo": job.hf_repo,
+                    "prompt": job.prompt,
+                    "preview_text": job.preview_text,
+                    "generate_preview_text": job.generate_preview_text,
+                    "sampling_params": job.sampling_params_json,
+                    "seed": var.get("seed"),
+                    "variation_index": idx,
+                    "auto_drafted": True,
+                },
+            )
+            db.add(voice)
+            var["draft_voice_id"] = voice_id
+            any_updated = True
+
+        if any_updated or (all_drafted and not job.auto_drafted):
+            job.variations_json = variations
+            job.auto_drafted = all_drafted
+            return True
+        return False
 
     @classmethod
     async def start_job(
@@ -212,22 +356,21 @@ class StandaloneVoiceCreationService:
         seeds = [random.randint(1000, 999999) for _ in range(3)]
         job_id = f"vdstudio_{uuid.uuid4().hex[:12]}"
 
-        meta: dict[str, Any] = {
-            "job_id": job_id,
-            "user_id": user.id,
-            "model_id": adapter.info.id,
-            "model_name": adapter.info.name,
-            "hf_repo": adapter.info.hf_repo,
-            "prompt": clean_prompt,
-            "preview_text": resolved_preview,
-            "generate_preview_text": generate_preview_text,
-            "sampling_params": sampling,
-            "seeds": seeds,
-            "status": "running",
-            "variations": [],
-            "error": None,
-            "created_at": datetime.now(UTC).isoformat(),
-        }
+        job = VoiceCreationJobModel(
+            id=job_id,
+            user_id=user.id,
+            model_id=adapter.info.id,
+            model_name=adapter.info.name,
+            hf_repo=adapter.info.hf_repo,
+            prompt=clean_prompt,
+            preview_text=resolved_preview,
+            generate_preview_text=generate_preview_text,
+            sampling_params_json=sampling,
+            seeds_json=seeds,
+            status="running",
+            variations_json=[],
+            auto_drafted=False,
+        )
 
         if allow_dev_offline:
             STUDIO_JOBS_DIR.mkdir(parents=True, exist_ok=True)
@@ -243,13 +386,19 @@ class StandaloneVoiceCreationService:
                         "seed": seed,
                         "storage_key": f"dev_studio/{job_id}/var_{idx}.wav",
                         "duration_seconds": 2.3,
+                        "sample_rate": adapter.info.sample_rate,
                         "gen_seconds": round(0.4 + idx * 0.15, 2),
                     }
                 )
-            meta["variations"] = variations
-            meta["status"] = "complete"
-            cls._save_job_meta(job_id, meta)
-            return meta
+            job.variations_json = variations
+            job.status = "complete"
+            db.add(job)
+            await db.flush()
+            # Unequivocally auto-draft all 3 variations immediately
+            await cls._ensure_variations_auto_drafted(job, db)
+            await db.commit()
+            await db.refresh(job)
+            return job.to_payload()
 
         # Dispatch to Google Colab GPU
         colab_accounts = list(
@@ -295,32 +444,60 @@ class StandaloneVoiceCreationService:
             await ColabWorkerService.unassign_runtime(account, endpoint)
             raise
 
-        meta["colab_account_id"] = account.id
-        cls._save_job_meta(job_id, meta)
-        return meta
+        job.colab_account_id = account.id
+        db.add(job)
+        await db.commit()
+        await db.refresh(job)
+        return job.to_payload()
 
     @classmethod
-    async def get_job(cls, job_id: str, user_id: str) -> dict[str, Any]:
-        meta = await cls._load_job_meta(job_id)
-        if meta.get("user_id") != user_id:
-            raise NotFoundError(f"Voice Design Studio job '{job_id}' not found")
+    async def list_jobs(
+        cls,
+        user_id: str,
+        db: AsyncSession,
+        limit: int = 15,
+    ) -> list[dict[str, Any]]:
+        """List user's recent Voice Design jobs, syncing active ones & auto-drafting completions."""
+        stmt = (
+            select(VoiceCreationJobModel)
+            .where(VoiceCreationJobModel.user_id == user_id)
+            .order_by(VoiceCreationJobModel.created_at.desc())
+            .limit(max(1, min(50, limit)))
+        )
+        jobs = list((await db.execute(stmt)).scalars().all())
+        synced = 0
+        for job in jobs:
+            if (job.status in ("running", "queued") or (job.status == "complete" and not job.auto_drafted)) and synced < 5:
+                await cls._sync_job_from_r2_and_auto_draft(job, db)
+                synced += 1
+        return [j.to_payload() for j in jobs]
 
-        if meta.get("status") in ("running", "queued"):
-            s3 = get_s3_client()
-            if s3 and settings.is_r2_configured:
-                try:
-                    obj = await asyncio.to_thread(
-                        s3.get_object, Bucket=settings.R2_BUCKET, Key=f"jobs/{job_id}/receipt.json"
-                    )
-                    raw = await asyncio.to_thread(obj["Body"].read)
-                    receipt = json.loads(raw.decode("utf-8"))
-                    meta["status"] = receipt.get("status", meta["status"])
-                    meta["variations"] = receipt.get("variations", meta["variations"])
-                    meta["error"] = receipt.get("error")
-                    cls._save_job_meta(job_id, meta)
-                except Exception:
-                    pass
-        return meta
+    @classmethod
+    async def _get_job_row(
+        cls,
+        job_id: str,
+        user_id: str,
+        db: AsyncSession,
+    ) -> VoiceCreationJobModel:
+        stmt = select(VoiceCreationJobModel).where(
+            VoiceCreationJobModel.id == job_id,
+            VoiceCreationJobModel.user_id == user_id,
+        )
+        job = (await db.execute(stmt)).scalar_one_or_none()
+        if not job:
+            raise NotFoundError(f"Voice Design Studio job '{job_id}' not found")
+        return job
+
+    @classmethod
+    async def get_job(
+        cls,
+        job_id: str,
+        user_id: str,
+        db: AsyncSession,
+    ) -> dict[str, Any]:
+        job = await cls._get_job_row(job_id, user_id, db)
+        await cls._sync_job_from_r2_and_auto_draft(job, db)
+        return job.to_payload()
 
     @classmethod
     async def get_variation_audio_bytes(
@@ -328,25 +505,17 @@ class StandaloneVoiceCreationService:
         job_id: str,
         variation_index: int,
         user_id: str,
+        db: AsyncSession,
     ) -> bytes:
-        meta = await cls.get_job(job_id, user_id)
-        var = next((v for v in meta.get("variations", []) if int(v.get("index", -1)) == variation_index), None)
+        job = await cls._get_job_row(job_id, user_id, db)
+        await cls._sync_job_from_r2_and_auto_draft(job, db)
+        var = next(
+            (v for v in (job.variations_json or []) if int(v.get("index", -1)) == variation_index),
+            None,
+        )
         if not var:
             raise NotFoundError(f"Variation #{variation_index} not ready yet")
-
-        key = str(var.get("storage_key") or "")
-        if key.startswith("dev_studio/"):
-            p = STUDIO_JOBS_DIR / f"{job_id}_var_{variation_index}.wav"
-            if p.is_file():
-                return p.read_bytes()
-            return _synthesize_dev_variation_wav(meta.get("prompt", ""), variation_index)
-
-        s3 = get_s3_client()
-        if s3 and settings.is_r2_configured:
-            obj = await asyncio.to_thread(s3.get_object, Bucket=settings.R2_BUCKET, Key=key)
-            return await asyncio.to_thread(obj["Body"].read)
-
-        raise NotFoundError("Variation audio bytes not available")
+        return await cls._read_variation_wav_bytes_raw(job.id, job.prompt, var)
 
     @classmethod
     async def save_selected_variations(
@@ -360,7 +529,9 @@ class StandaloneVoiceCreationService:
         is_global: bool,
         db: AsyncSession,
     ) -> list[VoiceModel]:
-        meta = await cls.get_job(job_id, user.id)
+        job = await cls._get_job_row(job_id, user.id, db)
+        await cls._sync_job_from_r2_and_auto_draft(job, db)
+
         clean_indices = sorted({int(i) for i in variation_indices if 0 <= int(i) <= 2})
         if not clean_indices:
             raise ValidationError("Select at least 1 voice variation to save.")
@@ -371,16 +542,39 @@ class StandaloneVoiceCreationService:
         if gender_clean not in {"male", "female", "neutral"}:
             gender_clean = "neutral"
 
-        created: list[VoiceModel] = []
+        variations = [dict(v) for v in (job.variations_json or [])]
+        saved_voices: list[VoiceModel] = []
         multi = len(clean_indices) > 1
 
         for idx in clean_indices:
-            var = next((v for v in meta.get("variations", []) if int(v.get("index", -1)) == idx), None)
+            var = next((v for v in variations if int(v.get("index", -1)) == idx), None)
             if not var:
                 continue
-            wav_bytes = await cls.get_variation_audio_bytes(job_id, idx, user.id)
-            voice_id = str(uuid.uuid4())
+
             voice_name = f"{base_name} #{idx + 1}" if multi else base_name
+            existing_id = var.get("draft_voice_id")
+            existing_voice: VoiceModel | None = None
+            if existing_id:
+                existing_voice = (
+                    await db.execute(
+                        select(VoiceModel).where(
+                            VoiceModel.id == existing_id,
+                            VoiceModel.user_id == user.id,
+                        )
+                    )
+                ).scalar_one_or_none()
+
+            if existing_voice is not None:
+                # Promote or update the auto-drafted voice in place (zero duplicates!)
+                existing_voice.name = voice_name[:255]
+                existing_voice.gender = gender_clean
+                existing_voice.is_global = is_global
+                existing_voice.status = status_val
+                saved_voices.append(existing_voice)
+                continue
+
+            wav_bytes = await cls._read_variation_wav_bytes_raw(job.id, job.prompt, var)
+            voice_id = str(uuid.uuid4())
             storage_key = f"voices/{user.id}/{voice_id}/designed_var_{idx + 1}.wav"
             VoiceService._upload_file_bytes(wav_bytes, storage_key, "audio/wav")
 
@@ -392,32 +586,64 @@ class StandaloneVoiceCreationService:
                 gender=gender_clean,
                 is_global=is_global,
                 audio_storage_key=storage_key,
-                reference_text=meta.get("preview_text"),
-                description=meta.get("prompt"),
+                reference_text=job.preview_text,
+                description=job.prompt,
                 duration_seconds=var.get("duration_seconds")
                 or VoiceService._calculate_audio_duration(wav_bytes),
                 default_seed=var.get("seed"),
                 status=status_val,
                 source_type="design",
                 design_settings_json={
-                    "model_id": meta.get("model_id", DEFAULT_VOICE_DESIGN_MODEL_ID),
-                    "model_name": meta.get("model_name"),
-                    "hf_repo": meta.get("hf_repo", QWEN_VOICE_DESIGN_MODEL_ID),
-                    "prompt": meta.get("prompt"),
-                    "preview_text": meta.get("preview_text"),
-                    "generate_preview_text": meta.get("generate_preview_text", True),
-                    "sampling_params": meta.get("sampling_params"),
+                    "job_id": job.id,
+                    "model_id": job.model_id,
+                    "model_name": job.model_name,
+                    "hf_repo": job.hf_repo,
+                    "prompt": job.prompt,
+                    "preview_text": job.preview_text,
+                    "generate_preview_text": job.generate_preview_text,
+                    "sampling_params": job.sampling_params_json,
                     "seed": var.get("seed"),
                     "variation_index": idx,
                 },
             )
             db.add(voice)
-            created.append(voice)
+            var["draft_voice_id"] = voice_id
+            saved_voices.append(voice)
 
-        if not created:
+        if not saved_voices:
             raise ValidationError("No matching ready variations found to save.")
 
+        job.variations_json = variations
         await db.commit()
-        for v in created:
+        for v in saved_voices:
             await db.refresh(v)
-        return created
+        return saved_voices
+
+    @classmethod
+    async def sweep_in_flight_jobs(cls) -> int:
+        """Background sweep: sync running Colab jobs and auto-draft completions even if tab closed."""
+        from app.db.session import get_session_factory
+
+        factory = get_session_factory()
+        processed = 0
+        async with factory() as db:
+            stmt = (
+                select(VoiceCreationJobModel)
+                .where(
+                    or_(
+                        VoiceCreationJobModel.status.in_(("running", "queued")),
+                        (VoiceCreationJobModel.status == "complete")
+                        & (VoiceCreationJobModel.auto_drafted == False),  # noqa: E712
+                    )
+                )
+                .order_by(VoiceCreationJobModel.created_at.desc())
+                .limit(25)
+            )
+            jobs = list((await db.execute(stmt)).scalars().all())
+            for job in jobs:
+                try:
+                    await cls._sync_job_from_r2_and_auto_draft(job, db)
+                    processed += 1
+                except Exception as exc:
+                    logger.warning("Background voice creation sync failed for %s: %s", job.id, exc)
+        return processed

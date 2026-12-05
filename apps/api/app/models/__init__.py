@@ -17,6 +17,7 @@ from app.models.sfx_design_job import SfxDesignJobModel
 from app.models.tagging_job import TaggingJobModel
 from app.models.user import UserModel, UserRole
 from app.models.voice import VoiceModel
+from app.models.voice_creation_job import VoiceCreationJobModel
 from app.models.voice_design_job import VoiceDesignJobModel
 
 __all__ = [
@@ -48,5 +49,6 @@ __all__ = [
     "UserModel",
     "UserRole",
     "VoiceModel",
+    "VoiceCreationJobModel",
     "VoiceDesignJobModel",
 ]
