@@ -74,6 +74,9 @@ class VoiceService:
             description=getattr(voice, "description", None),
             duration_seconds=voice.duration_seconds,
             default_seed=getattr(voice, "default_seed", None),
+            status=getattr(voice, "status", "bank") or "bank",
+            source_type=getattr(voice, "source_type", "upload") or "upload",
+            design_settings_json=getattr(voice, "design_settings_json", None),
             is_default=is_def,
             default_for_gender=def_gender,
             created_at=voice.created_at,
@@ -174,9 +177,12 @@ class VoiceService:
         user_id: str,
         project_id: str | None,
         db: AsyncSession,
+        status: str = "bank",
     ) -> list[VoiceModel]:
-        """Fetch custom voices for the user (global voices + local project voices)."""
+        """Fetch custom voices for the user (defaulting to published 'bank' voices)."""
         stmt = select(VoiceModel).where(VoiceModel.user_id == user_id)
+        if status and status != "all":
+            stmt = stmt.where(VoiceModel.status == status)
         if project_id:
             stmt = stmt.where(
                 or_(VoiceModel.is_global.is_(True), VoiceModel.project_id == project_id)
@@ -215,6 +221,9 @@ class VoiceService:
         description: str | None = None,
         default_seed: int | None = None,
         clear_default_seed: bool = False,
+        status: str = "bank",
+        source_type: str = "upload",
+        design_settings_json: dict[str, Any] | None = None,
         avatar_file: UploadFile | None = None,
         db: AsyncSession = None,  # type: ignore
     ) -> VoiceModel:
@@ -273,6 +282,9 @@ class VoiceService:
             gender=gender_clean,
             is_global=is_global,
             audio_storage_key=audio_storage_key,
+            status="draft" if status == "draft" else "bank",
+            source_type=source_type if source_type in {"upload", "clone", "design"} else "upload",
+            design_settings_json=design_settings_json,
             avatar_storage_key=avatar_storage_key,
             reference_text=reference_text.strip() if reference_text and reference_text.strip() else None,
             description=description.strip() if description and description.strip() else None,
@@ -296,6 +308,9 @@ class VoiceService:
         description: str | None = None,
         default_seed: int | None = None,
         clear_default_seed: bool = False,
+        status: str = "bank",
+        source_type: str = "upload",
+        design_settings_json: dict[str, Any] | None = None,
         avatar_file: UploadFile | None = None,
         db: AsyncSession = None,  # type: ignore
     ) -> VoiceModel:
