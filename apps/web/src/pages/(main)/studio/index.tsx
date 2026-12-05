@@ -8,7 +8,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { GlobalLoading } from "@/components/ui/global-loading";
-import { getProject, getProjects } from "@/services/projects";
+import { getProject } from "@/services/projects";
 import { getChapterDetail, getChapters } from "@/services/chapters";
 import { GenerateAudioDialog } from "../project-workspace/components/generate-audio-dialog";
 import { generateChapterAudio } from "@/services/chapters";
@@ -30,13 +30,6 @@ export function StudioPage() {
     chapterId?: string;
   }>();
   const navigate = useNavigate();
-
-  // Standalone /studio landing picker when no projectId/chapterId is in URL
-  const { data: projectsPage, isLoading: loadingProjects } = useSWR(
-    !projectId ? "studio-projects-picker" : null,
-    () => getProjects(),
-  );
-  const projectsList = projectsPage?.items || [];
 
   const { data: project } = useSWR<Project>(
     projectId ? `studio-project-${projectId}` : null,
@@ -129,10 +122,9 @@ export function StudioPage() {
       ? segments[joinLeftIndex + 1]
       : undefined;
 
-  // Standalone /studio project picker view
+  // Standalone /studio paginated project picker view
   if (!projectId) {
-    if (loadingProjects) return <GlobalLoading text="Loading Studio...." />;
-    return <StudioProjectPicker projects={projectsList} />;
+    return <StudioProjectPicker />;
   }
 
   if (loadingChapter || !chapter || !project) {
