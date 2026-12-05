@@ -63,6 +63,12 @@ class SFXService:
             duration_seconds=item.duration_seconds,
             default_volume=item.default_volume,
             triggers=item.triggers or [],
+            status=getattr(item, "status", "bank") or "bank",
+            is_favorite=bool(getattr(item, "is_favorite", False)),
+            is_looping=bool(getattr(item, "is_looping", False)),
+            source_type=getattr(item, "source_type", "upload") or "upload",
+            prompt=getattr(item, "prompt", None),
+            design_settings_json=getattr(item, "design_settings_json", None),
             created_at=item.created_at,
             updated_at=item.updated_at,
         )
@@ -136,8 +142,11 @@ class SFXService:
         project_id: str | None = None,
         category: str | None = None,
         db: AsyncSession = None,  # type: ignore
+        status: str | None = "bank",
+        favorite_only: bool = False,
+        looping_only: bool = False,
     ) -> list[SFXModel]:
-        """Fetch sound effects for the user (global sounds + local project sounds)."""
+        """Fetch sound effects for the user with optional Bank/Draft, Favorites, and Looping filters."""
         stmt = select(SFXModel).where(SFXModel.user_id == user_id)
         if project_id:
             stmt = stmt.where(
@@ -145,10 +154,45 @@ class SFXService:
             )
         if category and category.lower() in VALID_CATEGORIES:
             stmt = stmt.where(SFXModel.category == category.lower())
+        if status in ("bank", "draft"):
+            stmt = stmt.where(SFXModel.status == status)
+        if favorite_only:
+            stmt = stmt.where(SFXModel.is_favorite.is_(True))
+        if looping_only:
+            stmt = stmt.where(SFXModel.is_looping.is_(True))
 
         stmt = stmt.order_by(SFXModel.created_at.desc())
         result = await db.execute(stmt)
         return list(result.scalars().all())
+
+    @classmethod
+    async def toggle_favorite(
+        cls,
+        sfx_id: str,
+        user_id: str,
+        db: AsyncSession,
+        value: bool | None = None,
+    ) -> SFXModel:
+        """Toggle (or explicitly set) favorite status on a sound effect."""
+        item = await cls.get_sfx_by_id(sfx_id, user_id, db)
+        item.is_favorite = (not bool(item.is_favorite)) if value is None else bool(value)
+        await db.commit()
+        await db.refresh(item)
+        return item
+
+    @classmethod
+    async def publish_draft(
+        cls,
+        sfx_id: str,
+        user_id: str,
+        db: AsyncSession,
+    ) -> SFXModel:
+        """Promote a Sound Effects Studio draft into the main Sound Bank."""
+        item = await cls.get_sfx_by_id(sfx_id, user_id, db)
+        item.status = "bank"
+        await db.commit()
+        await db.refresh(item)
+        return item
 
     @classmethod
     async def get_sfx_by_id(
