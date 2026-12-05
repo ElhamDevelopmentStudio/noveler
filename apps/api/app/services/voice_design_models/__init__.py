@@ -5,8 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.voice_design_models.base import VoiceDesignAdapter, VoiceDesignModelInfo
+from app.services.voice_design_models.maya1 import Maya1VoiceDesignAdapter
+from app.services.voice_design_models.moss_vg import MOSSVoiceGeneratorAdapter
 from app.services.voice_design_models.omnivoice import OmniVoiceDesignAdapter
+from app.services.voice_design_models.parler_tts import ParlerTTSLargeAdapter
 from app.services.voice_design_models.qwen3 import Qwen3VoiceDesignAdapter
+from app.services.voice_design_models.spark_tts import SparkTTSVoiceDesignAdapter
+from app.services.voice_design_models.voicesculptor import VoiceSculptorVDAdapter
 from app.services.voice_design_models.voxcpm2 import VoxCPM2VoiceDesignAdapter
 from novelova_core.exceptions import ValidationError
 
@@ -16,6 +21,11 @@ _ADAPTER_LIST: list[VoiceDesignAdapter] = [
     Qwen3VoiceDesignAdapter(),
     VoxCPM2VoiceDesignAdapter(),
     OmniVoiceDesignAdapter(),
+    Maya1VoiceDesignAdapter(),
+    ParlerTTSLargeAdapter(),
+    MOSSVoiceGeneratorAdapter(),
+    SparkTTSVoiceDesignAdapter(),
+    VoiceSculptorVDAdapter(),
 ]
 
 VOICE_DESIGN_ADAPTERS: dict[str, VoiceDesignAdapter] = {
