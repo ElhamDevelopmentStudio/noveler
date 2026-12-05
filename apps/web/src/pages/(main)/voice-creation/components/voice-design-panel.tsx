@@ -18,9 +18,11 @@ import {
   fetchStandaloneVariationArrayBuffer,
   generateVoiceDesignPreviewText,
   getStandaloneVoiceDesignJob,
+  listVoiceDesignModels,
   saveStandaloneVoiceDesignVariations,
   startStandaloneVoiceDesign,
   type StandaloneVoiceDesignJob,
+  type VoiceDesignModelOption,
 } from "@/services/voice-creation";
 import { cn } from "@/lib/utils";
 
@@ -44,27 +46,87 @@ const PROMPT_PRESETS = [
   },
 ];
 
-function computeLiveQwen3Params(guidance: number) {
+const FALLBACK_MODELS: VoiceDesignModelOption[] = [
+  {
+    id: "qwen3-voicedesign",
+    name: "Qwen3-TTS VoiceDesign",
+    hf_repo: "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+    tagline: "Balanced multilingual prompt adherence",
+    sample_rate: 24000,
+    vram_gb: "~6 GB",
+    languages: "10 languages",
+    license: "Apache 2.0",
+    guidance_kind: "sampling",
+    guidance_label: "Sampling Focus",
+    inline_tags: [],
+    is_default: true,
+  },
+  {
+    id: "voxcpm2",
+    name: "VoxCPM2",
+    hf_repo: "openbmb/VoxCPM2",
+    tagline: "48 kHz studio · True CFG",
+    sample_rate: 48000,
+    vram_gb: "~8 GB",
+    languages: "30 languages",
+    license: "Apache 2.0",
+    guidance_kind: "cfg",
+    guidance_label: "Classifier-Free Guidance",
+    inline_tags: [],
+    is_default: false,
+  },
+  {
+    id: "omnivoice",
+    name: "OmniVoice",
+    hf_repo: "k2-fsa/OmniVoice",
+    tagline: "600+ langs · Ultra-fast ~2 GB",
+    sample_rate: 24000,
+    vram_gb: "~2 GB",
+    languages: "600+ languages",
+    license: "Apache 2.0",
+    guidance_kind: "diffusion_cfg",
+    guidance_label: "Diffusion CFG",
+    inline_tags: ["[laughter]", "[sigh]", "[chuckle]", "[cough]"],
+    is_default: false,
+  },
+];
+
+function computeLiveGuidanceReadout(modelId: string, guidance: number): string[] {
   const g = Math.max(0, Math.min(1, guidance));
+  if (modelId === "voxcpm2") {
+    const cfg = g <= 0.5 ? 1.2 + (2.0 - 1.2) * (g / 0.5) : 2.0 + (3.0 - 2.0) * ((g - 0.5) / 0.5);
+    const steps =
+      g <= 0.5 ? Math.round(10 + 2 * (g / 0.5)) : Math.round(12 + 3 * ((g - 0.5) / 0.5));
+    return [`cfg ${cfg.toFixed(2)}`, `${steps} steps`, "48 kHz"];
+  }
+  if (modelId === "omnivoice") {
+    const cfg = g <= 0.5 ? 1.5 + (2.5 - 1.5) * (g / 0.5) : 2.5 + (4.0 - 2.5) * ((g - 0.5) / 0.5);
+    const steps =
+      g <= 0.5 ? Math.round(24 + 8 * (g / 0.5)) : Math.round(32 + 8 * ((g - 0.5) / 0.5));
+    return [`cfg ${cfg.toFixed(2)}`, `${steps} steps`, "24 kHz"];
+  }
   if (g <= 0.5) {
     const t = g / 0.5;
-    return {
-      temperature: (1.0 + (0.8 - 1.0) * t).toFixed(2),
-      top_p: (0.95 + (0.9 - 0.95) * t).toFixed(2),
-      top_k: Math.round(50 + (40 - 50) * t),
-    };
+    return [
+      `temp ${(1.0 + (0.8 - 1.0) * t).toFixed(2)}`,
+      `top_p ${(0.95 + (0.9 - 0.95) * t).toFixed(2)}`,
+      `top_k ${Math.round(50 + (40 - 50) * t)}`,
+    ];
   }
   const t = (g - 0.5) / 0.5;
-  return {
-    temperature: (0.8 + (0.55 - 0.8) * t).toFixed(2),
-    top_p: (0.9 + (0.8 - 0.9) * t).toFixed(2),
-    top_k: Math.round(40 + (25 - 40) * t),
-  };
+  return [
+    `temp ${(0.8 + (0.55 - 0.8) * t).toFixed(2)}`,
+    `top_p ${(0.9 + (0.8 - 0.9) * t).toFixed(2)}`,
+    `top_k ${Math.round(40 + (25 - 40) * t)}`,
+  ];
 }
 
 export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPanelProps) {
   const { data: colabAccounts = [] } = useSWR("voice-creation-colab-accounts", getColabAccounts);
+  const { data: fetchedModels } = useSWR("voice-design-models", listVoiceDesignModels);
+  const models = fetchedModels && fetchedModels.length > 0 ? fetchedModels : FALLBACK_MODELS;
 
+  const [modelId, setModelId] = useState("qwen3-voicedesign");
   const [prompt, setPrompt] = useState("");
   const [previewText, setPreviewText] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -109,9 +171,12 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
     if (sp && typeof sp.guidance_scale === "number") {
       setGuidanceScale(sp.guidance_scale);
     }
+    if (typeof cfg.model_id === "string" && models.some((m) => m.id === cfg.model_id)) {
+      setModelId(cfg.model_id);
+    }
     setVoiceName(initialDraft.name);
     setGender(initialDraft.gender);
-  }, [initialDraft]);
+  }, [initialDraft, models]);
 
   const stopAudio = () => {
     if (sourceRef.current) {
@@ -155,7 +220,14 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
     return () => window.clearInterval(timer);
   }, [job]);
 
-  const liveParams = useMemo(() => computeLiveQwen3Params(guidanceScale), [guidanceScale]);
+  const activeModel = useMemo(
+    () => models.find((m) => m.id === modelId) || models[0],
+    [models, modelId],
+  );
+  const liveGuidanceChips = useMemo(
+    () => computeLiveGuidanceReadout(activeModel.id, guidanceScale),
+    [activeModel.id, guidanceScale],
+  );
 
   const handleWritePreviewText = async () => {
     if (!prompt.trim() || writingPreview) return;
@@ -184,6 +256,7 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
         preview_text: previewText.trim() || null,
         generate_preview_text: generatePreviewText,
         guidance_scale: guidanceScale,
+        model_id: activeModel.id,
         colab_account_id: colabAccountId || null,
         allow_dev_offline: allowDevOffline,
       });
@@ -196,7 +269,7 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
       toast.success(
         started.status === "complete"
           ? "3 offline preview variations ready!"
-          : "Qwen3 Voice Design dispatched to Colab (generating 3 variations)...",
+          : `${activeModel.name} dispatched to Colab (generating 3 variations)...`,
       );
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to start Voice Design.");
@@ -291,14 +364,28 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
       {/* Main Voice Design Canvas */}
       <div className={cn("space-y-5", settingsOpen ? "lg:col-span-8" : "")}>
         <div className="rounded-2xl border border-border/80 bg-card p-6 space-y-5">
-          {/* Prompt */}
+          {/* Prompt + Model Selector */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <label className="text-xs font-medium text-foreground">Prompt</label>
-              <span className="text-[11px] text-muted-foreground font-mono">
-                Qwen3-TTS 1.7B VoiceDesign
-              </span>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Voice Design Model"
+                  value={activeModel.id}
+                  onChange={(e) => setModelId(e.target.value)}
+                  className="h-7 rounded-lg border border-border bg-background px-2 text-[11px] font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-ring cursor-pointer"
+                >
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({Math.round(m.sample_rate / 1000)} kHz · {m.vram_gb})
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              {activeModel.tagline} · {activeModel.languages}
+            </p>
             <textarea
               rows={3}
               value={prompt}
@@ -349,6 +436,23 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
               }
               className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
             />
+            {activeModel.inline_tags.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[10px] text-muted-foreground">Inline tags:</span>
+                {activeModel.inline_tags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() =>
+                      setPreviewText((prev) => (prev ? `${prev.trimEnd()} ${tag} ` : `${tag} `))
+                    }
+                    className="px-2 py-0.5 rounded-md border border-border/70 bg-muted/40 hover:bg-muted text-[10px] font-mono text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Primary Action Row: Generate Voice + Settings Toggle (ElevenLabs pattern) */}
@@ -604,13 +708,13 @@ export function VoiceDesignPanel({ initialDraft, onVoicesSaved }: VoiceDesignPan
                 <span>High (Strict)</span>
               </div>
               <p className="text-[11px] text-muted-foreground leading-relaxed">
-                Lower values give Qwen3 more creative freedom; higher values tighten prompt
-                adherence.
+                Lower values give {activeModel.name} more creative freedom; higher values tighten
+                prompt adherence ({activeModel.guidance_label}).
               </p>
               <div className="rounded-lg bg-muted/40 border border-border/60 px-2.5 py-1.5 text-[10px] font-mono text-muted-foreground flex items-center justify-between">
-                <span>temp {liveParams.temperature}</span>
-                <span>top_p {liveParams.top_p}</span>
-                <span>top_k {liveParams.top_k}</span>
+                {liveGuidanceChips.map((chip) => (
+                  <span key={chip}>{chip}</span>
+                ))}
               </div>
             </div>
 

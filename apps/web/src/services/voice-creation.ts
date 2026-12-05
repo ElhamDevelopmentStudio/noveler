@@ -1,33 +1,61 @@
 import { apiClient } from "./api-client";
 import type { ApiResponse, Voice } from "@novelova/shared-types";
 
+export interface VoiceDesignModelOption {
+  id: string;
+  name: string;
+  hf_repo: string;
+  tagline: string;
+  sample_rate: number;
+  vram_gb: string;
+  languages: string;
+  license: string;
+  guidance_kind: "sampling" | "cfg" | "diffusion_cfg" | string;
+  guidance_label: string;
+  inline_tags: string[];
+  is_default: boolean;
+}
+
 export interface StandaloneVoiceDesignVariation {
   index: number;
   label: string;
   seed: number;
   storage_key: string;
   duration_seconds?: number | null;
+  sample_rate?: number | null;
   gen_seconds?: number | null;
 }
 
 export interface StandaloneVoiceDesignJob {
   job_id: string;
   model_id: string;
+  model_name?: string | null;
+  hf_repo?: string | null;
   prompt: string;
   preview_text: string;
   generate_preview_text: boolean;
   sampling_params: {
     guidance_scale: number;
-    temperature: number;
-    top_p: number;
-    top_k: number;
-    repetition_penalty: number;
+    temperature?: number;
+    top_p?: number;
+    top_k?: number;
+    repetition_penalty?: number;
+    cfg_value?: number;
+    inference_timesteps?: number;
+    num_step?: number;
   };
   seeds: number[];
   status: "queued" | "running" | "complete" | "failed";
   variations: StandaloneVoiceDesignVariation[];
   error?: string | null;
   created_at: string;
+}
+
+export async function listVoiceDesignModels(): Promise<VoiceDesignModelOption[]> {
+  const res = await apiClient.get<ApiResponse<{ models: VoiceDesignModelOption[]; total: number }>>(
+    "/voice-design/models",
+  );
+  return res.data.data.models;
 }
 
 export async function generateVoiceDesignPreviewText(prompt: string): Promise<string> {
@@ -43,6 +71,7 @@ export async function startStandaloneVoiceDesign(payload: {
   preview_text?: string | null;
   generate_preview_text: boolean;
   guidance_scale: number;
+  model_id?: string;
   colab_account_id?: string | null;
   allow_dev_offline?: boolean;
 }): Promise<StandaloneVoiceDesignJob> {
