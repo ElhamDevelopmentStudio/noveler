@@ -7,6 +7,7 @@ import * as z from "zod";
 import { RiArrowRightLine, RiLoader4Line } from "@remixicon/react";
 import { CreateProjectHeader } from "./components/create-project-header";
 import { ManuscriptDropzone } from "./components/manuscript-dropzone";
+import { ManuscriptPreflightPanel } from "./components/manuscript-preflight-panel";
 import { ThumbnailDropzone } from "./components/thumbnail-dropzone";
 import { AdvancedFields } from "./components/advanced-fields";
 import { createProject } from "@/services/projects";
@@ -34,6 +35,8 @@ type FormValues = z.infer<typeof createProjectSchema>;
 export function CreateProjectPage() {
   const navigate = useNavigate();
   const [manuscriptAttachment, setManuscriptAttachment] =
+    useState<Attachment | null>(null);
+  const [originalManuscriptAttachment, setOriginalManuscriptAttachment] =
     useState<Attachment | null>(null);
   const [thumbnailAttachment, setThumbnailAttachment] =
     useState<Attachment | null>(null);
@@ -169,6 +172,7 @@ export function CreateProjectPage() {
               onUploadingChange={setIsUploadingManuscript}
               onChange={(_, att) => {
                 setManuscriptAttachment(att);
+                setOriginalManuscriptAttachment(att);
                 if (att?.filename && !getValues("title")?.trim()) {
                   const derivedTitle = att.filename
                     .replace(/\.[^/.]+$/, "")
@@ -180,6 +184,20 @@ export function CreateProjectPage() {
                 }
               }}
             />
+
+            {/* Smart Pre-Flight & TTS Cleanup Studio */}
+            {originalManuscriptAttachment && manuscriptAttachment && (
+              <ManuscriptPreflightPanel
+                originalAttachment={originalManuscriptAttachment}
+                activeAttachment={manuscriptAttachment}
+                onCleanedApplied={(cleaned) => {
+                  setManuscriptAttachment(cleaned);
+                }}
+                onRollbackToOriginal={() => {
+                  setManuscriptAttachment(originalManuscriptAttachment);
+                }}
+              />
+            )}
 
             {/* Thumbnail Dropzone with Profile Photo upload flow */}
             <ThumbnailDropzone
