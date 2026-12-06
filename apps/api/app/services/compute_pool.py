@@ -592,6 +592,33 @@ async def check_kaggle_kernel_status(
         return ""
 
 
+async def cancel_kaggle_kernel(
+    account: KaggleAccountModel,
+    kernel_ref: str,
+) -> bool:
+    """Delete/cancel a queued or orphaned one-shot Kaggle kernel directly on Kaggle's servers."""
+    if not kernel_ref or "/" not in kernel_ref:
+        return False
+    raw_key = decrypt_secret(account.encrypted_key)
+    if raw_key.startswith("KGAT_testdummy") or "dummy" in raw_key.lower():
+        return True
+
+    def _sync_delete() -> bool:
+        from app.core.kaggle_auth import kaggle_authenticated_api
+
+        with kaggle_authenticated_api(account.username, raw_key) as api:
+            api.kernels_delete(kernel_ref, no_confirm=True)
+            return True
+
+    try:
+        ok = await asyncio.to_thread(_sync_delete)
+        logger.info("Deleted/cancelled stuck Kaggle kernel %s on Kaggle servers", kernel_ref)
+        return ok
+    except Exception as exc:
+        logger.warning("Kaggle kernels_delete notice for %s: %s", kernel_ref, exc)
+        return False
+
+
 async def run_batch_coordinator(
     state: BatchCoordinatorState,
     poll_interval: float = 5.0,
@@ -681,6 +708,7 @@ async def run_batch_coordinator(
                                         MAX_KAGGLE_QUEUE_REPUSHES,
                                     )
                                     await KaggleWorkerService.cancel_job(job_id)
+                                    await cancel_kaggle_kernel(k_acc, track.kernel_ref)
                                     unfinished_ids = [r[0] for r in ch_rows if r[1] != "complete"]
 
                                     if track.repush_count < MAX_KAGGLE_QUEUE_REPUSHES and unfinished_ids:
