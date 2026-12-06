@@ -675,9 +675,13 @@ async def _run_ai_diagnosis_on_snapshot(
         "}"
     )
 
-    api_url = (settings.DEEPSEEK_API_URL or "https://api.deepseek.com/v1/chat/completions").strip()
-    if not api_url.endswith("/chat/completions"):
-        api_url = api_url.rstrip("/") + "/chat/completions"
+    base_url = (getattr(settings, "DEEPSEEK_BASE_URL", None) or "https://api.deepseek.com").strip().rstrip("/")
+    if base_url.endswith("/chat/completions"):
+        api_url = base_url
+    elif base_url.endswith("/v1"):
+        api_url = f"{base_url}/chat/completions"
+    else:
+        api_url = f"{base_url}/v1/chat/completions"
 
     last_err: str | None = None
     for attempt in range(1, 3):

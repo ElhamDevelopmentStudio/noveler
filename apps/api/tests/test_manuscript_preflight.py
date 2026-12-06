@@ -169,3 +169,46 @@ async def test_preflight_preserves_ssml_and_litrpg_brackets_while_stripping_foot
     assert "[Level Up!]" in cleaned
     assert "[laugh]" in cleaned
     assert metrics.footnotes_stripped == 2
+
+
+@pytest.mark.asyncio
+async def test_preflight_ai_diagnosis_uses_deepseek_base_url_and_gracefully_falls_back(monkeypatch):
+    import httpx
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+
+    called_urls: list[str] = []
+
+    async def mock_post(self, url, **kwargs):
+        called_urls.append(str(url))
+
+        class MockResp:
+            status_code = 200
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": '{"summary": "Clean book", "extra_skip_indices": [], "extra_boilerplate_regexes": [], "title_fixes": []}'
+                            }
+                        }
+                    ]
+                }
+
+        return MockResp()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", mock_post)
+
+    raw = b"Chapter 1: Dawn\n\nThe sun rose over the eastern ridge."
+    report = await ManuscriptPreflightService.analyze_bytes(
+        raw, "dawn.txt", attachment_id="att-ai", run_ai_diagnosis=True
+    )
+    assert report.ai_status == "completed"
+    assert report.ai_summary == "Clean book"
+    assert called_urls == ["https://api.deepseek.com/v1/chat/completions"]
