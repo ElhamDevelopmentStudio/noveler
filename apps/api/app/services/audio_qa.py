@@ -417,11 +417,21 @@ def clean_voice_reference_wav_bytes(
     wav_bytes: bytes,
     target_rms_dbfs: float = -18.0,
     peak_ceiling_dbfs: float = -1.5,
+    filename: str | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
-    """Clean a voice cloning reference WAV: 80 Hz high-pass rumble removal, gentle noise floor
-    attenuation, and ACX-safe RMS/peak normalization. Returns `(cleaned_wav_bytes, metrics)`.
+    """Clean a voice cloning reference clip (WAV fast-path or M4A/MP3/OGG/OPUS via ffmpeg fallback):
+    80 Hz high-pass rumble removal, gentle noise floor attenuation, and ACX-safe RMS/peak
+    normalization. Returns `(cleaned_wav_bytes, metrics)`.
     """
-    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+    from app.core.audio_io import decode_audio_to_pcm16_wav
+
+    decoded = decode_audio_to_pcm16_wav(
+        wav_bytes,
+        filename=filename,
+        target_sr=None,
+        mono=True,
+    )
+    with wave.open(io.BytesIO(decoded.wav_bytes), "rb") as wf:
         sr = wf.getframerate()
         ch = wf.getnchannels()
         sw = wf.getsampwidth()
