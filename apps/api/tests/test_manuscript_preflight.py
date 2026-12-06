@@ -1,0 +1,171 @@
+"""Comprehensive tests for the Manuscript Pre-Flight Studio (edge cases, reflow, guards, apply)."""
+
+from __future__ import annotations
+
+import io
+import zipfile
+
+import pytest
+from app.services.manuscript_preflight import (
+    ManuscriptPreflightService,
+    extract_structured_sections,
+    reflow_wall_of_text_paragraph,
+)
+from novelova_core.exceptions import ValidationError
+
+
+def _make_sample_epub(*, drm: bool = False) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("mimetype", "application/epub+zip")
+        if drm:
+            zf.writestr(
+                "META-INF/encryption.xml",
+                "<encryption><CipherReference URI='OEBPS/ch1.xhtml'/></encryption>",
+            )
+        zf.writestr(
+            "OEBPS/content.opf",
+            """<?xml version="1.0" encoding="utf-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf">
+              <manifest>
+                <item id="cov" href="cover.xhtml" media-type="application/xhtml+xml"/>
+                <item id="toc" href="toc.xhtml" media-type="application/xhtml+xml"/>
+                <item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+                <item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+              </manifest>
+              <spine>
+                <itemref idref="cov"/>
+                <itemref idref="toc"/>
+                <itemref idref="c1"/>
+                <itemref idref="c2"/>
+              </spine>
+            </package>""",
+        )
+        zf.writestr("OEBPS/cover.xhtml", "<html><body><img src='cover.jpg'/></body></html>")
+        zf.writestr("OEBPS/toc.xhtml", "<html><body><h1>Table of Contents</h1><p>Chapter 1</p></body></html>")
+        zf.writestr(
+            "OEBPS/ch1.xhtml",
+            "<html><body><h1>Chapter 1: : Settlemen</h1>"
+            "<p>Chapter 1: : Settlemen</p>"
+            "<p>Translator: Atlas Studios</p>"
+            "<p>Han Li woke up in the quiet village.<sup>1</sup> [1] He looked around carefully and saw his brother sleeping peacefully beside the earthen wall while morning mist drifted past the thatch roof.</p>"
+            "<p>Read latest chapters at freewebnovel.com</p>"
+            "</body></html>",
+        )
+        zf.writestr(
+            "OEBPS/ch2.xhtml",
+            "<html><body><h1>Chapter 2: The Forest</h1>"
+            "<p>Chapter 2: The Forest</p>"
+            "<p>Translator: Atlas Studios</p>"
+            "<p>The forest path wound steeply upward into the misty mountain ridge where medicinal herbs grew in the shade of ancient pines.</p>"
+            "<p>Read latest chapters at freewebnovel.com</p>"
+            "</body></html>",
+        )
+    return buf.getvalue()
+
+
+def _make_sample_zip_chapters() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("__MACOSX/._ch1.txt", b"junk")
+        zf.writestr("ch_10.txt", "Chapter 10: Finale\n\nThey reached the summit at dawn.")
+        zf.writestr("ch_2.txt", "Chapter 2: Road\n\nThey walked along the stony road.")
+        zf.writestr("ch_1.txt", "Chapter 1: Start\n\nIt began on a cold winter night.")
+    return buf.getvalue()
+
+
+def test_wall_of_text_reflow_preserves_100_percent_words_and_splits_dialogue():
+    wall = (
+        "Second Fool opened his eyes and stared at the mud and thatch roof over his head. "
+        "The quilt covering his body was a deep yellow color and had a musty smell. "
+        "Next to him lay his second brother, Han Zhu, who appeared to be in a deep slumber. "
+        "Five feet from the bed was an earthen wall that had suffered from numerous cracks due to the passage of time. "
+        "Second Fool slowly closed his eyes, trying to force himself to sleep so he could gather firewood in the mountains. "
+        "When he was born, his parents had offered two pieces of cornbread to the village's Elder Zhang in exchange for a name. "
+        "Setting down the firewood in a corner outside of the house, he went to the front of the house to greet his Third Uncle. "
+        "“Third Uncle, Han Li greets you.” After doing so, he obediently stood to the side and listened to his Third Uncle chat with his parents. "
+        "Third Uncle beamed as he opened his mouth, praising his nephew warmly in front of everyone. "
+        "“What a sensible child!” After complimenting Han Li, he turned his attention back to Han Li's parents and explained the reason for his visit. "
+        "It turned out his Third Uncle's restaurant had the backing of the Seven Mysteries Sect in the nearby city. "
+        "Not too long ago, Third Uncle had been officially recognized as an outer disciple of the sect and could recommend one child for the examination."
+    )
+    assert len(wall) >= 1200
+    reflowed = reflow_wall_of_text_paragraph(wall)
+    assert len(reflowed) >= 3
+    # Verify dialogue lines broke onto their own paragraphs
+    assert any(p.startswith("“Third Uncle, Han Li greets you.”") for p in reflowed)
+    assert any(p.startswith("“What a sensible child!”") for p in reflowed)
+    # Strict 100% word preservation
+    assert " ".join(reflowed).split() == wall.split()
+
+
+@pytest.mark.asyncio
+async def test_epub_preflight_skips_front_matter_strips_boilerplate_and_fixes_titles():
+    epub_bytes = _make_sample_epub()
+    report = await ManuscriptPreflightService.analyze_bytes(
+        epub_bytes,
+        "test_novel.epub",
+        attachment_id="att-1",
+        run_ai_diagnosis=False,
+    )
+
+    assert report.stats.source_format == "EPUB"
+    assert report.stats.skipped_sections_count == 2  # cover + TOC
+    assert report.stats.estimated_final_chapters == 2
+    assert report.stats.inline_footnotes_count >= 1
+    assert report.stats.duplicate_in_body_headings_count == 2
+    assert any(tf.fixed_title == "Chapter 1: Settlement" for tf in report.title_fixes)
+    assert any(r.rule_id == "bp_translator_credits" for r in report.boilerplate_rules)
+    assert any(r.rule_id == "bp_site_watermark" for r in report.boilerplate_rules)
+
+    cleaned_txt, metrics, _warnings = ManuscriptPreflightService.apply_plan_to_bytes(
+        epub_bytes,
+        "test_novel.epub",
+        report.default_plan,
+    )
+    assert metrics.chapters_written == 2
+    assert metrics.sections_skipped == 2
+    assert metrics.boilerplate_lines_removed >= 4
+    assert metrics.footnotes_stripped >= 1
+    assert "Table of Contents" not in cleaned_txt
+    assert "Translator: Atlas Studios" not in cleaned_txt
+    assert "freewebnovel.com" not in cleaned_txt
+    assert "[1]" not in cleaned_txt
+    assert "Chapter 1: Settlement" in cleaned_txt
+    assert "Han Li woke up in the quiet village." in cleaned_txt
+
+
+def test_drm_epub_raises_clear_validation_error():
+    drm_epub = _make_sample_epub(drm=True)
+    with pytest.raises(ValidationError, match="DRM-encrypted"):
+        extract_structured_sections(drm_epub, "locked.epub")
+
+
+def test_zip_chapters_natural_sort_and_macosx_skip():
+    zbytes = _make_sample_zip_chapters()
+    sections, fmt, _enc = extract_structured_sections(zbytes, "chapters.zip")
+    assert fmt == "ZIP"
+    assert [s.chapter_number for s in sections] == [1, 2, 10]
+
+
+@pytest.mark.asyncio
+async def test_preflight_preserves_ssml_and_litrpg_brackets_while_stripping_footnotes():
+    raw = (
+        "Chapter 1: Awakening\n\n"
+        "The seal broke. [1] [pause 600ms] [Level Up!] You gained 5 agility. [2]\n"
+        "[laugh] That actually worked!"
+    ).encode("utf-8")
+
+    report = await ManuscriptPreflightService.analyze_bytes(
+        raw, "litrpg.txt", attachment_id="att-2", run_ai_diagnosis=False
+    )
+    assert report.stats.inline_footnotes_count == 2
+
+    cleaned, metrics, _ = ManuscriptPreflightService.apply_plan_to_bytes(
+        raw, "litrpg.txt", report.default_plan
+    )
+    assert "[1]" not in cleaned and "[2]" not in cleaned
+    assert "[pause 600ms]" in cleaned
+    assert "[Level Up!]" in cleaned
+    assert "[laugh]" in cleaned
+    assert metrics.footnotes_stripped == 2
