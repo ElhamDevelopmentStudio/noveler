@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 from app.core.config import settings
+from app.core.ssml_lite import sanitize_structured_prosody_hints
 from app.db.session import get_session_factory
 from app.models.chapter import ChapterModel, ScriptSegmentModel
 from app.models.project import ProjectModel
@@ -152,6 +153,15 @@ Do NOT output decisions or JSON objects for narration, descriptive prose, or sys
    - Some earlier dialogue segments at the start of "scene_transcript" may include a "prior_speaker" field from the previous window's tail (which lacked following right-hand context).
    - These overlap segments are included in "dialogue_targets" so you can confirm or correct them using the newly revealed right-hand context (e.g., a trailing speech tag, character entrance, vocative reply, or turn-taking parity). Keep "prior_speaker" if still accurate, or update it to the true speaker if the new context clarifies who spoke.
 
+12. Strictly Conservative Inline Prosody Hints ("spell_tokens" & "inline_pause"):
+   - NEVER rewrite manuscript text and NEVER emit [slow], [fast], or [emphasis] tags (those are manual Studio director tools).
+   - "spell_tokens" (optional list, default [] — omit or [] for 99% of lines):
+     * ONLY include exact substrings from the segment that MUST be spoken character-by-character, such as hyphenated letter-by-letter spellings ("A-E-G-I-S", "S-T-O-P") or alphanumeric codes/runes ("X-9-A-7", "MK-42").
+     * NEVER include normal English words, character names, or acronyms pronounced as words ("NASA", "NATO").
+   - "inline_pause" (optional object, default null — omit or null for 95%+ of lines):
+     * ONLY when a single dialogue turn contains an unmistakable, high-drama mid-line beat or long hesitation (e.g., a tense ellipsis or sudden realization mid-sentence), return {"after_text": "<exact 2-5 word substring before the beat>", "pause_ms": 400..1000}.
+     * At most ONE pause per segment; NEVER place a pause at the very end of the segment.
+
 JSON schema:
 {
   "scene_narration_emotion": {
@@ -167,6 +177,8 @@ JSON schema:
       "gender": "male" | "female" | "neutral",
       "raw_speaker_tag": "string" | null,
       "paralinguistic_tag": "string" | null,
+      "spell_tokens": [],
+      "inline_pause": null,
       "emotion_profile": {
         "label": "string",
         "vector": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5],
@@ -2022,6 +2034,13 @@ class StageBTaggingService:
 
                         tag = cls.filter_paralinguistic_tag(d.get("paralinguistic_tag"), project_settings)
                         emo_prof = cls.sanitize_emotion_profile(d.get("emotion_profile"), delivery_type="dialogue")
+                        prosody_hints = sanitize_structured_prosody_hints(
+                            seg_obj.text or "",
+                            raw_spell_tokens=d.get("spell_tokens"),
+                            raw_inline_pause=d.get("inline_pause"),
+                        )
+                        if prosody_hints:
+                            emo_prof = {**emo_prof, **prosody_hints}
                         if seg_id in revisable_overlap_ids and seg_id in prior_by_id:
                             prior_dec = prior_by_id[seg_id]
                             if tag is None:
