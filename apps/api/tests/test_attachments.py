@@ -82,3 +82,116 @@ def test_attachment_upload_claim_flow(client: TestClient):
             "avatar_attachment_id": "",
         },
     )
+
+
+def _login_headers(client: TestClient) -> dict[str, str]:
+    login_resp = client.post(
+        f"{settings.API_V1_STR}/auth/login",
+        json={
+            "email": settings.FIRST_USER_EMAIL,
+            "password": settings.FIRST_USER_PASSWORD,
+        },
+    )
+    assert login_resp.status_code == 200
+    token = login_resp.json()["data"]["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_chunked_attachment_upload_flow(client: TestClient):
+    headers = _login_headers(client)
+    part_a = b"Chapter 1: The Beginning\n" * 400
+    part_b = b"Chapter 2: The Journey\n" * 400
+    part_c = b"Chapter 3: The End\n" * 200
+    full_payload = part_a + part_b + part_c
+
+    # 1. Initialize chunked upload session
+    init_resp = client.post(
+        f"{settings.API_V1_STR}/attachments/uploads/init",
+        headers=headers,
+        json={
+            "filename": "large_novel.txt",
+            "content_type": "text/plain",
+            "total_size": len(full_payload),
+            "total_chunks": 3,
+        },
+    )
+    assert init_resp.status_code == 200
+    upload_id = init_resp.json()["data"]["upload_id"]
+    assert init_resp.json()["data"]["chunk_size"] > 0
+
+    # 2. Upload chunks (including an idempotent retry of chunk 1)
+    for idx, chunk in enumerate([part_a, part_b, part_b, part_c]):
+        chunk_index = 1 if idx == 2 else (idx if idx < 2 else 2)
+        chunk_resp = client.post(
+            f"{settings.API_V1_STR}/attachments/uploads/{upload_id}/chunks/{chunk_index}",
+            headers=headers,
+            files={"file": (f"large_novel.txt.part{chunk_index}", io.BytesIO(chunk), "application/octet-stream")},
+        )
+        assert chunk_resp.status_code == 200
+        assert chunk_resp.json()["data"]["received_bytes"] == len(chunk)
+
+    # 3. Complete chunked upload
+    complete_resp = client.post(
+        f"{settings.API_V1_STR}/attachments/uploads/{upload_id}/complete",
+        headers=headers,
+    )
+    assert complete_resp.status_code == 200
+    attachment = complete_resp.json()["data"]
+    assert attachment["filename"] == "large_novel.txt"
+    assert attachment["content_type"] == "text/plain"
+    assert attachment["size"] == len(full_payload)
+
+    # 4. Verify assembled content matches byte-for-byte
+    content_resp = client.get(
+        f"{settings.API_V1_STR}/attachments/{attachment['id']}/content",
+        headers=headers,
+    )
+    assert content_resp.status_code == 200
+    assert content_resp.content == full_payload
+
+
+def test_chunked_upload_missing_chunk_and_abort(client: TestClient):
+    headers = _login_headers(client)
+
+    init_resp = client.post(
+        f"{settings.API_V1_STR}/attachments/uploads/init",
+        headers=headers,
+        json={
+            "filename": "incomplete.txt",
+            "content_type": "text/plain",
+            "total_size": 20,
+            "total_chunks": 2,
+        },
+    )
+    assert init_resp.status_code == 200
+    upload_id = init_resp.json()["data"]["upload_id"]
+
+    # Upload only chunk 0
+    chunk_resp = client.post(
+        f"{settings.API_V1_STR}/attachments/uploads/{upload_id}/chunks/0",
+        headers=headers,
+        files={"file": ("part0", io.BytesIO(b"0123456789"), "application/octet-stream")},
+    )
+    assert chunk_resp.status_code == 200
+
+    # Completing with missing chunk 1 should fail cleanly with 400
+    complete_resp = client.post(
+        f"{settings.API_V1_STR}/attachments/uploads/{upload_id}/complete",
+        headers=headers,
+    )
+    assert complete_resp.status_code == 400
+
+    # Abort should succeed and remove session
+    abort_resp = client.delete(
+        f"{settings.API_V1_STR}/attachments/uploads/{upload_id}",
+        headers=headers,
+    )
+    assert abort_resp.status_code == 200
+    assert abort_resp.json()["data"]["aborted"] is True
+
+    # Subsequent complete should return 404
+    after_abort = client.post(
+        f"{settings.API_V1_STR}/attachments/uploads/{upload_id}/complete",
+        headers=headers,
+    )
+    assert after_abort.status_code == 404

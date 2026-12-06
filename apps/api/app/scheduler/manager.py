@@ -29,6 +29,12 @@ async def sample_cleanup_job():
         await PackagingJobService.sweep_expired_packaging_artifacts()
     except Exception as exc:
         logger.warning("[Scheduler] Packaging artifact sweep error: %s", exc)
+    try:
+        from app.services.attachment import AttachmentService
+
+        await AttachmentService.sweep_expired_chunked_uploads()
+    except Exception as exc:
+        logger.warning("[Scheduler] Chunked upload sweep error: %s", exc)
 
 
 async def sync_in_flight_kaggle_jobs():
