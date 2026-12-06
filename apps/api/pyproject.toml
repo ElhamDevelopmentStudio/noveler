@@ -28,6 +28,7 @@ dependencies = [
     "cryptography>=50.0.2",
     "kaggle>=2.2.4",
     "mutagen>=1.48.1",
+    "pypdf>=7.2.0",
 ]
 
 [project.optional-dependencies]
