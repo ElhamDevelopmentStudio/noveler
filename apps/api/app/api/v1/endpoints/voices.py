@@ -93,9 +93,12 @@ async def clean_voice_reference_audio(
 
     raw_bytes = await audio_file.read()
     try:
-        cleaned_bytes, metrics = clean_voice_reference_wav_bytes(raw_bytes)
+        cleaned_bytes, metrics = clean_voice_reference_wav_bytes(
+            raw_bytes,
+            filename=audio_file.filename,
+        )
     except Exception as exc:
-        raise ValidationError(f"Could not clean reference WAV: {exc}") from exc
+        raise ValidationError(f"Could not clean reference audio: {exc}") from exc
 
     return Response(
         content=cleaned_bytes,

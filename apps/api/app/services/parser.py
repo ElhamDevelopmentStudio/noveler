@@ -737,6 +737,43 @@ class ManuscriptParserService:
             return ""
 
     @staticmethod
+    def extract_from_pdf_bytes(
+        data: bytes,
+        *,
+        max_pages: int = 2000,
+        max_chars: int = 5_000_000,
+    ) -> str:
+        """Extract plain text from a text-based PDF manuscript with strict page and character bounds."""
+        if not data:
+            return ""
+        try:
+            from pypdf import PdfReader
+
+            reader = PdfReader(io.BytesIO(data), strict=False)
+            pages = reader.pages[:max_pages]
+            extracted: list[str] = []
+            total_chars = 0
+            for page in pages:
+                page_text = (page.extract_text() or "").strip()
+                if not page_text:
+                    continue
+                if total_chars + len(page_text) > max_chars:
+                    remaining = max(0, max_chars - total_chars)
+                    if remaining > 0:
+                        extracted.append(page_text[:remaining])
+                    logger.warning(
+                        "PDF extraction reached max_chars limit (%d); truncating remaining pages.",
+                        max_chars,
+                    )
+                    break
+                extracted.append(page_text)
+                total_chars += len(page_text)
+            return "\n\n".join(extracted)
+        except Exception as exc:
+            logger.error("Failed to extract text from PDF bytes: %s", exc)
+            return ""
+
+    @staticmethod
     def extract_from_text_bytes(data: bytes) -> str:
         """Decode plain text bytes with multi-encoding fallbacks."""
         for enc in ("utf-8", "utf-8-sig", "latin-1", "cp1252"):
@@ -754,6 +791,8 @@ class ManuscriptParserService:
             return cls.extract_from_docx_bytes(data)
         if suffix == "epub":
             return cls.extract_from_epub_bytes(data)
+        if suffix == "pdf":
+            return cls.extract_from_pdf_bytes(data)
         return cls.extract_from_text_bytes(data)
 
     @classmethod

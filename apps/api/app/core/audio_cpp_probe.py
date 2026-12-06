@@ -9,11 +9,12 @@ verification, 80% VRAM safety classification for local GPUs (e.g. RTX 3070 Ti 8G
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import platform
 import shutil
 import subprocess
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -80,6 +81,48 @@ AUDIO_CPP_MODEL_FOOTPRINTS: dict[str, LocalModelFootprint] = {
     ),
 }
 
+# Realistic Apple Silicon unified-memory footprints for mlx-audio models
+MLX_AUDIO_MODEL_FOOTPRINTS: dict[str, LocalModelFootprint] = {
+    "kokoro-82m": LocalModelFootprint(
+        model_id="kokoro-82m",
+        display_name="Kokoro-82M (MLX)",
+        quantization="FP16",
+        estimated_peak_vram_mb=900,
+        notes="Ultra-fast Apple Silicon Metal synthesis via mlx-audio.",
+    ),
+    "qwen3-tts-0.6b-mlx": LocalModelFootprint(
+        model_id="qwen3-tts-0.6b-mlx",
+        display_name="Qwen3-TTS 0.6B (MLX 8-bit)",
+        quantization="INT8",
+        estimated_peak_vram_mb=2400,
+        notes="Compact Apple Silicon voice cloning; fits comfortably on 8-16 GB Macs.",
+    ),
+    "qwen3-tts": LocalModelFootprint(
+        model_id="qwen3-tts",
+        display_name="Qwen3-TTS 1.7B Base (MLX 8-bit)",
+        quantization="INT8",
+        estimated_peak_vram_mb=5200,
+        notes="Native Apple Silicon unified-memory voice cloning via mlx-audio; fits comfortably on 16 GB+ Macs.",
+    ),
+    "voxcpm2": LocalModelFootprint(
+        model_id="voxcpm2",
+        display_name="VoxCPM2 (MLX 8-bit)",
+        quantization="INT8",
+        estimated_peak_vram_mb=4800,
+        notes="Multilingual Apple Silicon voice cloning and design via mlx-audio.",
+    ),
+}
+
+
+def probe_mlx_audio_available() -> bool:
+    """Return True if running on Apple Silicon macOS with `mlx_audio` installed."""
+    if platform.system() != "Darwin" or platform.machine().lower() not in ("arm64", "aarch64"):
+        return False
+    try:
+        return importlib.util.find_spec("mlx_audio") is not None
+    except Exception:
+        return False
+
 
 @dataclass
 class HardwareDeviceInfo:
@@ -107,6 +150,8 @@ class HardwareProbeReport:
     pinned_release: str
     devices: list[HardwareDeviceInfo]
     model_fits: list[ModelFitResult]
+    mlx_audio_available: bool = False
+    mlx_model_fits: list[ModelFitResult] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -270,12 +315,34 @@ def probe_local_hardware(cli_binary: str = "audiocpp_cli") -> HardwareProbeRepor
             )
         )
 
+    mlx_available = probe_mlx_audio_available()
+    mlx_model_fits: list[ModelFitResult] = []
+    if primary.backend == "metal" or mlx_available:
+        for fp in MLX_AUDIO_MODEL_FOOTPRINTS.values():
+            verdict, badge, ratio = classify_model_fit(
+                fp.estimated_peak_vram_mb,
+                primary.free_vram_mb,
+                is_unified_memory=primary.is_unified_memory,
+            )
+            mlx_model_fits.append(
+                ModelFitResult(
+                    model_id=fp.model_id,
+                    display_name=fp.display_name,
+                    estimated_peak_vram_mb=fp.estimated_peak_vram_mb,
+                    verdict=verdict,
+                    badge_label=badge,
+                    utilization_ratio=ratio,
+                )
+            )
+
     return HardwareProbeReport(
         probe_source=probe_source,
         audiocpp_binary_found=bool(resolved_bin),
         pinned_release=AUDIO_CPP_PINNED_RELEASE,
         devices=devices,
         model_fits=model_fits,
+        mlx_audio_available=mlx_available,
+        mlx_model_fits=mlx_model_fits,
     )
 
 

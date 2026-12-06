@@ -8,6 +8,7 @@ from app.api.v1.endpoints import (
     health,
     kaggle,
     local_inference,
+    preflight,
     project_jobs,
     projects,
     pronunciation,
@@ -32,6 +33,7 @@ api_router.include_router(kaggle.router, prefix="/profile/kaggle", tags=["Kaggle
 api_router.include_router(colab.router, prefix="/profile/colab", tags=["Colab"])
 api_router.include_router(api_tokens.router, prefix="/profile/api-tokens", tags=["API Tokens"])
 api_router.include_router(attachments.router, prefix="/attachments", tags=["Attachments"])
+api_router.include_router(preflight.router, prefix="/preflight", tags=["Manuscript Pre-Flight"])
 api_router.include_router(projects.router, prefix="/projects", tags=["Projects"])
 api_router.include_router(project_jobs.router, tags=["Project Jobs"])
 api_router.include_router(characters.router, tags=["Characters"])

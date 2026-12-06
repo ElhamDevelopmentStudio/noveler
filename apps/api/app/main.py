@@ -49,6 +49,7 @@ async def _recover_orphaned_jobs() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting up %s (v%s)", settings.PROJECT_NAME, settings.VERSION)
+    logger.info("Allowed CORS origins: %s", settings.BACKEND_CORS_ORIGINS)
     # Initialize database tables
     await init_db()
     # Recover any in-process jobs orphaned by a previous restart

@@ -1598,9 +1598,21 @@ def _is_job_cancelled():
 def _split_tts_chunks(text, max_chars=260):
     if len(text) <= max_chars:
         return [text]
+    # Protect inline [...] tags from ever being sliced across chunk boundaries
+    _br_tag_re = re.compile(r"\\[[^\\[\\]\\n]{{1,64}}\\]")
+    _tag_map = {{}}
+    def _prot_tag(m):
+        k = f"__BRTAG{{len(_tag_map)}}__"
+        _tag_map[k] = m.group(0)
+        return k
+    def _rest_tags(s):
+        for k, v in _tag_map.items():
+            s = s.replace(k, v)
+        return s
     # Protect common title/military/country abbreviations so periods never cause false sentence splits
     _abbr_re = re.compile(r"\\b(Adm|Capt|Cmdr|Col|Cpl|Dr|Esq|Gen|Lt|Maj|Mr|Mrs|Ms|Pfc|Pvt|Sgt|Spc|Mt|vs|U\\.S|U\\.K)\\.", re.IGNORECASE)
-    _safe = _abbr_re.sub(lambda m: m.group(0).replace(".", "__ABBRDOT__"), text)
+    _safe = _br_tag_re.sub(_prot_tag, text)
+    _safe = _abbr_re.sub(lambda m: m.group(0).replace(".", "__ABBRDOT__"), _safe)
 
     # First split on explicit newlines (`\\n+`) so multi-line system blocks never form mega-chunks,
     # then split each line by sentence punctuation (`[.!?]`), then clauses (`,;:/`) & words if needed.
@@ -1610,28 +1622,31 @@ def _split_tts_chunks(text, max_chars=260):
         if not line:
             continue
         for sent in re.split(r"(?<=[.!?])\\s+", line):
-            s = sent.replace("__ABBRDOT__", ".").strip()
+            s = _rest_tags(sent.replace("__ABBRDOT__", ".")).strip()
             if not s:
                 continue
             if len(s) <= max_chars:
                 units.append(s)
                 continue
-            for clause in re.split(r"(?<=[,;:])\\s+", s):
-                cl = clause.strip()
+            s_prot = _br_tag_re.sub(_prot_tag, s)
+            for clause in re.split(r"(?<=[,;:])\\s+", s_prot):
+                cl = _rest_tags(clause).strip()
                 if not cl:
                     continue
                 if len(cl) <= max_chars:
                     units.append(cl)
                 else:
+                    cl_prot = _br_tag_re.sub(_prot_tag, cl)
                     w_curr = ""
-                    for word in cl.split():
-                        if w_curr and len(w_curr) + 1 + len(word) <= max_chars:
-                            w_curr = f"{{w_curr}} {{word}}"
+                    for word in cl_prot.split():
+                        w_r = _rest_tags(word)
+                        if w_curr and len(w_curr) + 1 + len(w_r) <= max_chars:
+                            w_curr = f"{{w_curr}} {{w_r}}"
                         elif w_curr:
                             units.append(w_curr)
-                            w_curr = word
+                            w_curr = w_r
                         else:
-                            w_curr = word
+                            w_curr = w_r
                     if w_curr:
                         units.append(w_curr)
 
@@ -1646,6 +1661,131 @@ def _split_tts_chunks(text, max_chars=260):
     if curr:
         chunks.append(curr.strip())
     return chunks or [text]
+
+_SSML_PRESERVE_RE_W = re.compile(r"^/?(?:slow|fast|emphasis|spell)$|^pause(?:\\s+\\d+(?:\\.\\d+)?\\s*(?:ms|s))?$", re.IGNORECASE)
+_REACTION_TAG_RE_W = re.compile(r"\\[([A-Za-z][A-Za-z0-9 _-]{{0,31}})\\]")
+_SSML_TOKEN_RE_W = re.compile(
+    r"\\[pause(?:\\s+(\\d+(?:\\.\\d+)?)\\s*(ms|s))?\\]|\\[(slow|fast|emphasis|spell)\\](.*?)\\[/\\3\\]",
+    re.IGNORECASE | re.DOTALL,
+)
+_DIGIT_WORDS_W = {{"0":"zero","1":"one","2":"two","3":"three","4":"four","5":"five","6":"six","7":"seven","8":"eight","9":"nine"}}
+_NATIVE_REACTIONS_W = {{
+    "chatterbox-turbo": {{"laugh","chuckle","sigh","gasp","cough","clear throat"}},
+    "cosyvoice-3": {{"laughter","breath"}},
+}}
+
+def _apply_prosody_hints_worker(raw_text, emotion_profile):
+    if not raw_text or not isinstance(emotion_profile, dict):
+        return raw_text
+    out = raw_text
+    _sp_toks = emotion_profile.get("spell_tokens")
+    if isinstance(_sp_toks, list):
+        for _t in _sp_toks:
+            if not isinstance(_t, str) or not _t.strip():
+                continue
+            _ct = _t.strip()
+            if f"[spell]{{_ct}}[/spell]" in out:
+                continue
+            out = re.sub(rf"(?<!\\[spell\\]){{re.escape(_ct)}}(?!\\[/spell\\])", f"[spell]{{_ct}}[/spell]", out, count=1)
+    _ip = emotion_profile.get("inline_pause")
+    if isinstance(_ip, dict):
+        _anc = _ip.get("after_text")
+        _ms = _ip.get("pause_ms")
+        if isinstance(_anc, str) and _anc.strip() and isinstance(_ms, (int, float)):
+            _ca = _anc.strip()
+            _cms = max(350, min(1200, int(round(_ms))))
+            _idx = out.find(_ca)
+            if _idx >= 0 and "[pause" not in out[_idx : _idx + len(_ca) + 16]:
+                _ins = _idx + len(_ca)
+                out = f"{{out[:_ins]}} [pause {{_cms}}ms]{{out[_ins:]}}"
+    return out
+
+def _normalize_engine_tags_worker(raw_text, engine_id):
+    if not raw_text:
+        return ""
+    native = _NATIVE_REACTIONS_W.get((engine_id or "").lower(), set())
+    def _sub(m):
+        inner = m.group(1).strip()
+        low = inner.lower()
+        if _SSML_PRESERVE_RE_W.match(inner) or low in native:
+            return m.group(0)
+        if len(inner.split()) <= 3:
+            return " "
+        return m.group(0)
+    out = _REACTION_TAG_RE_W.sub(_sub, raw_text)
+    out = re.sub(r"\\s{{2,}}", " ", out).strip()
+    return re.sub(r"\\s+([,.;:!?])", r"\\1", out)
+
+def _parse_ssml_lite_worker(raw_text):
+    if not raw_text or not raw_text.strip():
+        return []
+    spans = []
+    def _emit(txt, speed=1.0, emphasis=False):
+        c = re.sub(r"\\s+", " ", txt).strip()
+        if not c:
+            return
+        if spans and spans[-1][0] == "speech" and spans[-1][2] == speed and spans[-1][3] == emphasis:
+            spans[-1] = ("speech", spans[-1][1] + " " + c, speed, emphasis)
+        else:
+            spans.append(("speech", c, speed, emphasis))
+    def _walk(src, speed=1.0, emphasis=False):
+        pos = 0
+        for m in _SSML_TOKEN_RE_W.finditer(src):
+            if m.start() > pos:
+                _emit(src[pos:m.start()], speed=speed, emphasis=emphasis)
+            tag = m.group(3)
+            if tag is None:
+                n_s, unit = m.group(1), m.group(2)
+                ms = 500 if not n_s else int(round(float(n_s) * (1000.0 if (unit or "").lower() == "s" else 1.0)))
+                ms = max(0, min(10000, ms))
+                if ms > 0:
+                    spans.append(("pause", "", ms, False))
+            else:
+                tl = tag.lower()
+                inner = m.group(4) or ""
+                if tl == "spell":
+                    toks = [ch.upper() if ch.isalpha() else (_DIGIT_WORDS_W[ch] if ch in _DIGIT_WORDS_W else ("dot" if ch == "." else "")) for ch in inner.strip()]
+                    sp = ", ".join(t for t in toks if t)
+                    if sp:
+                        _emit(sp, speed=min(speed, 0.92), emphasis=emphasis)
+                elif tl == "slow":
+                    _walk(inner, speed=0.84, emphasis=emphasis)
+                elif tl == "fast":
+                    _walk(inner, speed=1.16, emphasis=emphasis)
+                elif tl == "emphasis":
+                    _walk(inner, speed=(speed if speed != 1.0 else 0.94), emphasis=True)
+            pos = m.end()
+        if pos < len(src):
+            _emit(src[pos:], speed=speed, emphasis=emphasis)
+    _walk(raw_text)
+    return spans
+
+def _apply_prosody_dsp_worker(wav_arr, sr, speed=1.0, emphasis=False):
+    arr = np.asarray(wav_arr, dtype=np.float32)
+    if arr.size == 0:
+        return arr
+    if abs(speed - 1.0) >= 0.02 and shutil.which("ffmpeg"):
+        try:
+            _in_buf = io.BytesIO()
+            sf.write(_in_buf, arr, int(sr), format="WAV", subtype="PCM_16")
+            _filt = f"atempo={{max(0.5, min(2.0, float(speed))):.3f}}"
+            if emphasis:
+                _filt += ",volume=1.18,equalizer=f=2800:t=q:w=1.2:g=2.5"
+            _proc = subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-af", _filt, "-f", "wav", "-acodec", "pcm_s16le", "pipe:1"],
+                input=_in_buf.getvalue(),
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+            if _proc.returncode == 0 and _proc.stdout:
+                _out_arr, _ = sf.read(io.BytesIO(_proc.stdout), dtype="float32")
+                return np.asarray(_out_arr, dtype=np.float32)
+        except Exception:
+            pass
+    if emphasis:
+        arr = np.clip(arr * 1.15, -0.98, 0.98)
+    return arr
 
 # Bulk-index existing cached takes once at startup so repeated/retried segments cost 0ms GPU
 existing_cache_keys = set()
@@ -1916,7 +2056,8 @@ for ch in chapters:
             s_cues = seg_obj.get("sfx_cues") or []
             ct = clean_text_for_foley(raw_t, s_cues) if s_cues else raw_t
             ct = re.sub(r"^[—–\\-─\\s]+", "", ct).strip()
-            ct = _sanitize_indextts_text(ct)
+            ct = _apply_prosody_hints_worker(ct, seg_obj.get("emotion_profile"))
+            ct = _normalize_engine_tags_worker(ct, "indextts-2.5")
             if not ct or is_deterministic_silence(ct):
                 continue
             rp = _get_indextts_ref(_resolve_seg_ref_path(seg_obj))
@@ -1951,36 +2092,52 @@ for ch in chapters:
                 for att in range(1, max_att + 1):
                     out_tmp = f"/tmp/idx_seg_{{seg_obj.get('id')}}_{{att}}.wav"
                     try:
-                        infer_kwargs = dict(
-                            spk_audio_prompt=ref_p,
-                            text=ct,
-                            output_path=out_tmp,
-                            lang="en",
-                            duration_factor=dur_fac,
-                            text_normalization=False,
-                        )
-                        if emo_vec is not None and emo_alpha > 0.0:
-                            infer_kwargs["emo_vector"] = emo_vec
-                            infer_kwargs["emo_alpha"] = emo_alpha
-                        indextts_model.infer(**infer_kwargs)
-                        if is_narr and abs(narr_speed - 1.0) > 0.01:
-                            out_fast = f"/tmp/idx_seg_{{seg_obj.get('id')}}_{{att}}_fast.wav"
-                            try:
-                                subprocess.run(
-                                    ["ffmpeg", "-y", "-loglevel", "error", "-i", out_tmp, "-filter:a", f"atempo={{narr_speed:.3f}}", out_fast],
-                                    check=True,
-                                    timeout=30,
-                                )
-                                if os.path.exists(out_fast) and os.path.getsize(out_fast) > 44:
-                                    out_tmp = out_fast
-                            except Exception as spd_err:
-                                print(f"Narrator atempo notice for seg {{seg_obj.get('id')}}:", spd_err)
-                        w_np, m_sr = sf.read(out_tmp, dtype="float32")
-                        if w_np.ndim > 1:
-                            w_np = w_np.mean(axis=1)
-                        if m_sr != sample_rate:
-                            import torchaudio
-                            w_np = torchaudio.functional.resample(torch.from_numpy(w_np).unsqueeze(0), m_sr, sample_rate).squeeze(0).numpy()
+                        _idx_spans = _parse_ssml_lite_worker(ct)
+                        _idx_parts = []
+                        for _is_i, (_is_kind, _is_txt, _is_val, _is_emph) in enumerate(_idx_spans):
+                            if _is_kind == "pause":
+                                _idx_parts.append(np.zeros(int(sample_rate * (_is_val / 1000.0)), dtype=np.float32))
+                                continue
+                            _is_clean = _sanitize_indextts_text(_is_txt).replace("[", "").replace("]", "").strip()
+                            if not _is_clean:
+                                continue
+                            _span_tmp = f"/tmp/idx_seg_{{seg_obj.get('id')}}_{{att}}_{{_is_i}}.wav"
+                            infer_kwargs = dict(
+                                spk_audio_prompt=ref_p,
+                                text=_is_clean,
+                                output_path=_span_tmp,
+                                lang="en",
+                                duration_factor=dur_fac,
+                                text_normalization=False,
+                            )
+                            if emo_vec is not None and emo_alpha > 0.0:
+                                infer_kwargs["emo_vector"] = emo_vec
+                                infer_kwargs["emo_alpha"] = emo_alpha
+                            indextts_model.infer(**infer_kwargs)
+                            if is_narr and abs(narr_speed - 1.0) > 0.01:
+                                out_fast = f"/tmp/idx_seg_{{seg_obj.get('id')}}_{{att}}_{{_is_i}}_fast.wav"
+                                try:
+                                    subprocess.run(
+                                        ["ffmpeg", "-y", "-loglevel", "error", "-i", _span_tmp, "-filter:a", f"atempo={{narr_speed:.3f}}", out_fast],
+                                        check=True,
+                                        timeout=30,
+                                    )
+                                    if os.path.exists(out_fast) and os.path.getsize(out_fast) > 44:
+                                        _span_tmp = out_fast
+                                except Exception as spd_err:
+                                    print(f"Narrator atempo notice for seg {{seg_obj.get('id')}}:", spd_err)
+                            _sp_np, m_sr = sf.read(_span_tmp, dtype="float32")
+                            if _sp_np.ndim > 1:
+                                _sp_np = _sp_np.mean(axis=1)
+                            if m_sr != sample_rate:
+                                import torchaudio
+                                _sp_np = torchaudio.functional.resample(torch.from_numpy(_sp_np).unsqueeze(0), m_sr, sample_rate).squeeze(0).numpy()
+                            if abs(_is_val - 1.0) >= 0.02 or _is_emph:
+                                _sp_np = _apply_prosody_dsp_worker(_sp_np, sample_rate, speed=_is_val, emphasis=_is_emph)
+                            _idx_parts.append(_sp_np)
+                        if not _idx_parts:
+                            continue
+                        w_np = np.concatenate(_idx_parts) if len(_idx_parts) > 1 else _idx_parts[0]
                         a_i16 = (np.clip(w_np, -1.0, 1.0) * 32767).astype(np.int16)
                         qc_ok = True
                         if whisper_qc_model and len(a_i16) > 2400:
@@ -2062,6 +2219,8 @@ for ch in chapters:
         clean_text = clean_text_for_foley(text, sfx_cues) if sfx_cues else text
         # Strip leading dashes / hyphens / em-dashes to avoid TTS grunting "Ugh"
         clean_text = re.sub(r"^[—–\-─\s]+", "", clean_text).strip()
+        # Non-destructively inject validated Stage B spell_tokens & inline_pause hints
+        clean_text = _apply_prosody_hints_worker(clean_text, seg.get("emotion_profile"))
         # Apply model-agnostic novel token normalization (abbreviations, times, decades, calibers, acronyms)
         # while preserving Chatterbox paralinguistic tags ([laugh], [sigh], etc.) and <word|CMU> tokens
         clean_text = _normalize_novel_tokens_worker(clean_text)
@@ -2103,7 +2262,7 @@ for ch in chapters:
         if not seg_frames and cosyvoice_model and clean_text:
             try:
                 import numpy as np
-                ct_cv = _sanitize_indextts_text(clean_text).replace("[", "").replace("]", "")
+                ct_cv = _normalize_engine_tags_worker(clean_text, "cosyvoice-3")
                 if ct_cv and not is_deterministic_silence(ct_cv):
                     rp_cv = _resolve_seg_ref_path(seg)
                     if rp_cv and os.path.exists(rp_cv):
@@ -2161,14 +2320,23 @@ for ch in chapters:
                                 _cv_inst = f"You are a helpful assistant. Speak {{_extra_cv}}naturally and expressively at a brisk, clear conversational pace matching the narrator.<|endofprompt|>"
 
                         _cv_chunks = []
-                        for _cv_piece in _split_tts_chunks(ct_cv, max_chars=260):
-                            if not _cv_piece.strip():
+                        _cv_sr = getattr(cosyvoice_model, "sample_rate", 24000)
+                        for _cv_kind, _cv_txt, _cv_val, _cv_emph in _parse_ssml_lite_worker(ct_cv):
+                            if _cv_kind == "pause":
+                                _cv_chunks.append(np.zeros(int(_cv_sr * (_cv_val / 1000.0)), dtype=np.float32))
                                 continue
-                            for _, _cv_out in enumerate(cosyvoice_model.inference_instruct2(_cv_piece, _cv_inst, rp_cv, stream=False, speed=_cv_spd)):
-                                _cv_chunks.append(_cv_out["tts_speech"].squeeze().cpu().numpy().astype(np.float32))
+                            _cv_san = _sanitize_indextts_text(_cv_txt).replace("[", "").replace("]", "").strip()
+                            for _cv_piece in _split_tts_chunks(_cv_san, max_chars=260):
+                                if not _cv_piece.strip():
+                                    continue
+                                _eff_spd = max(0.5, min(2.0, float(_cv_spd) * float(_cv_val)))
+                                for _, _cv_out in enumerate(cosyvoice_model.inference_instruct2(_cv_piece, _cv_inst, rp_cv, stream=False, speed=_eff_spd)):
+                                    _piece_np = _cv_out["tts_speech"].squeeze().cpu().numpy().astype(np.float32)
+                                    if _cv_emph:
+                                        _piece_np = _apply_prosody_dsp_worker(_piece_np, _cv_sr, speed=1.0, emphasis=True)
+                                    _cv_chunks.append(_piece_np)
                         if _cv_chunks:
                             _cv_wav = np.concatenate(_cv_chunks)
-                            _cv_sr = getattr(cosyvoice_model, "sample_rate", 24000)
                             if _cv_sr != sample_rate:
                                 import torchaudio
                                 _cv_wav = torchaudio.functional.resample(torch.from_numpy(_cv_wav).unsqueeze(0), _cv_sr, sample_rate).squeeze(0).numpy()
@@ -2183,7 +2351,7 @@ for ch in chapters:
         if not seg_frames and qwen3_tts_model and clean_text:
             try:
                 import numpy as np
-                ct_q3 = _sanitize_indextts_text(clean_text).replace("[", "").replace("]", "")
+                ct_q3 = _normalize_engine_tags_worker(clean_text, "qwen3-tts")
                 if ct_q3 and not is_deterministic_silence(ct_q3):
                     rp_q3 = _resolve_seg_ref_path(seg)
                     if rp_q3 and os.path.exists(rp_q3):
@@ -2208,11 +2376,23 @@ for ch in chapters:
                                     print("Qwen3-TTS prompt cache notice:", _pr_err)
                                     _q3_prompt = None
 
-                        _q3_text_chunks = _split_tts_chunks(ct_q3, max_chars=320)
+                        _q3_spans = _parse_ssml_lite_worker(ct_q3)
+                        _q3_work_items = []
+                        for _sp_kind, _sp_txt, _sp_val, _sp_emph in _q3_spans:
+                            if _sp_kind == "pause":
+                                _q3_work_items.append(("pause", "", int(_sp_val), False))
+                            else:
+                                _sp_san = _sanitize_indextts_text(_sp_txt).replace("[", "").replace("]", "").strip()
+                                for _sub_c in _split_tts_chunks(_sp_san, max_chars=320):
+                                    if _sub_c.strip():
+                                        _q3_work_items.append(("speech", _sub_c, float(_sp_val), bool(_sp_emph)))
                         _q3_audio_chunks = []
                         _q3_sr = sample_rate
                         with torch.inference_mode():
-                            for _q3_chunk in _q3_text_chunks:
+                            for _w_kind, _q3_chunk, _w_val, _w_emph in _q3_work_items:
+                                if _w_kind == "pause":
+                                    _q3_audio_chunks.append(np.zeros(int(_q3_sr * (_w_val / 1000.0)), dtype=np.float32))
+                                    continue
                                 if not _q3_chunk.strip():
                                     continue
                                 if qwen3_is_faster:
@@ -2308,6 +2488,8 @@ for ch in chapters:
                                     if _w_np.ndim > 1:
                                         _w_np = _w_np.mean(axis=0)
                                     if len(_w_np) > 0:
+                                        if abs(_w_val - 1.0) >= 0.02 or _w_emph:
+                                            _w_np = _apply_prosody_dsp_worker(_w_np, _q3_sr, speed=_w_val, emphasis=_w_emph)
                                         _q3_audio_chunks.append(_w_np)
                         if _q3_audio_chunks:
                             if len(_q3_audio_chunks) > 1:
@@ -2375,8 +2557,18 @@ for ch in chapters:
 
                 # Multi-Attempt Generation with torch.inference_mode(), Sentence Chunking & GPU-Resampled Whisper QC
                 import numpy as np
-                text_chunks = _split_tts_chunks(clean_text, max_chars=260)
+                _cb_norm = _normalize_engine_tags_worker(clean_text, "chatterbox-turbo")
+                _cb_spans = _parse_ssml_lite_worker(_cb_norm)
+                _cb_work_items = []
+                for _sp_kind, _sp_txt, _sp_val, _sp_emph in _cb_spans:
+                    if _sp_kind == "pause":
+                        _cb_work_items.append(("pause", "", int(_sp_val), False))
+                    else:
+                        for _sub_c in _split_tts_chunks(_sp_txt, max_chars=260):
+                            if _sub_c.strip():
+                                _cb_work_items.append(("speech", _sub_c, float(_sp_val), bool(_sp_emph)))
                 max_attempts = 2 if whisper_qc_model else 1
+                _cb_sr = getattr(chatterbox_model, "sr", 24000)
                 _cb_tag_group_re = re.compile(
                     r"(?:\\[(?:laugh|sigh|gasp|groan|chuckle|cough|sniff|shush|clear\\s+throat)\\]\\s*)+",
                     re.IGNORECASE,
@@ -2385,7 +2577,10 @@ for ch in chapters:
                     chunk_arrays = []
                     chunk_tensors = []
                     with torch.inference_mode():
-                        for t_chunk in text_chunks:
+                        for _w_kind, t_chunk, _w_val, _w_emph in _cb_work_items:
+                            if _w_kind == "pause":
+                                chunk_arrays.append(np.zeros(int(_cb_sr * (_w_val / 1000.0)), dtype=np.float32))
+                                continue
                             # #10 Guardrail: cap Chatterbox Turbo paralinguistic tag groups to <=2 per chunk
                             _seen_groups = [0]
                             def _cap_cb_tags(m):
@@ -2405,6 +2600,8 @@ for ch in chapters:
                             if c_np.ndim > 1:
                                 c_np = c_np.mean(axis=0)
                             if len(c_np) > 0:
+                                if abs(_w_val - 1.0) >= 0.02 or _w_emph:
+                                    c_np = _apply_prosody_dsp_worker(c_np, _cb_sr, speed=_w_val, emphasis=_w_emph)
                                 chunk_arrays.append(c_np)
                     if not chunk_arrays:
                         continue
@@ -2478,7 +2675,7 @@ for ch in chapters:
                     kokoro_voice = male_palette[abs(hash(speaker)) % len(male_palette)]
 
                 # Apply empirically verified Kokoro-82M micro-pronunciation fixes (ScriptSpectre CC0)
-                kokoro_text = clean_text
+                kokoro_text = _normalize_engine_tags_worker(clean_text, "kokoro-82m")
                 for _kw, _kr in (
                     ("amuse", "a muse"),
                     ("cursed", "curst"),
@@ -2493,10 +2690,25 @@ for ch in chapters:
                 ):
                     kokoro_text = re.sub(rf"\\b{{_kw}}\\b", _kr, kokoro_text, flags=re.IGNORECASE)
 
-                samples, sr = kokoro_model.create(kokoro_text, voice=kokoro_voice, speed=1.0, lang="en-us")
-                audio_int16 = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16)
-                seg_frames.extend(audio_int16.tobytes())
-                dur_ms = max(dur_ms, int((len(samples) / float(sr)) * 1000))
+                _k_parts = []
+                _k_sr = 24000
+                for _k_kind, _k_txt, _k_val, _k_emph in _parse_ssml_lite_worker(kokoro_text):
+                    if _k_kind == "pause":
+                        _k_parts.append(np.zeros(int(_k_sr * (_k_val / 1000.0)), dtype=np.float32))
+                        continue
+                    _k_san = _k_txt.replace("[", "").replace("]", "").strip()
+                    if not _k_san:
+                        continue
+                    _ks, _k_sr = kokoro_model.create(_k_san, voice=kokoro_voice, speed=float(_k_val), lang="en-us")
+                    _ks_np = np.asarray(_ks, dtype=np.float32)
+                    if _k_emph:
+                        _ks_np = _apply_prosody_dsp_worker(_ks_np, _k_sr, speed=1.0, emphasis=True)
+                    _k_parts.append(_ks_np)
+                if _k_parts:
+                    samples = np.concatenate(_k_parts) if len(_k_parts) > 1 else _k_parts[0]
+                    audio_int16 = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16)
+                    seg_frames.extend(audio_int16.tobytes())
+                    dur_ms = max(dur_ms, int((len(samples) / float(_k_sr)) * 1000))
             except Exception as exc:
                 print(f"Kokoro segment synthesis notice for '{{speaker}}':", exc)
 
@@ -2919,6 +3131,8 @@ class KaggleWorkerService:
             return "chatterbox-turbo"
         if clean in ("kokoro-82m", "kokoro"):
             return "kokoro-82m"
+        if clean in ("omnivoice", "omni-voice", "k2-fsa/omnivoice"):
+            return "omnivoice"
         if clean in ("system-native", "native", "local"):
             return "system-native"
         return "qwen3-tts"

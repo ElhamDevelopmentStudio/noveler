@@ -29,7 +29,7 @@ from app.core.audio_cpp_probe import (
     probe_local_hardware,
 )
 
-ExecutionTarget = Literal["audio_cpp_local", "colab_python_batched"]
+ExecutionTarget = Literal["audio_cpp_local", "mlx_audio_local", "colab_python_batched"]
 
 HYBRID_MAX_LOCAL_SEGMENTS = 15
 
@@ -116,10 +116,12 @@ def select_execution_runtime(
     probe: HardwareProbeReport | None = None,
     prefer_local: bool = True,
 ) -> HybridRouteDecision:
-    """Choose between local `audio.cpp` and Python batched Colab worker using Phase 4 rules."""
+    """Choose between local `audio.cpp`, Apple Silicon `mlx-audio`, and Python batched Colab worker."""
     report = probe or probe_local_hardware()
     fit = next((f for f in report.model_fits if f.model_id == model_id), None)
     fit_verdict = fit.verdict if fit else None
+    mlx_fit = next((f for f in report.mlx_model_fits if f.model_id == model_id), None)
+    mlx_verdict = mlx_fit.verdict if mlx_fit else None
 
     if not prefer_local:
         return HybridRouteDecision(
@@ -127,16 +129,7 @@ def select_execution_runtime(
             model_id=model_id,
             segment_count=segment_count,
             reason="User disabled local acceleration; routing to Google Colab GPU.",
-            local_fit_verdict=fit_verdict,
-        )
-
-    if not report.audiocpp_binary_found:
-        return HybridRouteDecision(
-            target="colab_python_batched",
-            model_id=model_id,
-            segment_count=segment_count,
-            reason=f"Pinned audiocpp_cli ({AUDIO_CPP_PINNED_RELEASE}) is not installed locally; falling back to Google Colab.",
-            local_fit_verdict=fit_verdict,
+            local_fit_verdict=fit_verdict or mlx_verdict,
         )
 
     if segment_count > HYBRID_MAX_LOCAL_SEGMENTS:
@@ -148,30 +141,54 @@ def select_execution_runtime(
                 f"Batch of {segment_count} segments exceeds local hybrid threshold "
                 f"({HYBRID_MAX_LOCAL_SEGMENTS}); Python batched Colab worker wins on chapter wall time."
             ),
+            local_fit_verdict=fit_verdict or mlx_verdict,
+        )
+
+    if report.audiocpp_binary_found and fit_verdict == "fits_comfortably":
+        return HybridRouteDecision(
+            target="audio_cpp_local",
+            model_id=model_id,
+            segment_count=segment_count,
+            reason=(
+                f"Small workload ({segment_count} segment(s)) with comfortable local VRAM headroom; "
+                "routing to native audio.cpp for low-latency execution."
+            ),
             local_fit_verdict=fit_verdict,
         )
 
-    if fit_verdict != "fits_comfortably":
+    if report.mlx_audio_available and mlx_verdict == "fits_comfortably":
+        return HybridRouteDecision(
+            target="mlx_audio_local",
+            model_id=model_id,
+            segment_count=segment_count,
+            reason=(
+                f"Small workload ({segment_count} segment(s)) on Apple Silicon with comfortable unified-memory "
+                "headroom (<=80% guardrail); routing to native mlx-audio."
+            ),
+            local_fit_verdict=mlx_verdict,
+        )
+
+    if not report.audiocpp_binary_found and not report.mlx_audio_available:
         return HybridRouteDecision(
             target="colab_python_batched",
             model_id=model_id,
             segment_count=segment_count,
             reason=(
-                f"Model '{model_id}' is '{fit_verdict or 'unknown'}' under the 80% local VRAM guardrail; "
-                "routing safely to Google Colab GPU."
+                f"Neither pinned audiocpp_cli ({AUDIO_CPP_PINNED_RELEASE}) nor Apple Silicon mlx-audio "
+                "is installed locally; falling back to Google Colab."
             ),
-            local_fit_verdict=fit_verdict,
+            local_fit_verdict=fit_verdict or mlx_verdict,
         )
 
     return HybridRouteDecision(
-        target="audio_cpp_local",
+        target="colab_python_batched",
         model_id=model_id,
         segment_count=segment_count,
         reason=(
-            f"Small workload ({segment_count} segment(s)) with comfortable local VRAM headroom; "
-            "routing to native audio.cpp for low-latency execution."
+            f"Model '{model_id}' is '{fit_verdict or mlx_verdict or 'unknown'}' under the 80% local VRAM guardrail; "
+            "routing safely to Google Colab GPU."
         ),
-        local_fit_verdict=fit_verdict,
+        local_fit_verdict=fit_verdict or mlx_verdict,
     )
 
 

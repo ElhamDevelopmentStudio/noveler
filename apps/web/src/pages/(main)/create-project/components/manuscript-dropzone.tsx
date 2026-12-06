@@ -19,7 +19,7 @@ interface ManuscriptDropzoneProps {
   onUploadingChange?: (uploading: boolean) => void;
 }
 
-const ALLOWED_EXTENSIONS = [".txt", ".pdf", ".epub", ".docx", ".rtf", ".md"];
+const ALLOWED_EXTENSIONS = [".txt", ".pdf", ".epub", ".docx", ".rtf", ".md", ".zip"];
 const MAX_SIZE_BYTES = 250 * 1024 * 1024; // 250 MB
 
 function formatFileSize(bytes: number): string {
@@ -50,7 +50,7 @@ export function ManuscriptDropzone({
   const validateFile = (file: File): string | null => {
     const ext = "." + file.name.split(".").pop()?.toLowerCase();
     if (!ALLOWED_EXTENSIONS.includes(ext)) {
-      return `File type "${ext}" not supported. Supported: TXT, PDF, EPUB, DOCX, RTF, MD`;
+      return `File type "${ext}" not supported. Supported: TXT, PDF, EPUB, DOCX, RTF, MD, ZIP`;
     }
     if (file.size > MAX_SIZE_BYTES) {
       return "File size exceeds 250 MB limit.";
