@@ -10,6 +10,12 @@ from app.models.packaging_job import PackagingJobModel, PackagingVolumeModel
 from app.models.parse_job import ParseJobModel
 from app.models.project import DEFAULT_PROJECT_SETTINGS, STATUS_LABELS, ProjectModel, ProjectStatus
 from app.models.pronunciation import PronunciationRuleModel
+from app.models.pronunciation_lab import (
+    GlossaryEntryModel,
+    ProjectGlossaryLinkModel,
+    PronunciationAuditJobModel,
+    PronunciationGlossaryModel,
+)
 from app.models.segment_take import SegmentTakeEditRevisionModel, SegmentTakeModel
 from app.models.sfx import SFXModel
 from app.models.sfx_creation_job import SfxCreationJobModel
@@ -40,6 +46,10 @@ __all__ = [
     "ProjectModel",
     "ProjectStatus",
     "PronunciationRuleModel",
+    "PronunciationGlossaryModel",
+    "GlossaryEntryModel",
+    "ProjectGlossaryLinkModel",
+    "PronunciationAuditJobModel",
     "SegmentTakeEditRevisionModel",
     "SegmentTakeModel",
     "SFXModel",
