@@ -246,3 +246,82 @@ def test_epub_url_encoded_and_relative_spine_hrefs_extract_all_chapters():
     assert sections[0].title == "Chapter 1: Alpha"
     assert sections[1].title == "Chapter 2: Beta"
     assert len(progress_events) >= 1
+
+
+@pytest.mark.asyncio
+async def test_epub_strips_head_dedupes_in_body_headings_promotes_subtitles_and_skips_volume_dividers():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("mimetype", "application/epub+zip")
+        zf.writestr(
+            "EPUB/content.opf",
+            """<?xml version="1.0" encoding="utf-8"?>
+            <package xmlns="http://www.idpf.org/opf">
+              <manifest>
+                <item id="vol1" href="volume_1.xhtml" media-type="application/xhtml+xml"/>
+                <item id="c1" href="chapter_1.xhtml" media-type="application/xhtml+xml"/>
+                <item id="c2" href="chapter_2.xhtml" media-type="application/xhtml+xml"/>
+                <item id="vol2" href="volume_2.xhtml" media-type="application/xhtml+xml"/>
+                <item id="c3" href="chapter_3.xhtml" media-type="application/xhtml+xml"/>
+              </manifest>
+              <spine>
+                <itemref idref="vol1"/>
+                <itemref idref="c1"/>
+                <itemref idref="c2"/>
+                <itemref idref="vol2"/>
+                <itemref idref="c3"/>
+              </spine>
+            </package>""",
+        )
+        zf.writestr(
+            "EPUB/volume_1.xhtml",
+            "<html><head><title>Volume 1</title></head><body><h1>Volume 1</h1><p>OceanofPDF.com</p></body></html>",
+        )
+        zf.writestr(
+            "EPUB/chapter_1.xhtml",
+            """<html><head><title>Chapter 1 - To The Empire’S Capital (1)</title></head><body>
+            <h1>Chapter 1 - To The Empire’S Capital (1)</h1>
+            <div>Chapter 1 – To the Empire’s Capital (1)<br/><br/>Most parents recommended high-ranking jobs.</div>
+            <p>OceanofPDF.com</p></body></html>""",
+        )
+        zf.writestr(
+            "EPUB/chapter_2.xhtml",
+            """<html><head><title>Chapter 2</title></head><body>
+            <h1>Chapter 2</h1>
+            <div>ACADEMY’S UNDERCOVER PROFESSOR<br/><br/>Chapter 2 – Great Train Raid (1)<br/><br/>The foggy dust subsided.</div>
+            <p>OceanofPDF.com</p></body></html>""",
+        )
+        zf.writestr(
+            "EPUB/volume_2.xhtml",
+            "<html><head><title>Volume 2</title></head><body><h1>Volume 2</h1><p>OceanofPDF.com</p></body></html>",
+        )
+        zf.writestr(
+            "EPUB/chapter_3.xhtml",
+            """<html><head><title>Chapter 3</title></head><body>
+            <h1>Chapter 3</h1>
+            <div>ACADEMY’S UNDERCOVER PROFESSOR<br/><br/>Chapter 3 – Cold Steel<br/><br/>Knights ran across the snowfield.</div>
+            <p>OceanofPDF.com</p></body></html>""",
+        )
+
+    epub_bytes = buf.getvalue()
+    report = await ManuscriptPreflightService.analyze_bytes(
+        epub_bytes, "undercover.epub", attachment_id="att-ocean", run_ai_diagnosis=False
+    )
+    assert report.stats.estimated_final_chapters == 3
+    assert report.stats.skipped_sections_count == 2  # Volume 1 & Volume 2 dividers
+    assert report.stats.duplicate_in_body_headings_count == 3
+
+    cleaned_txt, metrics, _warnings = ManuscriptPreflightService.apply_plan_to_bytes(
+        epub_bytes, "undercover.epub", report.default_plan
+    )
+    assert metrics.chapters_written == 3
+    assert metrics.in_body_headings_stripped == 3
+    assert "OceanofPDF.com" not in cleaned_txt
+    # Promoted richer subtitles & fixed scraper Title-Case "Empire’S" -> "Empire’s"
+    assert "Chapter 1 – To the Empire’s Capital (1)" in cleaned_txt
+    assert "Chapter 2 – Great Train Raid (1)" in cleaned_txt
+    assert "Chapter 3 – Cold Steel" in cleaned_txt
+    # Zero duplicate chapter headings in output
+    assert cleaned_txt.count("Chapter 1") == 1
+    assert cleaned_txt.count("Chapter 2") == 1
+    assert cleaned_txt.count("Chapter 3") == 1

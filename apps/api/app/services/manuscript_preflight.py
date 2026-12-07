@@ -116,7 +116,7 @@ _KNOWN_BOILERPLATE_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
             r"(?:read\s+(?:latest|more|full|free)?\s*chapters?\s+(?:at|on|only\s+on)|"
             r"visit\s+(?:https?://|www\.)|"
             r"this\s+chapter\s+(?:is\s+)?(?:updated|uploaded|hosted)\s+(?:by|at|on)|"
-            r"freewebnovel|novelfull|lightnovelpub|boxnovel|webnovel\.com|wuxiaworld|ranobes|novelbin)",
+            r"freewebnovel|novelfull|lightnovelpub|boxnovel|webnovel\.com|wuxiaworld|ranobes|novelbin|oceanofpdf(?:\.com)?)",
             flags=re.IGNORECASE,
         ),
     ),
@@ -164,9 +164,14 @@ _TRUNCATED_SUFFIX_FIXES: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _HTML_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+_HEAD_TAG_RE = re.compile(r"<head\b[^>]*>.*?</head>", flags=re.IGNORECASE | re.DOTALL)
 _SUP_TAG_RE = re.compile(r"<sup\b[^>]*>.*?</sup>", flags=re.IGNORECASE | re.DOTALL)
 _SCRIPT_STYLE_RE = re.compile(r"<(?:script|style|nav)\b[^>]*>.*?</(?:script|style|nav)>", flags=re.IGNORECASE | re.DOTALL)
 _BLOCK_SPLIT_RE = re.compile(r"</?(?:p|div|br|h[1-6]|li|blockquote|tr|section|article)\b[^>]*>", flags=re.IGNORECASE)
+_DIVIDER_TITLE_RE = re.compile(
+    r"^(?:volume|vol\.?|book|part|act|arc)\s*(?:\d+|[IVXLCDM]+)?(?:\s*[:\-–—].*)?$",
+    flags=re.IGNORECASE,
+)
 
 
 @dataclass
@@ -220,8 +225,9 @@ def _decode_bytes_with_encoding(data: bytes) -> tuple[str, str]:
 
 
 def _html_to_paragraphs(raw_html: str) -> tuple[str | None, list[str]]:
-    """Extract optional heading + clean paragraphs from EPUB/HTML markup while removing <sup> footnotes."""
-    cleaned = _SCRIPT_STYLE_RE.sub(" ", raw_html)
+    """Extract optional heading + clean paragraphs from EPUB/HTML markup while removing <head> and <sup> footnotes."""
+    cleaned = _HEAD_TAG_RE.sub(" ", raw_html)
+    cleaned = _SCRIPT_STYLE_RE.sub(" ", cleaned)
     cleaned = _SUP_TAG_RE.sub("", cleaned)
 
     heading: str | None = None
@@ -229,6 +235,8 @@ def _html_to_paragraphs(raw_html: str) -> tuple[str | None, list[str]]:
     if h_match:
         heading = html.unescape(_HTML_TAG_STRIP_RE.sub(" ", h_match.group(1)))
         heading = re.sub(r"\s+", " ", heading).strip() or None
+        # Remove the extracted heading element so it is not duplicated as body paragraph 0
+        cleaned = cleaned[: h_match.start()] + " " + cleaned[h_match.end() :]
 
     parts = _BLOCK_SPLIT_RE.split(cleaned)
     paragraphs: list[str] = []
@@ -593,18 +601,44 @@ def reflow_wall_of_text_paragraph(paragraph: str, target_para_chars: int = 460) 
 
 
 def _is_duplicate_in_body_heading(line: str, heading: str) -> bool:
-    l_norm = re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKC", line).lower())
+    stripped = unicodedata.normalize("NFKC", line).strip()
+    if not stripped or len(stripped) > 160:
+        return False
+    # Never treat dialogue lines as duplicate headings
+    if stripped.startswith(('"', "“", "'", "‘")):
+        return False
+    l_norm = re.sub(r"[^a-z0-9]", "", stripped.lower())
     h_norm = re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKC", heading).lower())
     if not l_norm or not h_norm:
         return False
     if l_norm == h_norm:
         return True
-    if line.strip().lower().startswith("chapter") and len(l_norm) <= len(h_norm) + 12:
+    # Match any heading-like line that carries the same chapter number as the section heading
+    # (e.g. heading="Chapter 3" vs in-body="Chapter 3 – Great Train Raid (1)",
+    # or heading="Chapter 1 - To The Empire'S Capital (1)" vs "Chapter 1 – To the Empire’s Capital (1)")
+    if _CHAPTER_HEADING_RE.match(stripped):
         mh = _CHAPTER_NUMBER_RE.search(heading)
-        ml = _CHAPTER_NUMBER_RE.search(line)
+        ml = _CHAPTER_NUMBER_RE.search(stripped)
         if mh and ml and mh.group(1) == ml.group(1):
             return True
     return False
+
+
+def _prefer_richer_heading(current_title: str, in_body_heading: str) -> str:
+    """When an EPUB <h1> is bare (e.g. 'Chapter 3') and the in-body heading has the real subtitle
+    (e.g. 'Chapter 3 – Great Train Raid (1)'), promote the richer in-body heading."""
+    cur = current_title.strip()
+    cand = in_body_heading.strip()
+    if not cand or len(cand) > 160:
+        return cur
+    # Bare "Chapter N" -> promote "Chapter N – Subtitle"
+    if re.fullmatch(r"(?:chapter|ch\.?|episode|ep\.?)\s*\d+", cur, flags=re.IGNORECASE):
+        if len(cand) > len(cur) + 2:
+            return cand
+    # Prefer proper casing over scraper Title-Case artifacts like "Empire’S"
+    if re.search(r"['’][A-Z]\b", cur) and not re.search(r"['’][A-Z]\b", cand):
+        return cand
+    return cur
 
 
 def _propose_deterministic_title_fix(title: str) -> tuple[str, str] | None:
@@ -860,6 +894,9 @@ class ManuscriptPreflightService:
             elif _FRONT_BACK_TITLE_RE.match(s.title.strip()):
                 reason = f"Front/back matter heading ('{s.title[:48]}')"
                 category = "front_matter" if s.index <= first_real_idx else "back_matter"
+            elif s.word_count <= 20 and s.chapter_number is None and _DIVIDER_TITLE_RE.match(s.title.strip()):
+                reason = f"Volume / part divider page ('{s.title[:48]}')"
+                category = "empty"
             elif s.index < first_real_idx and s.word_count < 1200:
                 reason = "Appears before Chapter 1 / Prologue"
                 category = "front_matter"
@@ -1009,8 +1046,8 @@ class ManuscriptPreflightService:
                             after_paragraph_count=len(s.paragraphs) - 1 + len(reflowed),
                         )
 
-            # Check duplicate in-body heading in first 2 paragraphs
-            for p in s.paragraphs[:2]:
+            # Check duplicate in-body heading in first 5 paragraphs (covers book-title headers before chapter heading)
+            for p in s.paragraphs[:5]:
                 if _is_duplicate_in_body_heading(p, s.title):
                     in_body_dup_count += 1
                     break
@@ -1354,12 +1391,15 @@ class ManuscriptPreflightService:
                 if not p or _SEPARATOR_LINE_RE.match(p):
                     continue
 
-                # Duplicate in-body heading in first 2 lines
+                # Duplicate in-body heading in first 5 lines (also promote richer subtitle over bare 'Chapter N')
                 if (
                     plan.strip_duplicate_in_body_headings
-                    and p_idx < 2
+                    and p_idx < 5
+                    and len(out_paras) == 0
                     and _is_duplicate_in_body_heading(p, title)
                 ):
+                    if s.index not in title_fix_map:
+                        title = _prefer_richer_heading(title, p)
                     in_body_stripped += 1
                     continue
 
@@ -1396,9 +1436,13 @@ class ManuscriptPreflightService:
             if did_reflow_this_chapter:
                 reflowed_chapters += 1
 
+            # Avoid emitting empty orphan chapter headings after boilerplate/heading stripping
+            if not out_paras:
+                continue
+
             cleaned_body_words += sum(len(p.split()) for p in out_paras)
             body = "\n\n".join(out_paras)
-            rendered_chapters.append(f"{title}\n\n{body}" if body else title)
+            rendered_chapters.append(f"{title}\n\n{body}")
 
         cleaned_txt = "\n\n\n".join(rendered_chapters).strip() + "\n"
         retention = round(cleaned_body_words / float(max(1, original_body_words)), 4)
