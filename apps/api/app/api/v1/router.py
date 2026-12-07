@@ -12,6 +12,7 @@ from app.api.v1.endpoints import (
     project_jobs,
     projects,
     pronunciation,
+    pronunciation_lab,
     scheduler,
     sfx,
     sfx_creation,
@@ -46,6 +47,11 @@ api_router.include_router(sfx_design.router, tags=["SFX Design"])
 api_router.include_router(sfx.router, prefix="/sfx", tags=["SFX"])
 api_router.include_router(speech_to_text.router, tags=["Speech to Text"])
 api_router.include_router(pronunciation.router, tags=["Pronunciation"])
+api_router.include_router(
+    pronunciation_lab.router,
+    prefix="/pronunciation-lab",
+    tags=["Pronunciation Lab"],
+)
 api_router.include_router(tagging.router, tags=["Tagging"])
 api_router.include_router(tagged_dataset.router, prefix="/exports/tagged", tags=["Dataset Export"])
 api_router.include_router(scheduler.router, prefix="/scheduler", tags=["Scheduler"])
