@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
+import { WaveRangeSlider } from "@/components/ui/wave-range-slider";
 import {
   RiArrowDownSLine,
   RiCheckLine,
@@ -997,15 +998,15 @@ export function VoiceDesignPanel({
                     {Math.round(guidanceScale * 100)}%
                   </span>
                 </div>
-                <input
-                  type="range"
+                <WaveRangeSlider
                   min={0}
                   max={1}
                   step={0.05}
                   value={guidanceScale}
-                  onChange={(e) => setGuidanceScale(Number(e.target.value))}
-                  className="w-full accent-foreground cursor-pointer"
+                  onValueChange={setGuidanceScale}
+                  size="md"
                   aria-label="Guidance Scale"
+                  formatValueText={(v) => `${Math.round(v * 100)}%`}
                 />
                 <div className="flex items-center justify-between text-[10px] text-muted-foreground">
                   <span>Creative</span>

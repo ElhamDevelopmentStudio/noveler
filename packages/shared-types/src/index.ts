@@ -87,7 +87,13 @@ export interface ForgotPasswordResponse {
   reset_token?: string | null;
 }
 
-export type ProjectStatus = "in_production" | "review" | "ready_to_parse" | "complete";
+export type ProjectStatus =
+  | "ready_to_parse"
+  | "parsed"
+  | "tagged"
+  | "in_production"
+  | "review"
+  | "complete";
 
 export interface Project {
   id: string;
@@ -97,6 +103,7 @@ export interface Project {
   source: string | null;
   status: ProjectStatus;
   status_label: string;
+  rating: number | null;
   language: string | null;
   genre: string | null;
   publication_date: string | null;
@@ -130,10 +137,12 @@ export interface ProjectSettings {
 
 export interface ProjectCounts {
   all: number;
+  ready_to_parse: number;
+  parsed: number;
+  tagged: number;
   in_production: number;
   needs_review: number;
   complete: number;
-  ready_to_parse: number;
 }
 
 export interface PaginatedProjects {
@@ -148,6 +157,7 @@ export interface CreateProjectDto {
   owner?: string | null;
   source?: string | null;
   status?: ProjectStatus;
+  rating?: number | null;
   language?: string | null;
   genre?: string | null;
   publication_date?: string | null;
@@ -163,6 +173,7 @@ export interface UpdateProjectDto {
   owner?: string | null;
   source?: string | null;
   status?: ProjectStatus;
+  rating?: number | null;
   language?: string | null;
   genre?: string | null;
   publication_date?: string | null;

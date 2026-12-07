@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import useSWR from "swr";
+import { WaveRangeSlider } from "@/components/ui/wave-range-slider";
 import {
   Dialog,
   DialogContent,
@@ -459,14 +460,17 @@ export function SegmentAtmospherePopover({
               {Math.round(volume * 100)}%
             </span>
           </div>
-          <input
-            type="range"
+          <WaveRangeSlider
             min={0}
             max={1}
             step={0.02}
             value={volume}
-            onChange={(e) => setVolume(parseFloat(e.target.value))}
-            className="w-full accent-cyan-500 h-1.5 bg-neutral-200 dark:bg-neutral-700 rounded-lg cursor-pointer"
+            onValueChange={setVolume}
+            size="sm"
+            bars={22}
+            filledClassName="bg-cyan-500"
+            aria-label="Ambience volume"
+            formatValueText={(v) => `${Math.round(v * 100)}%`}
           />
         </div>
 

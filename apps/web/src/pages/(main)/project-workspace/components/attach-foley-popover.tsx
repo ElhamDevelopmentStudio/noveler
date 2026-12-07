@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import useSWR from "swr";
+import { WaveRangeSlider } from "@/components/ui/wave-range-slider";
 import {
   RiCloseLine,
   RiSearchLine,
@@ -377,14 +378,17 @@ export function AttachFoleyPopover({
             {Math.round(volume * 100)}%
           </span>
         </div>
-        <input
-          type="range"
+        <WaveRangeSlider
           min={0}
           max={1}
           step={0.05}
           value={volume}
-          onChange={(e) => setVolume(parseFloat(e.target.value))}
-          className="w-full accent-amber-500 h-1.5 bg-neutral-200 dark:bg-neutral-700 rounded-lg cursor-pointer"
+          onValueChange={setVolume}
+          size="sm"
+          bars={20}
+          filledClassName="bg-amber-500"
+          aria-label="Foley cue volume"
+          formatValueText={(v) => `${Math.round(v * 100)}%`}
         />
       </div>
 

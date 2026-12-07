@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { WaveRangeSlider } from "@/components/ui/wave-range-slider";
 import {
   RiEqualizerLine,
   RiFocus3Line,
@@ -637,17 +638,20 @@ export function StudioTimeline({
               ) : (
                 <RiVolumeUpLine className="h-3 w-3 text-muted-foreground shrink-0" />
               )}
-              <input
-                type="range"
+              <WaveRangeSlider
                 min={0}
                 max={1.5}
                 step={0.05}
                 value={mixerState.speech.volume}
-                onChange={(e) =>
-                  updateTrack("speech", (t) => ({ ...t, volume: Number(e.target.value) }))
+                onValueChange={(val) =>
+                  updateTrack("speech", (t) => ({ ...t, volume: val }))
                 }
-                className="flex-1 h-1 accent-emerald-500 cursor-pointer"
+                size="sm"
+                bars={14}
+                filledClassName="bg-emerald-500"
+                className="flex-1 h-5"
                 aria-label="Speech volume"
+                formatValueText={(v) => `${Math.round(v * 100)}%`}
               />
               <span className="text-[9px] font-mono text-muted-foreground w-7 text-right tabular-nums">
                 {Math.round(mixerState.speech.volume * 100)}%
@@ -693,17 +697,20 @@ export function StudioTimeline({
               </div>
             </div>
             <div className="flex items-center gap-1.5">
-              <input
-                type="range"
+              <WaveRangeSlider
                 min={0}
                 max={1.5}
                 step={0.05}
                 value={mixerState.foley.volume}
-                onChange={(e) =>
-                  updateTrack("foley", (t) => ({ ...t, volume: Number(e.target.value) }))
+                onValueChange={(val) =>
+                  updateTrack("foley", (t) => ({ ...t, volume: val }))
                 }
-                className="flex-1 h-1 accent-violet-500 cursor-pointer"
+                size="sm"
+                bars={14}
+                filledClassName="bg-violet-500"
+                className="flex-1 h-5"
                 aria-label="Foley volume"
+                formatValueText={(v) => `${Math.round(v * 100)}%`}
               />
               <span className="text-[9px] font-mono text-muted-foreground w-7 text-right tabular-nums">
                 {Math.round(mixerState.foley.volume * 100)}%
@@ -766,17 +773,20 @@ export function StudioTimeline({
               </div>
             </div>
             <div className="flex items-center gap-1.5">
-              <input
-                type="range"
+              <WaveRangeSlider
                 min={0}
                 max={1.5}
                 step={0.05}
                 value={mixerState.atmosphere.volume}
-                onChange={(e) =>
-                  updateTrack("atmosphere", (t) => ({ ...t, volume: Number(e.target.value) }))
+                onValueChange={(val) =>
+                  updateTrack("atmosphere", (t) => ({ ...t, volume: val }))
                 }
-                className="flex-1 h-1 accent-sky-500 cursor-pointer"
+                size="sm"
+                bars={14}
+                filledClassName="bg-sky-500"
+                className="flex-1 h-5"
                 aria-label="Atmosphere volume"
+                formatValueText={(v) => `${Math.round(v * 100)}%`}
               />
               <span className="text-[9px] font-mono text-muted-foreground w-7 text-right tabular-nums">
                 {Math.round(mixerState.atmosphere.volume * 100)}%

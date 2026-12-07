@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
+import { WaveRangeSlider } from "@/components/ui/wave-range-slider";
 import {
   RiArrowGoBackLine,
   RiArrowUpLine,
@@ -393,20 +394,20 @@ export function SfxFloatingComposer({
                 Auto
               </button>
             </div>
-            <input
-              type="range"
+            <WaveRangeSlider
               min={0.5}
               max={activeModel.max_duration_seconds}
               step={0.5}
               value={durationSeconds}
-              onChange={(e) => {
+              onValueChange={(val) => {
                 setDurationAuto(false);
-                setDurationSeconds(Number(e.target.value));
+                setDurationSeconds(val);
               }}
-              className={cn(
-                "w-full accent-foreground cursor-pointer",
-                durationAuto && "opacity-45",
-              )}
+              size="md"
+              bars={22}
+              aria-label="Sound effect duration"
+              formatValueText={(v) => `${v.toFixed(1)}s`}
+              className={cn(durationAuto && "opacity-45")}
             />
             <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
               <span>0.5s</span>
@@ -427,14 +428,16 @@ export function SfxFloatingComposer({
                 {Math.round(promptInfluence * 100)}%
               </span>
             </div>
-            <input
-              type="range"
+            <WaveRangeSlider
               min={0}
               max={1}
               step={0.05}
               value={promptInfluence}
-              onChange={(e) => setPromptInfluence(Number(e.target.value))}
-              className="w-full accent-foreground cursor-pointer"
+              onValueChange={setPromptInfluence}
+              size="md"
+              bars={22}
+              aria-label="Prompt influence"
+              formatValueText={(v) => `${Math.round(v * 100)}%`}
             />
             <div className="flex items-center justify-between text-[10px] text-muted-foreground">
               <span>Low (Creative)</span>

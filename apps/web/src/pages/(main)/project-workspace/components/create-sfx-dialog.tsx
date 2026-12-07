@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { useForm } from "react-hook-form";
+import { WaveRangeSlider } from "@/components/ui/wave-range-slider";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import {
@@ -411,14 +412,16 @@ export function CreateSFXDialog({
                 {Math.round(watchVolume * 100)}%
               </span>
             </div>
-            <input
-              type="range"
-              min="0.05"
-              max="1.0"
-              step="0.05"
+            <WaveRangeSlider
+              min={0.05}
+              max={1.0}
+              step={0.05}
               value={watchVolume}
-              onChange={(e) => setValue("default_volume", parseFloat(e.target.value))}
-              className="w-full accent-neutral-900 dark:accent-neutral-100 h-1 bg-neutral-200 dark:bg-neutral-800 rounded-lg cursor-pointer"
+              onValueChange={(val) => setValue("default_volume", val)}
+              size="md"
+              bars={24}
+              aria-label="Default SFX volume"
+              formatValueText={(v) => `${Math.round(v * 100)}%`}
             />
           </div>
 

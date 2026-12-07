@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
+import { WaveRangeSlider } from "@/components/ui/wave-range-slider";
 import {
   RiPlayFill,
   RiPauseFill,
@@ -707,18 +708,22 @@ export function ChapterAudioPlayer({
             )}
           </button>
 
-          {/* Volume Slider matching ElevenLabs screenshot: minus, track, plus */}
-          <div className="hidden xl:flex items-center gap-1.5 w-24">
+          {/* Volume Slider */}
+          <div
+            className="hidden xl:flex items-center gap-1.5 w-28"
+            title={`Volume: ${Math.round((isMuted ? 0 : volume) * 100)}%`}
+          >
             <span className="text-[10px] text-neutral-400 select-none">−</span>
-            <input
-              type="range"
+            <WaveRangeSlider
               min={0}
               max={1}
               step={0.05}
               value={isMuted ? 0 : volume}
-              onChange={(e) => setVolume(parseFloat(e.target.value))}
-              className="w-full h-1 bg-neutral-200 dark:bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-neutral-900 dark:accent-neutral-100"
-              title={`Volume: ${Math.round((isMuted ? 0 : volume) * 100)}%`}
+              onValueChange={setVolume}
+              size="sm"
+              bars={14}
+              aria-label="Playback volume"
+              formatValueText={(v) => `${Math.round(v * 100)}%`}
             />
             <span className="text-[10px] text-neutral-400 select-none">+</span>
           </div>

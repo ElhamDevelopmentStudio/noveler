@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from "react";
+import { WaveRangeSlider } from "@/components/ui/wave-range-slider";
 import {
   RiVolumeUpLine,
   RiPlayFill,
@@ -415,14 +416,17 @@ export function ApplyFoleyDialog({
                 {Math.round(volume * 100)}%
               </span>
             </div>
-            <input
-              type="range"
-              min="0.1"
-              max="1.0"
-              step="0.05"
+            <WaveRangeSlider
+              min={0.1}
+              max={1.0}
+              step={0.05}
               value={volume}
-              onChange={(e) => setVolume(parseFloat(e.target.value))}
-              className="flex-1 accent-neutral-900 dark:accent-white h-1.5 bg-neutral-200 dark:bg-neutral-800 rounded-lg cursor-pointer"
+              onValueChange={setVolume}
+              size="sm"
+              bars={20}
+              className="flex-1"
+              aria-label="Foley playback volume"
+              formatValueText={(v) => `${Math.round(v * 100)}%`}
             />
           </div>
 

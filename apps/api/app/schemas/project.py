@@ -9,7 +9,8 @@ class ProjectCreate(BaseModel):
     author: str | None = Field(default=None, max_length=255)
     owner: str | None = Field(default=None, max_length=255)
     source: str | None = Field(default=None, max_length=50)
-    status: str = Field(default="in_production", max_length=50)
+    status: str = Field(default="ready_to_parse", max_length=50)
+    rating: int | None = Field(default=None, ge=1, le=5)
     language: str | None = Field(default=None, max_length=100)
     genre: str | None = Field(default=None, max_length=100)
     publication_date: str | None = Field(default=None, max_length=100)
@@ -25,6 +26,7 @@ class ProjectUpdate(BaseModel):
     owner: str | None = Field(default=None, max_length=255)
     source: str | None = Field(default=None, max_length=50)
     status: str | None = Field(default=None, max_length=50)
+    rating: int | None = Field(default=None, ge=0, le=5)
     language: str | None = Field(default=None, max_length=100)
     genre: str | None = Field(default=None, max_length=100)
     publication_date: str | None = Field(default=None, max_length=100)
@@ -44,6 +46,7 @@ class ProjectResponse(BaseModel):
     source: str | None = None
     status: str
     status_label: str
+    rating: int | None = None
     language: str | None = None
     genre: str | None = None
     publication_date: str | None = None
@@ -77,10 +80,12 @@ class ProjectSettingsUpdate(BaseModel):
 
 class ProjectCounts(BaseModel):
     all: int = 0
+    ready_to_parse: int = 0
+    parsed: int = 0
+    tagged: int = 0
     in_production: int = 0
     needs_review: int = 0
     complete: int = 0
-    ready_to_parse: int = 0
 
 
 class ProjectListResponse(BaseModel):

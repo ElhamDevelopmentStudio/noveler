@@ -7,12 +7,13 @@ import { ProjectsHeader } from "./components/projects-header";
 import {
   ProjectsFilterBar,
   type FilterStatus,
+  type RatingFilter,
 } from "./components/projects-filter-bar";
 import { ProjectCard } from "./components/project-card";
 import { ProjectTable } from "./components/project-table";
 import { ImportProjectModal } from "./components/import-project-modal";
 import { ExportTaggedModal } from "@/components/export-tagged-modal";
-import { getProjects, deleteProject } from "@/services/projects";
+import { getProjects, deleteProject, updateProject } from "@/services/projects";
 import type { PaginatedProjects, Project } from "@novelova/shared-types";
 import { ScrollFade } from "@/components/ui/scroll-fade";
 
@@ -40,6 +41,9 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
 
   const VALID_STATUSES: FilterStatus[] = [
     "all",
+    "ready_to_parse",
+    "parsed",
+    "tagged",
     "in_production",
     "review",
     "complete",
@@ -79,9 +83,50 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
     );
   };
 
+  // URL-synced rating filter (single exact star / unrated, or min..max range)
+  const ratingFilter: RatingFilter = useMemo(() => {
+    const rawRating = searchParams.get("rating");
+    if (rawRating !== null && rawRating !== "") {
+      const parsed = Number(rawRating);
+      if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 5) {
+        return { mode: "single", value: parsed };
+      }
+    }
+    const rawMin = searchParams.get("min_rating");
+    const rawMax = searchParams.get("max_rating");
+    if (rawMin !== null || rawMax !== null) {
+      const min = Math.max(1, Math.min(5, Number(rawMin || "1") || 1));
+      const max = Math.max(min, Math.min(5, Number(rawMax || "5") || 5));
+      return { mode: "range", min, max };
+    }
+    return { mode: "all" };
+  }, [searchParams]);
+
+  const setRatingFilter = (nextFilter: RatingFilter) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("rating");
+        next.delete("min_rating");
+        next.delete("max_rating");
+        if (nextFilter.mode === "single") {
+          next.set("rating", String(nextFilter.value));
+        } else if (nextFilter.mode === "range") {
+          next.set("min_rating", String(nextFilter.min));
+          next.set("max_rating", String(nextFilter.max));
+        }
+        next.delete("page");
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
   const SORT_LABELS: Record<string, string> = {
     "updated_at:desc": "Last updated",
     "created_at:desc": "Recently created",
+    "rating:desc": "Highest rated",
+    "rating:asc": "Lowest rated",
     "title:asc": "Title (A-Z)",
     "author:asc": "Author (A-Z)",
   };
@@ -132,11 +177,34 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
     return () => clearTimeout(timer);
   }, [search, setSearchParams]);
 
-  // Fetch projects from backend using debounced search + URL-synced status & pagination
+  // Fetch projects from backend using debounced search + URL-synced status, rating & pagination
   const PAGE_SIZE = 20;
+  const ratingParam = ratingFilter.mode === "single" ? ratingFilter.value : null;
+  const minRatingParam = ratingFilter.mode === "range" ? ratingFilter.min : null;
+  const maxRatingParam = ratingFilter.mode === "range" ? ratingFilter.max : null;
+
   const swrKey = useMemo(
-    () => ["projects", debouncedSearch, currentStatus, sortBy, sortOrder, currentPage],
-    [debouncedSearch, currentStatus, sortBy, sortOrder, currentPage],
+    () => [
+      "projects",
+      debouncedSearch,
+      currentStatus,
+      ratingParam,
+      minRatingParam,
+      maxRatingParam,
+      sortBy,
+      sortOrder,
+      currentPage,
+    ],
+    [
+      debouncedSearch,
+      currentStatus,
+      ratingParam,
+      minRatingParam,
+      maxRatingParam,
+      sortBy,
+      sortOrder,
+      currentPage,
+    ],
   );
 
   const { data, error, isLoading, mutate } = useSWR<PaginatedProjects>(
@@ -145,6 +213,9 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
       getProjects({
         search: debouncedSearch.trim() || undefined,
         status: currentStatus,
+        rating: ratingParam,
+        min_rating: minRatingParam,
+        max_rating: maxRatingParam,
         sort_by: sortBy,
         sort_order: sortOrder,
         page: currentPage,
@@ -194,10 +265,12 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
 
   const counts = data?.counts || {
     all: 0,
+    ready_to_parse: 0,
+    parsed: 0,
+    tagged: 0,
     in_production: 0,
     needs_review: 0,
     complete: 0,
-    ready_to_parse: 0,
   };
 
   const projects = data?.items || [];
@@ -209,6 +282,39 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
   };
 
   const confirm = useConfirm();
+
+  const handleRateProject = async (projectId: string, nextRating: number) => {
+    const normalized = nextRating === 0 ? null : nextRating;
+    try {
+      await mutate(
+        async (current) => {
+          await updateProject(projectId, { rating: nextRating });
+          if (!current) return current;
+          return {
+            ...current,
+            items: current.items.map((p) =>
+              p.id === projectId ? { ...p, rating: normalized } : p,
+            ),
+          };
+        },
+        {
+          optimisticData: (current) =>
+            current
+              ? {
+                  ...current,
+                  items: current.items.map((p) =>
+                    p.id === projectId ? { ...p, rating: normalized } : p,
+                  ),
+                }
+              : current!,
+          rollbackOnError: true,
+          revalidate: ratingFilter.mode !== "all" || sortBy === "rating",
+        },
+      );
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to update rating");
+    }
+  };
 
   const handleDeleteProject = async (projectId: string) => {
     const project = projects.find((p) => p.id === projectId);
@@ -246,12 +352,14 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
       {/* Main Content Area */}
       <ScrollFade className="flex-1 w-full">
         <main className="w-full max-w-7xl mx-auto px-6 pt-6 pb-16">
-          {/* Filter Bar with Tabs and Sort dropdown (hidden on 0-project empty state) */}
-          {(counts.all > 0 || Boolean(debouncedSearch) || isLoading) && (
+          {/* Filter Bar with Tabs, Rating filter, and Sort dropdown (hidden on 0-project empty state) */}
+          {(counts.all > 0 || Boolean(debouncedSearch) || ratingFilter.mode !== "all" || isLoading) && (
             <ProjectsFilterBar
               currentStatus={currentStatus}
               counts={counts}
               onStatusChange={setCurrentStatus}
+              ratingFilter={ratingFilter}
+              onRatingFilterChange={setRatingFilter}
               sortLabel={sortLabel}
               onSortChange={handleSortChange}
             />
@@ -317,10 +425,13 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
                 <div className="pt-2">
                   <button
                     type="button"
-                    onClick={() => setCurrentStatus("all")}
+                    onClick={() => {
+                      setCurrentStatus("all");
+                      setRatingFilter({ mode: "all" });
+                    }}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-border bg-card text-foreground hover:bg-secondary text-xs font-medium transition-colors cursor-pointer"
                   >
-                    <span>Clear filter</span>
+                    <span>Clear filters</span>
                   </button>
                 </div>
               )}
@@ -336,6 +447,7 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
                       project={project}
                       onClick={() => handleOpenProject(project)}
                       onDelete={handleDeleteProject}
+                      onRate={handleRateProject}
                     />
                   ))}
                 </div>
@@ -345,6 +457,7 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
                   projects={projects}
                   onProjectClick={handleOpenProject}
                   onDelete={handleDeleteProject}
+                  onRate={handleRateProject}
                 />
               )}
 

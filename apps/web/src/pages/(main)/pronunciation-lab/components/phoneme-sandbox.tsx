@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import useSWR from "swr";
+import { WaveRangeSlider } from "@/components/ui/wave-range-slider";
 import {
   RiBookmarkLine,
   RiLoader4Line,
@@ -512,18 +513,21 @@ export function PhonemeSandbox({ seed, onGlossarySaved }: PhonemeSandboxProps) {
             ))}
           </div>
 
-          <label className="flex items-center gap-2 text-muted-foreground">
-            <span>Speed {speed.toFixed(2)}×</span>
-            <input
-              type="range"
+          <div className="flex items-center gap-2 text-muted-foreground">
+            <span className="tabular-nums">Speed {speed.toFixed(2)}×</span>
+            <WaveRangeSlider
               min={0.75}
               max={1.35}
               step={0.05}
               value={speed}
-              onChange={(e) => setSpeed(Number(e.target.value))}
-              className="w-20 accent-primary"
+              onValueChange={setSpeed}
+              size="sm"
+              bars={14}
+              className="w-24"
+              aria-label="Playback speed"
+              formatValueText={(v) => `${v.toFixed(2)}x`}
             />
-          </label>
+          </div>
         </div>
 
         <button

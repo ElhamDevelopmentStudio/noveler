@@ -8,15 +8,17 @@ import {
 } from "@remixicon/react";
 import type { Project } from "@novelova/shared-types";
 import { StatusBadge } from "./status-badge";
+import { StarRating } from "@/components/ui/star-rating";
 import { formatRelativeTime } from "@/lib/date-utils";
 
 interface ProjectCardProps {
   project: Project;
   onClick?: () => void;
   onDelete?: (projectId: string) => void;
+  onRate?: (projectId: string, rating: number) => void;
 }
 
-export function ProjectCard({ project, onClick, onDelete }: ProjectCardProps) {
+export function ProjectCard({ project, onClick, onDelete, onRate }: ProjectCardProps) {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -180,6 +182,17 @@ export function ProjectCard({ project, onClick, onDelete }: ProjectCardProps) {
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 line-clamp-1">
             by {project.author || "Unknown Author"}
           </p>
+          <div className="mt-2 flex items-center justify-between">
+            <StarRating
+              value={project.rating ?? 0}
+              onValueChange={(val) => onRate?.(project.id, val)}
+              readOnly={!onRate}
+              allowClear
+              stopPropagation
+              size={14}
+              aria-label={`Rate ${project.title}`}
+            />
+          </div>
         </div>
 
         {/* Footer Meta Row */}

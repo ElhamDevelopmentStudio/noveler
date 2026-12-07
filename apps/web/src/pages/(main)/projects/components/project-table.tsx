@@ -2,15 +2,17 @@ import { Link } from "react-router-dom";
 import { RiImageLine, RiDeleteBinLine } from "@remixicon/react";
 import type { Project } from "@novelova/shared-types";
 import { StatusBadge } from "./status-badge";
+import { StarRating } from "@/components/ui/star-rating";
 import { formatRelativeTime } from "@/lib/date-utils";
 
 interface ProjectTableProps {
   projects: Project[];
   onProjectClick?: (project: Project) => void;
   onDelete?: (projectId: string) => void;
+  onRate?: (projectId: string, rating: number) => void;
 }
 
-export function ProjectTable({ projects, onProjectClick, onDelete }: ProjectTableProps) {
+export function ProjectTable({ projects, onProjectClick, onDelete, onRate }: ProjectTableProps) {
   return (
     <div className="w-full overflow-x-auto border-t border-b border-border/80 bg-card rounded-xl">
       <table className="w-full text-left border-collapse">
@@ -27,6 +29,9 @@ export function ProjectTable({ projects, onProjectClick, onDelete }: ProjectTabl
             </th>
             <th className="py-3 px-4 text-[11px] font-medium tracking-wider text-muted-foreground uppercase w-[14%]">
               Status
+            </th>
+            <th className="py-3 px-4 text-[11px] font-medium tracking-wider text-muted-foreground uppercase w-[14%]">
+              Rating
             </th>
             <th className="py-3 px-4 text-[11px] font-medium tracking-wider text-muted-foreground uppercase w-[14%]">
               Last Updated
@@ -93,6 +98,19 @@ export function ProjectTable({ projects, onProjectClick, onDelete }: ProjectTabl
                 <StatusBadge
                   status={project.status}
                   label={project.status_label}
+                />
+              </td>
+
+              {/* Rating */}
+              <td className="py-3 px-4">
+                <StarRating
+                  value={project.rating ?? 0}
+                  onValueChange={(val) => onRate?.(project.id, val)}
+                  readOnly={!onRate}
+                  allowClear
+                  stopPropagation
+                  size={14}
+                  aria-label={`Rate ${project.title}`}
                 />
               </td>
 

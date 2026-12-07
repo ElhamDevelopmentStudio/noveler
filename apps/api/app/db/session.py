@@ -147,6 +147,8 @@ async def init_db() -> None:
         "CREATE INDEX IF NOT EXISTS ix_segment_takes_source_signature_sha256 ON segment_takes (source_signature_sha256)",
         "ALTER TABLE chapters ADD COLUMN mix_signature_sha256 VARCHAR(64)",
         "ALTER TABLE chapters ADD COLUMN mix_signature_snapshot JSON",
+        "ALTER TABLE projects ADD COLUMN rating INTEGER",
+        "CREATE INDEX IF NOT EXISTS ix_projects_rating ON projects (rating)",
     ):
         try:
             async with get_engine().begin() as conn:
@@ -157,6 +159,25 @@ async def init_db() -> None:
 
     # Seed initial user if not already present
     await seed_default_user()
+
+    # Backfill accurate pipeline statuses for existing projects
+    await backfill_project_statuses()
+
+
+async def backfill_project_statuses() -> None:
+    """Recompute accurate pipeline statuses for existing projects on startup."""
+    from app.services.project import ProjectService
+
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            updated = await ProjectService.backfill_all_project_statuses(session)
+            await session.commit()
+            if updated > 0:
+                logger.info("Backfilled accurate pipeline status for %d project(s)", updated)
+        except Exception as exc:
+            await session.rollback()
+            logger.warning("Could not backfill project statuses: %s", exc)
 
 
 async def seed_default_user() -> None:

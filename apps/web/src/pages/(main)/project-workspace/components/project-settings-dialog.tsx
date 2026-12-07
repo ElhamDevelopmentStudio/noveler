@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { WaveRangeSlider } from "@/components/ui/wave-range-slider";
 import {
   RiCheckLine,
   RiLoader4Line,
@@ -325,19 +326,22 @@ export function ProjectSettingsDialog({
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <input
-                    type="range"
+                  <WaveRangeSlider
                     min={0.5}
                     max={2.0}
                     step={0.05}
                     value={pacing.pacing_multiplier}
-                    onChange={(e) =>
+                    onValueChange={(val) =>
                       setPacing((prev) => ({
                         ...prev,
-                        pacing_multiplier: Number(e.target.value),
+                        pacing_multiplier: val,
                       }))
                     }
-                    className="w-28 accent-foreground"
+                    size="sm"
+                    bars={18}
+                    className="w-32"
+                    aria-label="Pacing Multiplier"
+                    formatValueText={(v) => `${v.toFixed(2)}x`}
                   />
                   <span className="font-mono font-semibold text-foreground w-12 text-right">
                     {pacing.pacing_multiplier.toFixed(2)}x

@@ -88,8 +88,13 @@ router = APIRouter()
 async def list_projects(
     search: str | None = Query(default=None, description="Search by title or author"),
     status_filter: str | None = Query(default=None, alias="status", description="Filter by status"),
+    rating: int | None = Query(
+        default=None, ge=0, le=5, description="Exact star rating (1-5), or 0 for unrated"
+    ),
+    min_rating: int | None = Query(default=None, ge=1, le=5, description="Minimum star rating (1-5)"),
+    max_rating: int | None = Query(default=None, ge=1, le=5, description="Maximum star rating (1-5)"),
     sort_by: str = Query(
-        default="updated_at", description="Sort field: updated_at, created_at, title, author"
+        default="updated_at", description="Sort field: updated_at, created_at, title, author, rating"
     ),
     sort_order: str = Query(default="desc", description="Sort order: asc, desc"),
     page: int = Query(default=1, ge=1, description="Page number"),
@@ -103,6 +108,9 @@ async def list_projects(
         current_user=current_user,
         search=search,
         status=status_filter,
+        rating=rating,
+        min_rating=min_rating,
+        max_rating=max_rating,
         sort_by=sort_by,
         sort_order=sort_order,
         page=page,

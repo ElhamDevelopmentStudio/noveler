@@ -18,6 +18,9 @@ import type {
 export interface ProjectListParams {
   search?: string;
   status?: string;
+  rating?: number | null;
+  min_rating?: number | null;
+  max_rating?: number | null;
   sort_by?: string;
   sort_order?: "asc" | "desc";
   page?: number;
@@ -30,6 +33,16 @@ export async function getProjects(
   const query = new URLSearchParams();
   if (params?.search) query.set("search", params.search);
   if (params?.status && params.status !== "all") query.set("status", params.status);
+  if (params?.rating !== undefined && params?.rating !== null) {
+    query.set("rating", params.rating.toString());
+  } else {
+    if (params?.min_rating !== undefined && params?.min_rating !== null) {
+      query.set("min_rating", params.min_rating.toString());
+    }
+    if (params?.max_rating !== undefined && params?.max_rating !== null) {
+      query.set("max_rating", params.max_rating.toString());
+    }
+  }
   if (params?.sort_by) query.set("sort_by", params.sort_by);
   if (params?.sort_order) query.set("sort_order", params.sort_order);
   if (params?.page) query.set("page", params.page.toString());

@@ -47,6 +47,7 @@ export function CreateProjectPage() {
 
   const {
     register,
+    control,
     handleSubmit,
     getValues,
     setValue,
@@ -207,7 +208,7 @@ export function CreateProjectPage() {
             />
 
             {/* Advanced accordion */}
-            <AdvancedFields register={register} />
+            <AdvancedFields register={register} control={control} />
 
             {/* Action Buttons matching screenshot */}
             <div className="pt-6 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-end gap-3 mt-8">

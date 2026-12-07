@@ -15,6 +15,7 @@ from app.models.chapter import ChapterModel, ScriptSegmentModel
 from app.models.character import CharacterModel
 from app.models.project import STATUS_LABELS, ProjectModel, ProjectStatus
 from app.models.pronunciation import PronunciationRuleModel
+from app.models.tagging_job import TaggingJobModel
 from app.models.user import UserModel
 from app.schemas.project import (
     ProjectCounts,
@@ -29,7 +30,7 @@ from app.services.parser import ManuscriptParserService
 from novelova_core.exceptions import NotFoundError, ValidationError
 from novelova_core.logging import setup_logger
 from novelova_core.models import PaginationMeta
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -123,6 +124,7 @@ class ProjectService:
             source=project.source,
             status=project.status,
             status_label=status_label,
+            rating=project.rating,
             language=project.language,
             genre=project.genre,
             publication_date=project.publication_date,
@@ -140,11 +142,156 @@ class ProjectService:
         )
 
     @staticmethod
+    async def compute_project_status(project_id: str, db: AsyncSession) -> str:
+        """Compute accurate pipeline status from chapters, segments, and tagging jobs."""
+        ch_stmt = select(
+            func.count(ChapterModel.id).label("total_chapters"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            or_(
+                                ChapterModel.status == "complete",
+                                ChapterModel.audio_url.is_not(None),
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("synthesized_chapters"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            or_(
+                                ChapterModel.status == "in_production",
+                                ChapterModel.audio_job_status.in_(("queued", "running", "processing")),
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("active_chapters"),
+        ).where(ChapterModel.project_id == project_id)
+        ch_row = (await db.execute(ch_stmt)).one()
+
+        total_chapters = int(ch_row.total_chapters or 0)
+        synthesized_chapters = int(ch_row.synthesized_chapters or 0)
+        active_chapters = int(ch_row.active_chapters or 0)
+
+        if total_chapters == 0:
+            return ProjectStatus.READY_TO_PARSE.value
+
+        if synthesized_chapters >= total_chapters:
+            return ProjectStatus.COMPLETE.value
+
+        seg_stmt = (
+            select(
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                or_(
+                                    ScriptSegmentModel.audio_status == "complete",
+                                    ScriptSegmentModel.audio_url.is_not(None),
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ).label("synthesized_segments"),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                (ScriptSegmentModel.is_dialogue.is_(True))
+                                & (ScriptSegmentModel.speaker.is_not(None))
+                                & (ScriptSegmentModel.speaker != "")
+                                & (ScriptSegmentModel.speaker != "Narrator")
+                                & (ScriptSegmentModel.speaker != "Unassigned"),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ).label("tagged_dialogue"),
+            )
+            .join(ChapterModel, ScriptSegmentModel.chapter_id == ChapterModel.id)
+            .where(ChapterModel.project_id == project_id)
+        )
+        seg_row = (await db.execute(seg_stmt)).one()
+        synthesized_segments = int(seg_row.synthesized_segments or 0)
+        tagged_dialogue = int(seg_row.tagged_dialogue or 0)
+
+        if synthesized_chapters > 0 or active_chapters > 0 or synthesized_segments > 0:
+            return ProjectStatus.IN_PRODUCTION.value
+
+        if tagged_dialogue > 0:
+            return ProjectStatus.TAGGED.value
+
+        # Also check if a tagging job explicitly completed for this project
+        tag_job_stmt = select(func.count(TaggingJobModel.id)).where(
+            TaggingJobModel.project_id == project_id,
+            TaggingJobModel.status == "completed",
+        )
+        completed_tag_jobs = int((await db.execute(tag_job_stmt)).scalar() or 0)
+        if completed_tag_jobs > 0:
+            return ProjectStatus.TAGGED.value
+
+        return ProjectStatus.PARSED.value
+
+    @staticmethod
+    async def recompute_project_status(
+        project_id: str,
+        db: AsyncSession,
+        *,
+        preserve_review: bool = True,
+    ) -> str | None:
+        """Recompute and persist a project's pipeline status."""
+        project = await db.get(ProjectModel, project_id)
+        if not project:
+            return None
+        if preserve_review and project.status == ProjectStatus.REVIEW.value:
+            return project.status
+        computed = await ProjectService.compute_project_status(project_id, db)
+        if project.status != computed:
+            project.status = computed
+            await db.flush()
+        return computed
+
+    @staticmethod
+    async def backfill_all_project_statuses(db: AsyncSession) -> int:
+        """Recompute accurate pipeline statuses for all projects (preserving manual review)."""
+        res = await db.execute(select(ProjectModel))
+        projects = list(res.scalars().all())
+        updated_count = 0
+        for project in projects:
+            if project.status == ProjectStatus.REVIEW.value:
+                continue
+            computed = await ProjectService.compute_project_status(project.id, db)
+            if project.status != computed:
+                project.status = computed
+                updated_count += 1
+        if updated_count > 0:
+            await db.flush()
+        return updated_count
+
+    @staticmethod
     async def list_projects(
         db: AsyncSession,
         current_user: UserModel,
         search: str | None = None,
         status: str | None = None,
+        rating: int | None = None,
+        min_rating: int | None = None,
+        max_rating: int | None = None,
         sort_by: str = "updated_at",
         sort_order: str = "desc",
         page: int = 1,
@@ -162,10 +309,12 @@ class ProjectService:
 
         counts = ProjectCounts(
             all=total_all,
+            ready_to_parse=status_map.get(ProjectStatus.READY_TO_PARSE.value, 0),
+            parsed=status_map.get(ProjectStatus.PARSED.value, 0),
+            tagged=status_map.get(ProjectStatus.TAGGED.value, 0),
             in_production=status_map.get(ProjectStatus.IN_PRODUCTION.value, 0),
             needs_review=status_map.get(ProjectStatus.REVIEW.value, 0),
             complete=status_map.get(ProjectStatus.COMPLETE.value, 0),
-            ready_to_parse=status_map.get(ProjectStatus.READY_TO_PARSE.value, 0),
         )
 
         # Build filtered query
@@ -173,64 +322,88 @@ class ProjectService:
             selectinload(ProjectModel.thumbnail_attachment),
             selectinload(ProjectModel.manuscript_attachment),
         )
+        base_count_stmt = select(func.count(ProjectModel.id))
+
         if not is_admin:
             query = query.where(ProjectModel.user_id == current_user.id)
+            base_count_stmt = base_count_stmt.where(ProjectModel.user_id == current_user.id)
 
         if search and search.strip():
             term = f"%{search.strip().lower()}%"
-            query = query.where(
-                or_(
-                    func.lower(ProjectModel.title).like(term),
-                    func.lower(ProjectModel.author).like(term),
-                )
+            search_filter = or_(
+                func.lower(ProjectModel.title).like(term),
+                func.lower(ProjectModel.author).like(term),
             )
+            query = query.where(search_filter)
+            base_count_stmt = base_count_stmt.where(search_filter)
 
         if status and status != "all":
             if status in ("review", "needs_review"):
-                query = query.where(ProjectModel.status == ProjectStatus.REVIEW.value)
+                target_status = ProjectStatus.REVIEW.value
             elif status == "in_production":
-                query = query.where(ProjectModel.status == ProjectStatus.IN_PRODUCTION.value)
+                target_status = ProjectStatus.IN_PRODUCTION.value
             elif status == "complete":
-                query = query.where(ProjectModel.status == ProjectStatus.COMPLETE.value)
+                target_status = ProjectStatus.COMPLETE.value
             elif status == "ready_to_parse":
-                query = query.where(ProjectModel.status == ProjectStatus.READY_TO_PARSE.value)
+                target_status = ProjectStatus.READY_TO_PARSE.value
+            elif status == "parsed":
+                target_status = ProjectStatus.PARSED.value
+            elif status == "tagged":
+                target_status = ProjectStatus.TAGGED.value
             else:
-                query = query.where(ProjectModel.status == status)
+                target_status = status
+            query = query.where(ProjectModel.status == target_status)
+            base_count_stmt = base_count_stmt.where(ProjectModel.status == target_status)
+
+        # Rating filtering: exact match (1-5, or 0 for unrated) OR range (min_rating..max_rating)
+        if rating is not None:
+            if rating == 0:
+                rating_cond = ProjectModel.rating.is_(None)
+            else:
+                rating_cond = ProjectModel.rating == rating
+            query = query.where(rating_cond)
+            base_count_stmt = base_count_stmt.where(rating_cond)
+        else:
+            if min_rating is not None:
+                query = query.where(ProjectModel.rating >= min_rating)
+                base_count_stmt = base_count_stmt.where(ProjectModel.rating >= min_rating)
+            if max_rating is not None:
+                query = query.where(ProjectModel.rating <= max_rating)
+                base_count_stmt = base_count_stmt.where(ProjectModel.rating <= max_rating)
 
         # Total filtered count
-        if (not search or not search.strip()) and (not status or status == "all"):
+        has_filters = bool(
+            (search and search.strip())
+            or (status and status != "all")
+            or rating is not None
+            or min_rating is not None
+            or max_rating is not None
+        )
+        if not has_filters:
             total_items = total_all
         else:
-            base_count_stmt = select(func.count(ProjectModel.id))
-            if not is_admin:
-                base_count_stmt = base_count_stmt.where(ProjectModel.user_id == current_user.id)
-            if search and search.strip():
-                term = f"%{search.strip().lower()}%"
-                base_count_stmt = base_count_stmt.where(
-                    or_(
-                        func.lower(ProjectModel.title).like(term),
-                        func.lower(ProjectModel.author).like(term),
-                    )
-                )
-            if status and status != "all":
-                if status in ("review", "needs_review"):
-                    base_count_stmt = base_count_stmt.where(ProjectModel.status == ProjectStatus.REVIEW.value)
-                elif status == "in_production":
-                    base_count_stmt = base_count_stmt.where(ProjectModel.status == ProjectStatus.IN_PRODUCTION.value)
-                elif status == "complete":
-                    base_count_stmt = base_count_stmt.where(ProjectModel.status == ProjectStatus.COMPLETE.value)
-                elif status == "ready_to_parse":
-                    base_count_stmt = base_count_stmt.where(ProjectModel.status == ProjectStatus.READY_TO_PARSE.value)
-                else:
-                    base_count_stmt = base_count_stmt.where(ProjectModel.status == status)
             total_items = (await db.execute(base_count_stmt)).scalar() or 0
 
-        # Sorting
-        sort_column = getattr(ProjectModel, sort_by, ProjectModel.updated_at)
-        if sort_order.lower() == "asc":
-            query = query.order_by(sort_column.asc())
+        # Sorting (keep unrated projects last when sorting by rating)
+        if sort_by == "rating":
+            if sort_order.lower() == "asc":
+                query = query.order_by(
+                    ProjectModel.rating.is_(None).asc(),
+                    ProjectModel.rating.asc(),
+                    ProjectModel.updated_at.desc(),
+                )
+            else:
+                query = query.order_by(
+                    ProjectModel.rating.is_(None).asc(),
+                    ProjectModel.rating.desc(),
+                    ProjectModel.updated_at.desc(),
+                )
         else:
-            query = query.order_by(sort_column.desc())
+            sort_column = getattr(ProjectModel, sort_by, ProjectModel.updated_at)
+            if sort_order.lower() == "asc":
+                query = query.order_by(sort_column.asc())
+            else:
+                query = query.order_by(sort_column.desc())
 
         # Pagination
         offset = (page - 1) * page_size
@@ -299,7 +472,8 @@ class ProjectService:
             author=author,
             owner=owner,
             source=source,
-            status=payload.status or ProjectStatus.IN_PRODUCTION.value,
+            status=payload.status or ProjectStatus.READY_TO_PARSE.value,
+            rating=payload.rating,
             language=payload.language,
             genre=payload.genre,
             publication_date=payload.publication_date,
@@ -333,6 +507,8 @@ class ProjectService:
             project.source = payload.source
         if payload.status is not None:
             project.status = payload.status
+        if "rating" in payload.model_fields_set:
+            project.rating = None if (payload.rating is None or payload.rating == 0) else payload.rating
         if payload.language is not None:
             project.language = payload.language
         if payload.genre is not None:

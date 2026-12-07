@@ -8,13 +8,27 @@ interface StatusBadgeProps {
 }
 
 const DEFAULT_LABELS: Record<string, string> = {
+  ready_to_parse: "Ready to parse",
+  parsed: "Parsed",
+  tagged: "Tagged",
   in_production: "In production",
   review: "Review",
-  ready_to_parse: "Ready to parse",
   complete: "Complete",
 };
 
 const STATUS_STYLES: Record<string, { pill: string; dot: string }> = {
+  ready_to_parse: {
+    pill: "bg-neutral-500/10 text-neutral-700 dark:text-neutral-300 border border-neutral-500/20",
+    dot: "bg-neutral-500 dark:bg-neutral-400",
+  },
+  parsed: {
+    pill: "bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20",
+    dot: "bg-sky-600 dark:bg-sky-400",
+  },
+  tagged: {
+    pill: "bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/20",
+    dot: "bg-violet-600 dark:bg-violet-400",
+  },
   in_production: {
     pill: "bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20",
     dot: "bg-blue-600 dark:bg-blue-400",
@@ -22,10 +36,6 @@ const STATUS_STYLES: Record<string, { pill: string; dot: string }> = {
   review: {
     pill: "bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20",
     dot: "bg-amber-600 dark:bg-amber-400",
-  },
-  ready_to_parse: {
-    pill: "bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/20",
-    dot: "bg-violet-600 dark:bg-violet-400",
   },
   complete: {
     pill: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20",

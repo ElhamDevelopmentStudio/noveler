@@ -1,13 +1,23 @@
 import { useState } from "react";
 import { RiArrowDownSLine } from "@remixicon/react";
-import type { UseFormRegister } from "react-hook-form";
+import {
+  Controller,
+  type Control,
+  type FieldValues,
+  type Path,
+  type UseFormRegister,
+} from "react-hook-form";
+import { DateWheelPicker } from "@/components/ui/wheel-picker";
 
-interface AdvancedFieldsProps {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  register: UseFormRegister<any>;
+interface AdvancedFieldsProps<T extends FieldValues> {
+  register: UseFormRegister<T>;
+  control: Control<T>;
 }
 
-export function AdvancedFields({ register }: AdvancedFieldsProps) {
+export function AdvancedFields<T extends FieldValues>({
+  register,
+  control,
+}: AdvancedFieldsProps<T>) {
   const [isOpen, setIsOpen] = useState(false);
 
   return (
@@ -48,7 +58,7 @@ export function AdvancedFields({ register }: AdvancedFieldsProps) {
                 id="project-author"
                 type="text"
                 placeholder="e.g. Mara Voss"
-                {...register("author")}
+                {...register("author" as Path<T>)}
                 className="w-full px-3.5 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 text-neutral-900 dark:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors shadow-2xs"
               />
             </div>
@@ -61,7 +71,7 @@ export function AdvancedFields({ register }: AdvancedFieldsProps) {
                 id="project-owner"
                 type="text"
                 placeholder="e.g. Mara Voss"
-                {...register("owner")}
+                {...register("owner" as Path<T>)}
                 className="w-full px-3.5 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 text-neutral-900 dark:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors shadow-2xs"
               />
             </div>
@@ -76,7 +86,7 @@ export function AdvancedFields({ register }: AdvancedFieldsProps) {
                 id="project-language"
                 type="text"
                 placeholder="e.g. English"
-                {...register("language")}
+                {...register("language" as Path<T>)}
                 className="w-full px-3.5 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 text-neutral-900 dark:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors shadow-2xs"
               />
             </div>
@@ -89,7 +99,7 @@ export function AdvancedFields({ register }: AdvancedFieldsProps) {
                 id="project-genre"
                 type="text"
                 placeholder="e.g. Fiction"
-                {...register("genre")}
+                {...register("genre" as Path<T>)}
                 className="w-full px-3.5 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 text-neutral-900 dark:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors shadow-2xs"
               />
             </div>
@@ -100,11 +110,17 @@ export function AdvancedFields({ register }: AdvancedFieldsProps) {
               <label htmlFor="project-publication-date" className="block text-xs font-semibold text-neutral-800 dark:text-neutral-200 mb-1.5">
                 Publication date
               </label>
-              <input
-                id="project-publication-date"
-                type="date"
-                {...register("publication_date")}
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 text-neutral-900 dark:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors shadow-2xs"
+              <Controller
+                name={"publication_date" as Path<T>}
+                control={control}
+                render={({ field }) => (
+                  <DateWheelPicker
+                    id="project-publication-date"
+                    value={typeof field.value === "string" ? field.value : ""}
+                    onChange={field.onChange}
+                    placeholder="Select publication date"
+                  />
+                )}
               />
             </div>
 
@@ -112,11 +128,17 @@ export function AdvancedFields({ register }: AdvancedFieldsProps) {
               <label htmlFor="project-created-date" className="block text-xs font-semibold text-neutral-800 dark:text-neutral-200 mb-1.5">
                 Created date
               </label>
-              <input
-                id="project-created-date"
-                type="date"
-                {...register("created_date")}
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 text-neutral-900 dark:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors shadow-2xs"
+              <Controller
+                name={"created_date" as Path<T>}
+                control={control}
+                render={({ field }) => (
+                  <DateWheelPicker
+                    id="project-created-date"
+                    value={typeof field.value === "string" ? field.value : ""}
+                    onChange={field.onChange}
+                    placeholder="Select created date"
+                  />
+                )}
               />
             </div>
           </div>
@@ -129,7 +151,7 @@ export function AdvancedFields({ register }: AdvancedFieldsProps) {
               id="project-isbn"
               type="text"
               placeholder="e.g. 978-3-16-148410-0"
-              {...register("isbn")}
+              {...register("isbn" as Path<T>)}
               className="w-full px-3.5 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 text-neutral-900 dark:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors shadow-2xs"
             />
           </div>

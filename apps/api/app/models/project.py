@@ -7,7 +7,7 @@ from typing import Any
 
 from app.core.audio_pacing import DEFAULT_AUDIO_PACING
 from app.db.base import Base
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, String
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 
@@ -33,16 +33,20 @@ DEFAULT_PROJECT_SETTINGS: dict[str, Any] = {
 
 
 class ProjectStatus(StrEnum):
+    READY_TO_PARSE = "ready_to_parse"
+    PARSED = "parsed"
+    TAGGED = "tagged"
     IN_PRODUCTION = "in_production"
     REVIEW = "review"
-    READY_TO_PARSE = "ready_to_parse"
     COMPLETE = "complete"
 
 
 STATUS_LABELS: dict[str, str] = {
+    ProjectStatus.READY_TO_PARSE.value: "Ready to parse",
+    ProjectStatus.PARSED.value: "Parsed",
+    ProjectStatus.TAGGED.value: "Tagged",
     ProjectStatus.IN_PRODUCTION.value: "In production",
     ProjectStatus.REVIEW.value: "Review",
-    ProjectStatus.READY_TO_PARSE.value: "Ready to parse",
     ProjectStatus.COMPLETE.value: "Complete",
 }
 
@@ -60,8 +64,9 @@ class ProjectModel(Base):
     owner: Mapped[str | None] = mapped_column(String(255), nullable=True)
     source: Mapped[str | None] = mapped_column(String(50), nullable=True)
     status: Mapped[str] = mapped_column(
-        String(50), default=ProjectStatus.IN_PRODUCTION.value, nullable=False, index=True
+        String(50), default=ProjectStatus.READY_TO_PARSE.value, nullable=False, index=True
     )
+    rating: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     language: Mapped[str | None] = mapped_column(String(100), nullable=True)
     genre: Mapped[str | None] = mapped_column(String(100), nullable=True)
     publication_date: Mapped[str | None] = mapped_column(String(100), nullable=True)

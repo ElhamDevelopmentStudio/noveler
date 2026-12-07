@@ -92,7 +92,7 @@ By morning, the rain had drawn a new map over the orchard.
     assert parse_data["project_id"] == project_id
     assert parse_data["total_chapters"] == 3
     assert parse_data["total_words"] > 50
-    assert parse_data["status"] == "in_production"
+    assert parse_data["status"] == "parsed"
 
     # 4. Fetch chapter summaries list
     chapters_resp = client.get(

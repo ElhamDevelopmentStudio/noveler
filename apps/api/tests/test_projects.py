@@ -337,3 +337,78 @@ def test_export_project_raw_archive(client: TestClient):
     assert zf.read("source/novel.txt") == manuscript_text.encode("utf-8")
 
 
+def test_project_rating_and_filtering(client: TestClient):
+    headers = get_auth_headers(client)
+
+    # Create projects with different ratings and statuses
+    p1 = client.post(
+        f"{settings.API_V1_STR}/projects",
+        json={"title": "RatingFiveNovel", "rating": 5, "status": "tagged"},
+        headers=headers,
+    ).json()["data"]
+    p2 = client.post(
+        f"{settings.API_V1_STR}/projects",
+        json={"title": "RatingThreeNovel", "rating": 3, "status": "parsed"},
+        headers=headers,
+    ).json()["data"]
+    p3 = client.post(
+        f"{settings.API_V1_STR}/projects",
+        json={"title": "RatingNoneNovel"},
+        headers=headers,
+    ).json()["data"]
+
+    assert p1["rating"] == 5
+    assert p1["status"] == "tagged"
+    assert p2["rating"] == 3
+    assert p2["status"] == "parsed"
+    assert p3["rating"] is None
+    assert p3["status"] == "ready_to_parse"
+
+    # Exact rating filter (rating=5)
+    resp_exact = client.get(
+        f"{settings.API_V1_STR}/projects?search=Rating&rating=5",
+        headers=headers,
+    )
+    assert resp_exact.status_code == 200
+    exact_ids = [item["id"] for item in resp_exact.json()["data"]["items"]]
+    assert p1["id"] in exact_ids
+    assert p2["id"] not in exact_ids
+    assert p3["id"] not in exact_ids
+
+    # Range rating filter (min_rating=2&max_rating=5)
+    resp_range = client.get(
+        f"{settings.API_V1_STR}/projects?search=Rating&min_rating=2&max_rating=5",
+        headers=headers,
+    )
+    assert resp_range.status_code == 200
+    range_ids = [item["id"] for item in resp_range.json()["data"]["items"]]
+    assert p1["id"] in range_ids
+    assert p2["id"] in range_ids
+    assert p3["id"] not in range_ids
+
+    # Unrated filter (rating=0)
+    resp_unrated = client.get(
+        f"{settings.API_V1_STR}/projects?search=Rating&rating=0",
+        headers=headers,
+    )
+    assert resp_unrated.status_code == 200
+    unrated_ids = [item["id"] for item in resp_unrated.json()["data"]["items"]]
+    assert p3["id"] in unrated_ids
+    assert p1["id"] not in unrated_ids
+
+    # Clear rating via rating=0
+    clear_resp = client.put(
+        f"{settings.API_V1_STR}/projects/{p2['id']}",
+        json={"rating": 0},
+        headers=headers,
+    )
+    assert clear_resp.status_code == 200
+    assert clear_resp.json()["data"]["rating"] is None
+
+    # Counts include parsed & tagged
+    counts = resp_range.json()["data"]["counts"]
+    assert counts["parsed"] >= 1
+    assert counts["tagged"] >= 1
+
+
+

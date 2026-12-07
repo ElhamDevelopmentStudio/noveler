@@ -3,6 +3,7 @@ import type { EmotionProfile } from "@novelova/shared-types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { WaveRangeSlider } from "@/components/ui/wave-range-slider";
 import {
   Popover,
   PopoverContent,
@@ -372,19 +373,21 @@ export function EmotionProfilePopover({
                 {draft.emo_alpha.toFixed(2)}
               </span>
             </div>
-            <input
-              type="range"
+            <WaveRangeSlider
               min={0}
               max={1}
               step={0.01}
               value={draft.emo_alpha}
-              onChange={(e) =>
+              onValueChange={(val) =>
                 setDraft((p) => ({
                   ...p,
-                  emo_alpha: parseFloat(e.target.value),
+                  emo_alpha: val,
                 }))
               }
-              className="h-1.5 w-full cursor-pointer accent-primary"
+              size="sm"
+              bars={20}
+              aria-label="Emotion intensity"
+              formatValueText={(v) => v.toFixed(2)}
             />
             <p className="text-[9px] text-muted-foreground">
               {isNarration ? "Rec: 0.20–0.35" : "Rec: 0.35–0.75"}
@@ -398,19 +401,21 @@ export function EmotionProfilePopover({
                 {draft.duration_factor.toFixed(2)}x
               </span>
             </div>
-            <input
-              type="range"
+            <WaveRangeSlider
               min={0.85}
               max={1.15}
               step={0.01}
               value={draft.duration_factor}
-              onChange={(e) =>
+              onValueChange={(val) =>
                 setDraft((p) => ({
                   ...p,
-                  duration_factor: parseFloat(e.target.value),
+                  duration_factor: val,
                 }))
               }
-              className="h-1.5 w-full cursor-pointer accent-primary"
+              size="sm"
+              bars={20}
+              aria-label="Emotion pacing"
+              formatValueText={(v) => `${v.toFixed(2)}x`}
             />
             <p className="text-[9px] text-muted-foreground">
               &lt;1 faster · &gt;1 slower

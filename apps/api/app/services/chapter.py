@@ -255,8 +255,10 @@ class ChapterService:
         if pending_chapters or pending_segments:
             await _flush_pending(total_chaps)
 
-        # Update project status
-        project.status = "in_production"
+        # Recompute accurate pipeline status (parsed, or tagged if tags were preserved)
+        from app.services.project import ProjectService
+
+        await ProjectService.recompute_project_status(project.id, db)
         await db.commit()
 
         summaries = [ChapterSummaryResponse.model_validate(chap) for chap in created_chapters]
@@ -582,6 +584,10 @@ class ChapterService:
                 chapter.mix_signature_snapshot = final_mix_snap
             except Exception as sig_err:
                 logger.warning("Could not stamp production signatures on chapter sync: %s", sig_err)
+
+            from app.services.project import ProjectService
+
+            await ProjectService.recompute_project_status(project_id, db)
 
             await db.commit()
             await db.refresh(chapter)
@@ -1546,8 +1552,10 @@ class ChapterService:
             status="parsed",
         )
         db.add(new_chapter)
-        if project.status == "ready_to_parse":
-            project.status = "in_production"
+        await db.flush()
+        from app.services.project import ProjectService
+
+        await ProjectService.recompute_project_status(project_id, db)
 
         await db.commit()
         return await ChapterService._get_chapter_detail_response(new_chapter.id, project_id, db)
@@ -2228,6 +2236,9 @@ class ChapterService:
             if s.id in target_ids:
                 s.audio_status = "queued"
 
+        from app.services.project import ProjectService
+
+        await ProjectService.recompute_project_status(project_id, db)
         await db.commit()
         await db.refresh(chapter)
 
@@ -4017,6 +4028,9 @@ class ChapterService:
         chapter.mix_signature_sha256 = mix_sig
         chapter.mix_signature_snapshot = mix_snap
 
+        from app.services.project import ProjectService
+
+        await ProjectService.recompute_project_status(project_id, db)
         await db.commit()
         return await ChapterService.get_chapter_detail(project_id, chapter_id, db)
 

@@ -3296,6 +3296,9 @@ class StageBTaggingService:
                         )
                     else:
                         job.current_step = f"Completed. Synced {len(synced_chars)} characters."
+                    from app.services.project import ProjectService
+
+                    await ProjectService.recompute_project_status(project_id, db)
                     await db.commit()
 
         except asyncio.CancelledError:
@@ -3337,6 +3340,9 @@ class StageBTaggingService:
                         job.eta_seconds = 0
                         job.completed_at = datetime.now(UTC)
                         job.llm_report = cancelled_report
+                        from app.services.project import ProjectService
+
+                        await ProjectService.recompute_project_status(project_id, db)
                         await db.commit()
             except Exception as cleanup_err:
                 logger.error("Error finalizing cancelled job %s: %s", job_id, cleanup_err)
