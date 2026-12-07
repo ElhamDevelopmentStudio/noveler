@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   RiSparkling2Line,
   RiLoader4Line,
@@ -7,14 +7,18 @@ import {
   RiRefreshLine,
   RiAlertLine,
   RiFileList3Line,
+  RiCloseLine,
 } from "@remixicon/react";
 import { toast } from "sonner";
 import type { Attachment } from "@novelova/shared-types";
 import {
-  analyzeManuscriptPreflight,
-  applyManuscriptPreflight,
+  cancelPreflightJob,
+  getPreflightJobStatus,
+  startPreflightAnalyzeJob,
+  startPreflightApplyJob,
   type PreflightApplyResult,
   type PreflightCleanupPlan,
+  type PreflightJobStatus,
   type PreflightReport,
 } from "@/services/preflight";
 
@@ -23,6 +27,14 @@ interface ManuscriptPreflightPanelProps {
   activeAttachment: Attachment;
   onCleanedApplied: (cleaned: Attachment, result: PreflightApplyResult) => void;
   onRollbackToOriginal: () => void;
+}
+
+function formatDurationShort(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}m ${rem}s`;
 }
 
 export function ManuscriptPreflightPanel({
@@ -34,37 +46,120 @@ export function ManuscriptPreflightPanel({
   const [report, setReport] = useState<PreflightReport | null>(null);
   const [plan, setPlan] = useState<PreflightCleanupPlan | null>(null);
   const [appliedResult, setAppliedResult] = useState<PreflightApplyResult | null>(null);
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [isApplying, setIsApplying] = useState(false);
+  const [activeJob, setActiveJob] = useState<PreflightJobStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showReflowPreview, setShowReflowPreview] = useState(false);
+
+  const pollTimerRef = useRef<number | null>(null);
+  const activeJobIdRef = useRef<string | null>(null);
+
+  const isAnalyzing =
+    activeJob !== null &&
+    activeJob.kind === "analyze" &&
+    (activeJob.status === "queued" || activeJob.status === "running");
+
+  const isApplying =
+    activeJob !== null &&
+    activeJob.kind === "apply" &&
+    (activeJob.status === "queued" || activeJob.status === "running");
 
   const isCleanedActive =
     appliedResult !== null && activeAttachment.id === appliedResult.cleaned_attachment.id;
 
+  const stopPolling = () => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    activeJobIdRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      stopPolling();
+    };
+  }, []);
+
+  const beginPollingJob = (
+    initialJob: PreflightJobStatus,
+    onDone: (finalJob: PreflightJobStatus) => void,
+  ) => {
+    stopPolling();
+    activeJobIdRef.current = initialJob.job_id;
+    setActiveJob(initialJob);
+
+    const pollOnce = async () => {
+      if (activeJobIdRef.current !== initialJob.job_id) return;
+      try {
+        const latest = await getPreflightJobStatus(initialJob.job_id);
+        if (activeJobIdRef.current !== initialJob.job_id) return;
+        setActiveJob(latest);
+
+        if (latest.status === "completed") {
+          stopPolling();
+          setActiveJob(null);
+          onDone(latest);
+        } else if (latest.status === "failed") {
+          stopPolling();
+          setActiveJob(null);
+          setError(latest.error || "Pre-flight background job failed.");
+        } else if (latest.status === "cancelled") {
+          stopPolling();
+          setActiveJob(null);
+        }
+      } catch (err) {
+        // Keep polling through brief transient network hiccups unless job was explicitly stopped
+        console.warn("Pre-flight poll warning:", err);
+      }
+    };
+
+    pollTimerRef.current = window.setInterval(() => {
+      void pollOnce();
+    }, 900);
+  };
+
   const runAnalysis = async (withAi = true) => {
-    setIsAnalyzing(true);
+    stopPolling();
     setError(null);
     try {
-      const res = await analyzeManuscriptPreflight(originalAttachment.id, withAi);
-      setReport(res);
-      setPlan(res.default_plan);
+      const job = await startPreflightAnalyzeJob(originalAttachment.id, withAi);
+      beginPollingJob(job, (finalJob) => {
+        if (finalJob.report) {
+          setReport(finalJob.report);
+          setPlan(finalJob.report.default_plan);
+        }
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Pre-flight analysis failed.";
       setError(msg);
-    } finally {
-      setIsAnalyzing(false);
+      setActiveJob(null);
     }
   };
 
   useEffect(() => {
+    stopPolling();
     setReport(null);
     setPlan(null);
     setAppliedResult(null);
+    setActiveJob(null);
     setError(null);
     void runAnalysis(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [originalAttachment.id]);
+
+  const handleCancelActiveJob = async () => {
+    const jid = activeJobIdRef.current;
+    stopPolling();
+    setActiveJob(null);
+    if (jid) {
+      try {
+        await cancelPreflightJob(jid);
+      } catch {
+        // best-effort cancel
+      }
+    }
+    toast.info("Pre-flight job cancelled.");
+  };
 
   const toggleSkipIndex = (idx: number) => {
     if (!plan) return;
@@ -114,21 +209,24 @@ export function ManuscriptPreflightPanel({
 
   const handleApply = async () => {
     if (!plan) return;
-    setIsApplying(true);
+    stopPolling();
     setError(null);
     try {
-      const result = await applyManuscriptPreflight(originalAttachment.id, plan);
-      setAppliedResult(result);
-      onCleanedApplied(result.cleaned_attachment, result);
-      toast.success(
-        `Cleaned ${result.metrics.chapters_written.toLocaleString()} chapter(s) ready for TTS.`,
-      );
+      const job = await startPreflightApplyJob(originalAttachment.id, plan);
+      beginPollingJob(job, (finalJob) => {
+        if (finalJob.apply_result) {
+          setAppliedResult(finalJob.apply_result);
+          onCleanedApplied(finalJob.apply_result.cleaned_attachment, finalJob.apply_result);
+          toast.success(
+            `Cleaned ${finalJob.apply_result.metrics.chapters_written.toLocaleString()} chapter(s) ready for TTS.`,
+          );
+        }
+      });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to apply cleanup plan.";
+      const msg = err instanceof Error ? err.message : "Failed to start cleanup job.";
       setError(msg);
       toast.error(msg);
-    } finally {
-      setIsApplying(false);
+      setActiveJob(null);
     }
   };
 
@@ -150,7 +248,7 @@ export function ManuscriptPreflightPanel({
               Manuscript Pre-Flight &amp; TTS Cleanup
             </h3>
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              Strips front/back matter, deduplicates chapters, removes boilerplate &amp; footnotes, and reflows walls of text — non-destructively.
+              Runs in the background on the full assembled file — strips front/back matter, boilerplate, duplicates &amp; footnotes, and reflows walls of text.
             </p>
           </div>
         </div>
@@ -167,7 +265,7 @@ export function ManuscriptPreflightPanel({
         ) : (
           <button
             type="button"
-            disabled={isAnalyzing}
+            disabled={isAnalyzing || isApplying}
             onClick={() => void runAnalysis(true)}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 transition-colors cursor-pointer shrink-0"
           >
@@ -177,10 +275,51 @@ export function ManuscriptPreflightPanel({
         )}
       </div>
 
-      {isAnalyzing && (
-        <div className="flex items-center gap-2.5 py-3 px-3 rounded-lg bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-600 dark:text-neutral-300">
-          <RiLoader4Line className="h-4 w-4 animate-spin shrink-0" />
-          <span>Scanning structure, boilerplate, footnotes, and wall-of-text chapters…</span>
+      {/* Live Background Job Progress Bar (Analyze or Apply) */}
+      {(isAnalyzing || isApplying) && activeJob && (
+        <div className="rounded-lg bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <RiLoader4Line className="h-4 w-4 animate-spin text-neutral-700 dark:text-neutral-300 shrink-0" />
+              <span className="font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                {activeJob.stage_label ||
+                  (isApplying ? "Cleaning & preparing manuscript…" : "Analyzing manuscript…")}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="font-mono font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
+                {activeJob.progress_percent}%
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCancelActiveJob()}
+                className="p-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
+                title="Cancel background job"
+              >
+                <RiCloseLine className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="h-2 w-full rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-neutral-900 dark:bg-neutral-100 transition-all duration-300 ease-out"
+              style={{ width: `${Math.max(4, Math.min(100, activeJob.progress_percent))}%` }}
+            />
+          </div>
+
+          <div className="flex items-center justify-between text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums">
+            <span>
+              {activeJob.total_items > 0
+                ? `${activeJob.processed_items.toLocaleString()} / ${activeJob.total_items.toLocaleString()} sections`
+                : `Elapsed: ${formatDurationShort(activeJob.elapsed_seconds)}`}
+            </span>
+            <span>
+              {activeJob.eta_seconds != null
+                ? `~${formatDurationShort(activeJob.eta_seconds)} remaining`
+                : `Elapsed: ${formatDurationShort(activeJob.elapsed_seconds)}`}
+            </span>
+          </div>
         </div>
       )}
 
@@ -226,7 +365,7 @@ export function ManuscriptPreflightPanel({
         </div>
       )}
 
-      {!isAnalyzing && report && plan && !isCleanedActive && (
+      {!isAnalyzing && !isApplying && report && plan && !isCleanedActive && (
         <div className="space-y-4">
           {/* AI status & graceful fallback notice */}
           {report.ai_summary && (
@@ -524,17 +663,8 @@ export function ManuscriptPreflightPanel({
               onClick={() => void handleApply()}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 dark:bg-neutral-100 dark:hover:bg-neutral-200 disabled:opacity-50 text-white dark:text-neutral-900 text-xs font-semibold transition-colors cursor-pointer"
             >
-              {isApplying ? (
-                <>
-                  <RiLoader4Line className="h-3.5 w-3.5 animate-spin" />
-                  <span>Cleaning Manuscript…</span>
-                </>
-              ) : (
-                <>
-                  <RiSparkling2Line className="h-3.5 w-3.5" />
-                  <span>Clean &amp; Prepare for TTS</span>
-                </>
-              )}
+              <RiSparkling2Line className="h-3.5 w-3.5" />
+              <span>Clean &amp; Prepare for TTS</span>
             </button>
           </div>
         </div>

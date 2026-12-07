@@ -150,7 +150,7 @@ export function ManuscriptDropzone({
           const file = e.target.files?.[0];
           if (file) handleProcessFile(file);
         }}
-        accept=".txt,.pdf,.epub,.docx,.rtf,.md"
+        accept=".txt,.pdf,.epub,.docx,.rtf,.md,.zip"
         className="hidden"
       />
 

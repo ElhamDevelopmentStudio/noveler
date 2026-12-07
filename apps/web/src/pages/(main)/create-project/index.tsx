@@ -185,8 +185,8 @@ export function CreateProjectPage() {
               }}
             />
 
-            {/* Smart Pre-Flight & TTS Cleanup Studio */}
-            {originalManuscriptAttachment && manuscriptAttachment && (
+            {/* Smart Pre-Flight & TTS Cleanup Studio (only mounts after full upload completes) */}
+            {!isUploadingManuscript && originalManuscriptAttachment && manuscriptAttachment && (
               <ManuscriptPreflightPanel
                 originalAttachment={originalManuscriptAttachment}
                 activeAttachment={manuscriptAttachment}

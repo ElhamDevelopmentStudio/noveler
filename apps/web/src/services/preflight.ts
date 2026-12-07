@@ -121,6 +121,96 @@ export interface PreflightApplyResult {
   warnings: string[];
 }
 
+export interface PreflightJobStatus {
+  job_id: string;
+  kind: "analyze" | "apply";
+  attachment_id: string;
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  progress_percent: number;
+  stage: string;
+  stage_label: string;
+  processed_items: number;
+  total_items: number;
+  elapsed_seconds: number;
+  eta_seconds?: number | null;
+  error?: string | null;
+  report?: PreflightReport | null;
+  apply_result?: PreflightApplyResult | null;
+}
+
+export async function startPreflightAnalyzeJob(
+  attachmentId: string,
+  runAiDiagnosis = true,
+): Promise<PreflightJobStatus> {
+  try {
+    const res = await apiClient.post<ApiResponse<PreflightJobStatus>>(
+      "/preflight/analyze/jobs",
+      {
+        attachment_id: attachmentId,
+        run_ai_diagnosis: runAiDiagnosis,
+      },
+      { timeout: 30_000, skipMaintenanceRedirect: true },
+    );
+    if (!res.data.success || !res.data.data) {
+      throw new ApiClientError(res.data.message || "Failed to start pre-flight scan");
+    }
+    return res.data.data;
+  } catch (error) {
+    if (error instanceof ApiClientError) throw error;
+    throw new ApiClientError("Failed to start manuscript pre-flight job.");
+  }
+}
+
+export async function startPreflightApplyJob(
+  attachmentId: string,
+  plan: PreflightCleanupPlan,
+  outputFilename?: string,
+): Promise<PreflightJobStatus> {
+  try {
+    const res = await apiClient.post<ApiResponse<PreflightJobStatus>>(
+      "/preflight/apply/jobs",
+      {
+        attachment_id: attachmentId,
+        plan,
+        output_filename: outputFilename || null,
+      },
+      { timeout: 30_000, skipMaintenanceRedirect: true },
+    );
+    if (!res.data.success || !res.data.data) {
+      throw new ApiClientError(res.data.message || "Failed to start cleanup job");
+    }
+    return res.data.data;
+  } catch (error) {
+    if (error instanceof ApiClientError) throw error;
+    throw new ApiClientError("Failed to start manuscript cleanup job.");
+  }
+}
+
+export async function getPreflightJobStatus(jobId: string): Promise<PreflightJobStatus> {
+  try {
+    const res = await apiClient.get<ApiResponse<PreflightJobStatus>>(
+      `/preflight/jobs/${jobId}`,
+      { timeout: 20_000, skipMaintenanceRedirect: true },
+    );
+    if (!res.data.success || !res.data.data) {
+      throw new ApiClientError(res.data.message || "Failed to fetch pre-flight job status");
+    }
+    return res.data.data;
+  } catch (error) {
+    if (error instanceof ApiClientError) throw error;
+    throw new ApiClientError("Failed to check pre-flight job progress.");
+  }
+}
+
+export async function cancelPreflightJob(jobId: string): Promise<PreflightJobStatus> {
+  const res = await apiClient.post<ApiResponse<PreflightJobStatus>>(
+    `/preflight/jobs/${jobId}/cancel`,
+    undefined,
+    { timeout: 15_000, skipMaintenanceRedirect: true },
+  );
+  return res.data.data;
+}
+
 export async function analyzeManuscriptPreflight(
   attachmentId: string,
   runAiDiagnosis = true,
