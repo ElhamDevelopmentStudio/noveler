@@ -41,6 +41,9 @@ const SoundEffectsPage = lazy(() =>
 const SpeechToTextPage = lazy(() =>
   import("../pages/(main)/speech-to-text").then((m) => ({ default: m.SpeechToTextPage })),
 );
+const PronunciationLabPage = lazy(() =>
+  import("../pages/(main)/pronunciation-lab").then((m) => ({ default: m.PronunciationLabPage })),
+);
 
 function LazyRoute({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<GlobalLoading />}>{children}</Suspense>;
@@ -199,6 +202,14 @@ export const mainRoutes: RouteObject[] = [
     element: (
       <ProtectedRoute>
         <SpeechToTextPage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/pronunciation-lab",
+    element: (
+      <ProtectedRoute>
+        <PronunciationLabPage />
       </ProtectedRoute>
     ),
   },

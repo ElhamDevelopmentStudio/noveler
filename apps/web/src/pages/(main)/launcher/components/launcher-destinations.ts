@@ -6,6 +6,7 @@ import {
   RiMicLine,
   RiSoundModuleLine,
   RiSparklingLine,
+  RiVoiceprintLine,
 } from "@remixicon/react";
 
 export interface LauncherDestination {
@@ -69,5 +70,13 @@ export const LAUNCHER_DESTINATIONS: LauncherDestination[] = [
     to: "/speech-to-text",
     shortcut: "6",
     icon: RiFileTextLine,
+  },
+  {
+    id: "pronunciation-lab",
+    title: "Pronunciation Lab",
+    subtitle: "Novel audit, IPA sandbox & glossaries",
+    to: "/pronunciation-lab",
+    shortcut: "7",
+    icon: RiVoiceprintLine,
   },
 ];
