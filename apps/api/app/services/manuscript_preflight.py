@@ -23,11 +23,14 @@ import hashlib
 import html
 import io
 import json
+import posixpath
 import re
 import unicodedata
+import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,10 +54,17 @@ from novelova_core.logging import setup_logger
 
 logger = setup_logger("novelova.preflight")
 
-MAX_ZIP_FILES = 10_000
-MAX_ZIP_UNCOMPRESSED_BYTES = 200 * 1024 * 1024  # 200 MB
+MAX_ZIP_FILES = 15_000
+MAX_ZIP_UNCOMPRESSED_BYTES = 500 * 1024 * 1024  # 500 MB text-content guard (ignores EPUB images/fonts)
 WALL_OF_TEXT_PARA_CHARS = 1200
 WALL_OF_TEXT_CHAPTER_CHARS = 1500
+
+ProgressCallback = Callable[[int, str, str, int, int], None]
+CancelCheck = Callable[[], bool]
+
+
+class PreflightCancelledError(Exception):
+    """Raised internally when a user cancels an in-flight preflight background job."""
 
 # Natural sorting helper ("Chapter 2" before "Chapter 10")
 _NAT_SORT_RE = re.compile(r"(\d+)")
@@ -301,6 +311,11 @@ def _split_plain_text_into_sections(text: str) -> list[RawSection]:
 def extract_structured_sections(
     data: bytes,
     filename: str,
+    *,
+    progress_cb: ProgressCallback | None = None,
+    cancel_check: CancelCheck | None = None,
+    progress_start: int = 10,
+    progress_end: int = 45,
 ) -> tuple[list[RawSection], str, str]:
     """Extract structured sections from EPUB, ZIP of chapters, PDF, DOCX, or TXT/MD.
 
@@ -309,21 +324,35 @@ def extract_structured_sections(
     if not data:
         raise ValidationError("Uploaded manuscript file is empty.")
 
+    def _emit(frac: float, label: str, done: int = 0, total: int = 0) -> None:
+        if cancel_check and cancel_check():
+            raise PreflightCancelledError("Pre-flight job cancelled by user.")
+        if progress_cb:
+            pct = progress_start + int(round(max(0.0, min(1.0, frac)) * (progress_end - progress_start)))
+            progress_cb(pct, "extracting_sections", label, done, total)
+
     ext = Path(filename or "manuscript.txt").suffix.lower().lstrip(".")
 
     # 1. EPUB
     if ext == "epub":
         try:
             with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
-                names = zf.namelist()
+                infos = zf.infolist()
+                names = [i.filename for i in infos]
+                name_set = set(names)
                 if len(names) > MAX_ZIP_FILES:
                     raise ValidationError("EPUB archive exceeds maximum safe file limit.")
-                total_uncomp = sum(info.file_size for info in zf.infolist())
-                if total_uncomp > MAX_ZIP_UNCOMPRESSED_BYTES:
-                    raise ValidationError("EPUB uncompressed content exceeds 200 MB safety limit.")
+                # Only count uncompressed text/HTML entries (ignore embedded cover/illustration images & fonts)
+                text_uncomp = sum(
+                    i.file_size
+                    for i in infos
+                    if i.filename.lower().endswith((".xhtml", ".html", ".htm", ".xml", ".opf", ".ncx", ".txt"))
+                )
+                if text_uncomp > MAX_ZIP_UNCOMPRESSED_BYTES:
+                    raise ValidationError("EPUB uncompressed text content exceeds 500 MB safety limit.")
 
                 # Check for DRM encryption on XHTML content
-                if "META-INF/encryption.xml" in names:
+                if "META-INF/encryption.xml" in name_set:
                     enc_xml = zf.read("META-INF/encryption.xml").decode("utf-8", errors="ignore")
                     if ".xhtml" in enc_xml.lower() or ".html" in enc_xml.lower():
                         raise ValidationError(
@@ -334,9 +363,7 @@ def extract_structured_sections(
                 opf_files = [n for n in names if n.lower().endswith(".opf")]
                 if opf_files:
                     opf_path = opf_files[0]
-                    opf_dir = str(Path(opf_path).parent)
-                    if opf_dir == ".":
-                        opf_dir = ""
+                    opf_dir = posixpath.dirname(opf_path)
                     try:
                         root = ET.fromstring(zf.read(opf_path))
                         manifest: dict[str, str] = {}
@@ -345,12 +372,18 @@ def extract_structured_sections(
                                 iid = item.attrib.get("id")
                                 href = item.attrib.get("href")
                                 if iid and href:
-                                    full = f"{opf_dir}/{href}".lstrip("/") if opf_dir else href
-                                    manifest[iid] = full
+                                    # Decode URL-encoded hrefs (e.g. Chapter%201.xhtml) and normalize ../ paths
+                                    clean_href = urllib.parse.unquote(href.split("#", 1)[0])
+                                    joined = posixpath.join(opf_dir, clean_href) if opf_dir else clean_href
+                                    norm_path = posixpath.normpath(joined).lstrip("/")
+                                    if norm_path in name_set:
+                                        manifest[iid] = norm_path
+                                    elif joined.lstrip("/") in name_set:
+                                        manifest[iid] = joined.lstrip("/")
                         for itemref in root.iter():
                             if itemref.tag.endswith("itemref"):
                                 idref = itemref.attrib.get("idref")
-                                if idref and idref in manifest and manifest[idref] in names:
+                                if idref and idref in manifest:
                                     spine_paths.append(manifest[idref])
                     except Exception:
                         spine_paths = []
@@ -361,8 +394,17 @@ def extract_structured_sections(
                         key=_natural_sort_key,
                     )
 
+                total_sp = len(spine_paths)
                 sections: list[RawSection] = []
-                for sp in spine_paths:
+                step = max(1, total_sp // 40)
+                for idx_sp, sp in enumerate(spine_paths):
+                    if idx_sp % step == 0 or idx_sp == total_sp - 1:
+                        _emit(
+                            (idx_sp + 1) / float(max(1, total_sp)),
+                            f"Extracting EPUB chapters ({idx_sp + 1:,} / {total_sp:,})…",
+                            idx_sp + 1,
+                            total_sp,
+                        )
                     try:
                         raw_html = zf.read(sp).decode("utf-8", errors="ignore")
                     except Exception:
@@ -381,7 +423,7 @@ def extract_structured_sections(
                 if not sections:
                     raise ValidationError("EPUB contained no readable HTML/XHTML chapters.")
                 return sections, "EPUB", "utf-8"
-        except ValidationError:
+        except (ValidationError, PreflightCancelledError):
             raise
         except zipfile.BadZipFile as exc:
             raise ValidationError("Invalid or corrupted EPUB archive.") from exc
@@ -392,10 +434,7 @@ def extract_structured_sections(
             with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
                 infos = zf.infolist()
                 if len(infos) > MAX_ZIP_FILES:
-                    raise ValidationError("ZIP archive exceeds maximum safe file limit (10,000 files).")
-                if sum(i.file_size for i in infos) > MAX_ZIP_UNCOMPRESSED_BYTES:
-                    raise ValidationError("ZIP uncompressed content exceeds 200 MB safety limit.")
-
+                    raise ValidationError("ZIP archive exceeds maximum safe file limit (15,000 files).")
                 chapter_entries = [
                     i
                     for i in infos
@@ -404,15 +443,27 @@ def extract_structured_sections(
                     and not Path(i.filename).name.startswith(".")
                     and Path(i.filename).suffix.lower() in (".txt", ".md", ".html", ".xhtml", ".htm")
                 ]
+                if sum(i.file_size for i in chapter_entries) > MAX_ZIP_UNCOMPRESSED_BYTES:
+                    raise ValidationError("ZIP uncompressed text content exceeds 500 MB safety limit.")
+
                 chapter_entries.sort(key=lambda i: _natural_sort_key(i.filename))
                 if not chapter_entries:
                     raise ValidationError(
                         "ZIP archive contained no .txt, .md, or .html chapter files."
                     )
 
+                total_ce = len(chapter_entries)
+                step = max(1, total_ce // 40)
                 sections = []
                 detected_enc = "utf-8"
-                for info in chapter_entries:
+                for idx_ce, info in enumerate(chapter_entries):
+                    if idx_ce % step == 0 or idx_ce == total_ce - 1:
+                        _emit(
+                            (idx_ce + 1) / float(max(1, total_ce)),
+                            f"Extracting ZIP chapters ({idx_ce + 1:,} / {total_ce:,})…",
+                            idx_ce + 1,
+                            total_ce,
+                        )
                     raw_b = zf.read(info.filename)
                     txt, detected_enc = _decode_bytes_with_encoding(raw_b)
                     if Path(info.filename).suffix.lower() in (".html", ".xhtml", ".htm"):
@@ -438,31 +489,37 @@ def extract_structured_sections(
                         )
                     )
                 return sections, "ZIP", detected_enc
-        except ValidationError:
+        except (ValidationError, PreflightCancelledError):
             raise
         except zipfile.BadZipFile as exc:
             raise ValidationError("Invalid or corrupted ZIP archive.") from exc
 
     # 3. PDF
     if ext == "pdf":
+        _emit(0.3, "Extracting text from PDF pages…")
         text = ManuscriptParserService.extract_from_pdf_bytes(data)
         if len(text.strip()) < 40:
             raise ValidationError(
                 "Could not extract readable text from this PDF. It appears to be a scanned image PDF — please run OCR or upload an EPUB/TXT."
             )
+        _emit(0.9, "Splitting PDF into chapters…")
         return _split_plain_text_into_sections(text), "PDF", "utf-8"
 
     # 4. DOCX
     if ext == "docx":
+        _emit(0.4, "Extracting paragraphs from DOCX…")
         text = ManuscriptParserService.extract_from_docx_bytes(data)
         if not text.strip():
             raise ValidationError("DOCX file contained no readable text.")
+        _emit(0.9, "Splitting DOCX into chapters…")
         return _split_plain_text_into_sections(text), "DOCX", "utf-8"
 
     # 5. Plain text / MD / RTF
+    _emit(0.4, "Decoding manuscript text…")
     text, enc = _decode_bytes_with_encoding(data)
     if not text.strip():
         raise ValidationError("Manuscript file contains no readable text.")
+    _emit(0.9, "Detecting chapter boundaries…")
     return _split_plain_text_into_sections(text), (ext.upper() or "TXT"), enc
 
 
@@ -747,11 +804,30 @@ class ManuscriptPreflightService:
         attachment_id: str,
         *,
         run_ai_diagnosis: bool = True,
+        progress_cb: ProgressCallback | None = None,
+        cancel_check: CancelCheck | None = None,
     ) -> PreflightReportResponse:
         """Run fast deterministic scan + optional AI diagnosis on raw manuscript bytes."""
         sections, source_format, detected_encoding = await asyncio.to_thread(
-            extract_structured_sections, data, filename
+            extract_structured_sections,
+            data,
+            filename,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+            progress_start=10,
+            progress_end=45,
         )
+
+        if cancel_check and cancel_check():
+            raise PreflightCancelledError("Pre-flight job cancelled by user.")
+        if progress_cb:
+            progress_cb(
+                48,
+                "scanning_structure",
+                f"Analyzing {len(sections):,} chapters for front/back matter & duplicates…",
+                0,
+                len(sections),
+            )
 
         total_words = sum(s.word_count for s in sections)
         warnings: list[str] = []
@@ -889,7 +965,21 @@ class ManuscriptPreflightService:
         title_fixes: list[PreflightTitleFixItem] = []
 
         total_lines_scanned = 0
-        for s in active_sections:
+        total_active = len(active_sections)
+        scan_step = max(1, total_active // 35)
+        for act_idx, s in enumerate(active_sections):
+            if act_idx % scan_step == 0 or act_idx == total_active - 1:
+                if cancel_check and cancel_check():
+                    raise PreflightCancelledError("Pre-flight job cancelled by user.")
+                if progress_cb:
+                    pct = 50 + int(round(((act_idx + 1) / float(max(1, total_active))) * 30))
+                    progress_cb(
+                        pct,
+                        "scanning_structure",
+                        f"Scanning boilerplate, footnotes & wall-of-text ({act_idx + 1:,} / {total_active:,})…",
+                        act_idx + 1,
+                        total_active,
+                    )
             # Check broken titles
             t_fix = _propose_deterministic_title_fix(s.title)
             if t_fix:
@@ -1006,6 +1096,16 @@ class ManuscriptPreflightService:
         ai_retryable = False
 
         if run_ai_diagnosis:
+            if cancel_check and cancel_check():
+                raise PreflightCancelledError("Pre-flight job cancelled by user.")
+            if progress_cb:
+                progress_cb(
+                    84,
+                    "ai_diagnosis",
+                    "Running fast AI structural inspection on compact book summary…",
+                    total_active,
+                    total_active,
+                )
             ai_status, ai_summary, ai_warning, ai_retryable, ai_payload = (
                 await _run_ai_diagnosis_on_snapshot(sections, skipped_indices, existing_patterns)
             )
@@ -1157,12 +1257,22 @@ class ManuscriptPreflightService:
         data: bytes,
         filename: str,
         plan: PreflightCleanupPlan,
+        *,
+        progress_cb: ProgressCallback | None = None,
+        cancel_check: CancelCheck | None = None,
     ) -> tuple[str, PreflightApplyMetrics, list[str]]:
         """Deterministically apply the user-approved cleanup plan to raw bytes.
 
         Returns `(cleaned_txt_str, metrics, warnings)`.
         """
-        sections, _fmt, _enc = extract_structured_sections(data, filename)
+        sections, _fmt, _enc = extract_structured_sections(
+            data,
+            filename,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+            progress_start=10,
+            progress_end=35,
+        )
 
         skip_set = set(plan.skip_section_indices)
         dup_set = set(plan.drop_duplicate_indices)
@@ -1206,8 +1316,22 @@ class ManuscriptPreflightService:
 
         rendered_chapters: list[str] = []
         cleaned_body_words = 0
+        total_kept = len(kept_raw)
+        apply_step = max(1, total_kept // 40)
 
         for out_idx, s in enumerate(kept_raw, start=1):
+            if (out_idx - 1) % apply_step == 0 or out_idx == total_kept:
+                if cancel_check and cancel_check():
+                    raise PreflightCancelledError("Pre-flight cleanup cancelled by user.")
+                if progress_cb:
+                    pct = 35 + int(round((out_idx / float(max(1, total_kept))) * 50))
+                    progress_cb(
+                        pct,
+                        "applying_cleanup",
+                        f"Cleaning & reflowing chapters ({out_idx:,} / {total_kept:,})…",
+                        out_idx,
+                        total_kept,
+                    )
             title = s.title.strip()
             if s.index in title_fix_map:
                 title = title_fix_map[s.index]

@@ -458,16 +458,24 @@ class AttachmentService:
 
     @staticmethod
     async def get_attachment_bytes(attachment: AttachmentModel) -> bytes:
-        """Retrieve attachment content bytes from local cache or R2 cloud storage."""
+        """Retrieve full attachment content bytes from verified local cache or R2 cloud storage."""
         local_path = AttachmentService.get_local_file_path(attachment.key)
-        if local_path.exists() and local_path.stat().st_size > 0:
-            return local_path.read_bytes()
+        expected_size = int(getattr(attachment, "size", 0) or 0)
+        if local_path.exists():
+            local_size = local_path.stat().st_size
+            if local_size > 0 and (expected_size <= 0 or local_size == expected_size):
+                return await asyncio.to_thread(local_path.read_bytes)
+            if expected_size > 0 and local_size != expected_size:
+                logger.warning(
+                    "Local cache size mismatch for %s (local=%d, expected=%d); re-fetching full file from R2.",
+                    attachment.key,
+                    local_size,
+                    expected_size,
+                )
 
         s3 = get_s3_client()
         if s3:
             try:
-                import asyncio
-
                 def _fetch_s3() -> bytes:
                     resp = s3.get_object(Bucket=settings.R2_BUCKET, Key=attachment.key)
                     return resp["Body"].read()
@@ -475,7 +483,9 @@ class AttachmentService:
                 content = await asyncio.to_thread(_fetch_s3)
                 try:
                     local_path.parent.mkdir(parents=True, exist_ok=True)
-                    local_path.write_bytes(content)
+                    tmp_path = local_path.with_suffix(local_path.suffix + ".tmp")
+                    await asyncio.to_thread(tmp_path.write_bytes, content)
+                    await asyncio.to_thread(tmp_path.replace, local_path)
                 except Exception:
                     pass
                 return content
@@ -486,7 +496,7 @@ class AttachmentService:
                 )
 
         if local_path.exists():
-            return local_path.read_bytes()
+            return await asyncio.to_thread(local_path.read_bytes)
 
         raise NotFoundError(f"Attachment file '{attachment.filename}' was not found in storage.")
 

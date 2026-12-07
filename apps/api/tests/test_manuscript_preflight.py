@@ -212,3 +212,37 @@ async def test_preflight_ai_diagnosis_uses_deepseek_base_url_and_gracefully_fall
     assert report.ai_status == "completed"
     assert report.ai_summary == "Clean book"
     assert called_urls == ["https://api.deepseek.com/v1/chat/completions"]
+
+
+def test_epub_url_encoded_and_relative_spine_hrefs_extract_all_chapters():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("mimetype", "application/epub+zip")
+        zf.writestr(
+            "OEBPS/Meta/content.opf",
+            """<?xml version="1.0" encoding="utf-8"?>
+            <package xmlns="http://www.idpf.org/opf">
+              <manifest>
+                <item id="c1" href="../Text/Chapter%201.xhtml" media-type="application/xhtml+xml"/>
+                <item id="c2" href="../Text/Chapter%202.xhtml" media-type="application/xhtml+xml"/>
+              </manifest>
+              <spine>
+                <itemref idref="c1"/>
+                <itemref idref="c2"/>
+              </spine>
+            </package>""",
+        )
+        zf.writestr("OEBPS/Text/Chapter 1.xhtml", "<html><body><h1>Chapter 1: Alpha</h1><p>First chapter body.</p></body></html>")
+        zf.writestr("OEBPS/Text/Chapter 2.xhtml", "<html><body><h1>Chapter 2: Beta</h1><p>Second chapter body.</p></body></html>")
+
+    progress_events: list[int] = []
+    sections, fmt, _ = extract_structured_sections(
+        buf.getvalue(),
+        "encoded.epub",
+        progress_cb=lambda pct, *_args: progress_events.append(pct),
+    )
+    assert fmt == "EPUB"
+    assert len(sections) == 2
+    assert sections[0].title == "Chapter 1: Alpha"
+    assert sections[1].title == "Chapter 2: Beta"
+    assert len(progress_events) >= 1

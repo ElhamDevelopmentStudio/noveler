@@ -140,3 +140,20 @@ class PreflightApplyResponse(BaseModel):
     cleaned_attachment: AttachmentResponse
     metrics: PreflightApplyMetrics
     warnings: list[str] = Field(default_factory=list)
+
+
+class PreflightJobStatusResponse(BaseModel):
+    job_id: str
+    kind: Literal["analyze", "apply"]
+    attachment_id: str
+    status: Literal["queued", "running", "completed", "failed", "cancelled"]
+    progress_percent: int = Field(default=0, ge=0, le=100)
+    stage: str = "queued"
+    stage_label: str = "Queued…"
+    processed_items: int = 0
+    total_items: int = 0
+    elapsed_seconds: float = 0.0
+    eta_seconds: float | None = None
+    error: str | None = None
+    report: PreflightReportResponse | None = None
+    apply_result: PreflightApplyResponse | None = None

@@ -13,11 +13,13 @@ from app.schemas.preflight import (
     PreflightAnalyzeRequest,
     PreflightApplyRequest,
     PreflightApplyResponse,
+    PreflightJobStatusResponse,
     PreflightReportResponse,
 )
 from app.services.attachment import AttachmentService
 from app.services.manuscript_preflight import ManuscriptPreflightService
-from fastapi import APIRouter, Depends
+from app.services.preflight_jobs import PreflightJobManager
+from fastapi import APIRouter, Depends, status
 from novelova_core.exceptions import NotFoundError
 from novelova_core.models import ApiResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -98,3 +100,70 @@ async def apply_manuscript_preflight(
         ),
         message="Cleaned TTS-ready manuscript created (original preserved for rollback)",
     )
+
+
+@router.post(
+    "/analyze/jobs",
+    response_model=ApiResponse[PreflightJobStatusResponse],
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def start_analyze_preflight_job(
+    payload: PreflightAnalyzeRequest,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ApiResponse[PreflightJobStatusResponse]:
+    """Start an async background pre-flight analysis job (prevents timeouts on large 30+ MB EPUBs)."""
+    attachment = await AttachmentService.get_attachment_by_id(payload.attachment_id, db)
+    if not attachment:
+        raise NotFoundError(f"Manuscript attachment '{payload.attachment_id}' not found.")
+
+    job = await PreflightJobManager.start_analyze_job(
+        attachment_id=payload.attachment_id,
+        user_id=current_user.id,
+        run_ai_diagnosis=payload.run_ai_diagnosis,
+    )
+    return ApiResponse(data=job, message="Pre-flight analysis job started")
+
+
+@router.post(
+    "/apply/jobs",
+    response_model=ApiResponse[PreflightJobStatusResponse],
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def start_apply_preflight_job(
+    payload: PreflightApplyRequest,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ApiResponse[PreflightJobStatusResponse]:
+    """Start an async background cleanup & multipart upload job for large manuscripts."""
+    attachment = await AttachmentService.get_attachment_by_id(payload.attachment_id, db)
+    if not attachment:
+        raise NotFoundError(f"Manuscript attachment '{payload.attachment_id}' not found.")
+
+    job = await PreflightJobManager.start_apply_job(
+        attachment_id=payload.attachment_id,
+        user_id=current_user.id,
+        plan=payload.plan,
+        output_filename=payload.output_filename,
+    )
+    return ApiResponse(data=job, message="Pre-flight cleanup job started")
+
+
+@router.get("/jobs/{job_id}", response_model=ApiResponse[PreflightJobStatusResponse])
+async def get_preflight_job_status(
+    job_id: str,
+    current_user: UserModel = Depends(get_current_user),
+) -> ApiResponse[PreflightJobStatusResponse]:
+    """Poll live progress, stage, ETA, and final result of a background pre-flight job."""
+    job = PreflightJobManager.get_job_status(job_id, current_user.id)
+    return ApiResponse(data=job, message="Pre-flight job status retrieved")
+
+
+@router.post("/jobs/{job_id}/cancel", response_model=ApiResponse[PreflightJobStatusResponse])
+async def cancel_preflight_job(
+    job_id: str,
+    current_user: UserModel = Depends(get_current_user),
+) -> ApiResponse[PreflightJobStatusResponse]:
+    """Cancel an in-flight background pre-flight job."""
+    job = PreflightJobManager.cancel_job(job_id, current_user.id)
+    return ApiResponse(data=job, message="Pre-flight job cancelled")
