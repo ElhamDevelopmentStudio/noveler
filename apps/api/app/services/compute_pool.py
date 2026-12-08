@@ -97,6 +97,8 @@ class ActiveLaneTrack:
     dispatched_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     repush_count: int = 0
     last_queue_check_at: datetime | None = None
+    last_completed_count: int = 0
+    last_progress_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 @dataclass
@@ -667,6 +669,39 @@ async def run_batch_coordinator(
                     completed_in_lane = sum(1 for r in ch_rows if r[1] == "complete")
 
                     if still_running:
+                        if completed_in_lane > track.last_completed_count:
+                            track.last_completed_count = completed_in_lane
+                            track.last_progress_at = now
+
+                        # Universal 18-minute stall/preemption watchdog for BOTH Colab & Kaggle lanes:
+                        # if a VM is preempted by Google Colab or hangs silently on Kaggle with no new
+                        # chapter completed for 18 minutes, clean it up and requeue unfinished chapters.
+                        stall_elapsed_s = (now - track.last_progress_at).total_seconds()
+                        if not state.allow_dev_offline and stall_elapsed_s >= 1080.0:
+                            unfinished_ids = [r[0] for r in ch_rows if r[1] != "complete"]
+                            logger.warning(
+                                "Stall/preemption watchdog: %s lane '%s' (job %s) had no chapter progress for %.0fs (%d/%d done) — recycling lane and requeuing %d unfinished chapter(s).",
+                                track.lane.provider,
+                                track.lane.label,
+                                job_id[:8],
+                                stall_elapsed_s,
+                                completed_in_lane,
+                                len(track.chapter_ids),
+                                len(unfinished_ids),
+                            )
+                            await KaggleWorkerService.cancel_job(job_id)
+                            if track.lane.provider == "colab" and track.colab_endpoint:
+                                colab_acc = await db.get(ColabAccountModel, track.lane.account_id)
+                                if colab_acc:
+                                    await ColabWorkerService.unassign_runtime(colab_acc, track.colab_endpoint)
+                            elif track.lane.provider == "kaggle" and track.kernel_ref:
+                                k_acc = await db.get(KaggleAccountModel, track.lane.account_id)
+                                if k_acc:
+                                    await cancel_kaggle_kernel(k_acc, track.kernel_ref)
+                            finished_job_ids.append(job_id)
+                            requeue_chapter_ids.extend(unfinished_ids)
+                            continue
+
                         # 5-minute Kaggle queue watchdog: if stuck in `queued` with 0 completed chapters,
                         # cancel and re-push with a fresh kernel slug (or fail over after max retries).
                         elapsed_s = (now - track.dispatched_at).total_seconds()
