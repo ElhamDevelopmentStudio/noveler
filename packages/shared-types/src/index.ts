@@ -133,6 +133,7 @@ export interface ProjectSettings {
   paralinguistic_tags_enabled?: boolean;
   active_paralinguistic_tags?: Record<string, boolean>;
   audio_pacing?: AudioPacingConfig;
+  extract_continuity_facts_on_tag?: boolean;
 }
 
 export interface ProjectCounts {
@@ -1778,5 +1779,163 @@ export interface SfxCueJob {
   created_at: string;
   updated_at: string;
 }
+
+// ── Cross-Chapter Continuity Checking ───────────────────────────────────────
+
+export type ContinuityAuditMode = "deterministic" | "hybrid" | "deep";
+export type ContinuityCategory = "identity" | "gender" | "relationship" | "attribution";
+export type ContinuitySeverity = "error" | "warning" | "info";
+export type ContinuityIssueStatus = "open" | "resolved" | "dismissed";
+export type ContinuityLLMVerdict = "unreviewed" | "confirmed" | "false_positive" | "plot_event";
+export type ContinuityActionType =
+  | "merge_characters"
+  | "update_character_gender"
+  | "reassign_segment_speaker"
+  | "sync_segment_gender"
+  | "manual_review";
+
+export interface ContinuityAuditStartDto {
+  mode?: ContinuityAuditMode;
+  chapter_start?: number | null;
+  chapter_end?: number | null;
+  categories?: ContinuityCategory[] | null;
+  max_llm_adjudications?: number;
+  force_refresh_facts?: boolean;
+}
+
+export interface ContinuityEvidenceExcerpt {
+  chapter_id?: string | null;
+  chapter_number?: number | null;
+  chapter_title?: string | null;
+  segment_id?: string | null;
+  order_index?: number | null;
+  speaker?: string | null;
+  speaker_gender?: string | null;
+  text: string;
+  context_before?: string[];
+  context_after?: string[];
+  label?: string | null;
+}
+
+export interface ContinuitySuggestedAction {
+  type: ContinuityActionType;
+  label: string;
+  params: Record<string, unknown>;
+}
+
+export interface ContinuityLLMUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cached_tokens?: number;
+  estimated_cost_usd?: number;
+  adjudicated_count?: number;
+  chapters_extracted?: number;
+}
+
+export interface ContinuityAuditRun {
+  id: string;
+  project_id: string;
+  user_id?: string | null;
+  mode: ContinuityAuditMode | string;
+  status: "pending" | "running" | "completed" | "failed" | "cancelled";
+  chapter_start?: number | null;
+  chapter_end?: number | null;
+  progress_percent: number;
+  stage: string;
+  stage_label: string;
+  chapters_scanned: number;
+  segments_scanned: number;
+  issues_found: number;
+  errors_count: number;
+  warnings_count: number;
+  info_count: number;
+  llm_usage_json?: ContinuityLLMUsage | null;
+  error_message?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ContinuityIssue {
+  id: string;
+  project_id: string;
+  run_id?: string | null;
+  fingerprint: string;
+  category: ContinuityCategory | string;
+  severity: ContinuitySeverity | string;
+  rule_code: string;
+  title: string;
+  description: string;
+  character_id?: string | null;
+  secondary_character_id?: string | null;
+  chapter_id?: string | null;
+  chapter_number?: number | null;
+  segment_id?: string | null;
+  evidence_json: ContinuityEvidenceExcerpt[];
+  suggested_action_json?: ContinuitySuggestedAction | null;
+  llm_verdict: ContinuityLLMVerdict | string;
+  llm_confidence?: number | null;
+  llm_rationale?: string | null;
+  status: ContinuityIssueStatus | string;
+  resolution_note?: string | null;
+  resolved_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ContinuityIssueSummaryCounts {
+  total: number;
+  open: number;
+  resolved: number;
+  dismissed: number;
+  by_category: Record<string, number>;
+  by_severity: Record<string, number>;
+}
+
+export interface ContinuityIssueListResponse {
+  items: ContinuityIssue[];
+  counts: ContinuityIssueSummaryCounts;
+  limit: number;
+  offset: number;
+}
+
+export interface ContinuityResolveIssueDto {
+  apply_suggested_action?: boolean;
+  action_override?: ContinuitySuggestedAction | null;
+  note?: string | null;
+}
+
+export interface ContinuityResolveIssueResponse {
+  issue: ContinuityIssue;
+  action_applied?: string | null;
+  affected_issues_count: number;
+  message: string;
+}
+
+export interface ContinuityFact {
+  id: string;
+  project_id: string;
+  subject_character_id?: string | null;
+  subject_name: string;
+  fact_type: string;
+  predicate: string;
+  object_value: string;
+  object_character_id?: string | null;
+  chapter_id?: string | null;
+  chapter_number: number;
+  segment_id?: string | null;
+  evidence_quote?: string | null;
+  source: string;
+  confidence: number;
+  created_at: string;
+}
+
+export interface ContinuityFactListResponse {
+  items: ContinuityFact[];
+  total: number;
+}
+
 
 

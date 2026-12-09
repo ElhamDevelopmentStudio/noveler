@@ -5,6 +5,7 @@ from app.api.v1.endpoints import (
     auth,
     characters,
     colab,
+    continuity,
     health,
     kaggle,
     local_inference,
@@ -38,6 +39,7 @@ api_router.include_router(preflight.router, prefix="/preflight", tags=["Manuscri
 api_router.include_router(projects.router, prefix="/projects", tags=["Projects"])
 api_router.include_router(project_jobs.router, tags=["Project Jobs"])
 api_router.include_router(characters.router, tags=["Characters"])
+api_router.include_router(continuity.router, tags=["Continuity"])
 api_router.include_router(voices.router, prefix="/voices", tags=["Voices"])
 api_router.include_router(arena.router, prefix="/arena", tags=["Arena"])
 api_router.include_router(local_inference.router, prefix="/local-inference", tags=["Local Inference"])

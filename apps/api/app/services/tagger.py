@@ -3248,6 +3248,44 @@ class StageBTaggingService:
             # Synchronize characters once all chapters are complete
             async with factory() as db:
                 synced_chars = await CharacterService.sync_characters_from_segments(project_id, db)
+
+                # Optional Continuity Fact Ledger piggyback hook (controlled by project.settings)
+                try:
+                    proj_obj = await db.get(ProjectModel, project_id)
+                    if (
+                        proj_obj
+                        and (proj_obj.settings or {}).get("extract_continuity_facts_on_tag")
+                        and settings.DEEPSEEK_API_KEY
+                        and chapters
+                    ):
+                        from app.services.continuity_engine import ContinuityEngineService
+
+                        for ch_obj in chapters:
+                            if ch_obj.id in {fc.get("chapter_id") for fc in failed_chapters}:
+                                continue
+                            seg_stmt_cf = (
+                                select(ScriptSegmentModel)
+                                .where(ScriptSegmentModel.chapter_id == ch_obj.id)
+                                .order_by(ScriptSegmentModel.order_index.asc())
+                            )
+                            ch_segs = list((await db.execute(seg_stmt_cf)).scalars().all())
+                            _, cf_usage = await ContinuityEngineService.extract_facts_for_chapter(
+                                project_id=project_id,
+                                chapter=ch_obj,
+                                segments=ch_segs,
+                                characters=synced_chars,
+                                db=db,
+                                source="tagging_hook",
+                                replace_existing=True,
+                            )
+                            total_prompt_tokens += int(cf_usage.get("prompt_tokens") or 0)
+                            total_completion_tokens += int(cf_usage.get("completion_tokens") or 0)
+                            total_tokens += int(cf_usage.get("total_tokens") or 0)
+                            total_cache_hit_tokens += int(cf_usage.get("cached_tokens") or 0)
+                        await db.commit()
+                except Exception as cf_err:
+                    logger.warning("Optional continuity fact extraction hook failed (non-fatal): %s", cf_err)
+
                 balance_remaining, balance_currency = await cls._fetch_deepseek_balance()
 
                 diag_count = dialogue_segments_count

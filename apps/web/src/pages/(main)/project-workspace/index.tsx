@@ -55,7 +55,9 @@ import { PackageDownloadDialog } from "./components/package-download-dialog";
 import { GenerateAudioDialog } from "./components/generate-audio-dialog";
 import { WorkspaceCastView } from "./components/workspace-cast-view";
 import { WorkspacePrepView } from "./components/workspace-prep-view";
+import { WorkspaceContinuityView } from "./components/workspace-continuity-view";
 import { WorkspaceRunsView } from "./components/workspace-runs-view";
+import { listContinuityIssues } from "@/services/continuity";
 
 export function ProjectWorkspacePage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -74,7 +76,9 @@ export function ProjectWorkspacePage() {
   );
   const rawMode = searchParams.get("mode");
   const workspaceMode: WorkspaceMode =
-    rawMode === "cast" || rawMode === "prep" || rawMode === "runs" ? rawMode : "script";
+    rawMode === "cast" || rawMode === "prep" || rawMode === "continuity" || rawMode === "runs"
+      ? rawMode
+      : "script";
 
   const setWorkspaceMode = (mode: WorkspaceMode) => {
     setSearchParams(
@@ -150,6 +154,14 @@ export function ProjectWorkspacePage() {
     () => (projectId ? getCharacters(projectId) : Promise.resolve(null)),
   );
   const projectCharacters = charactersData?.characters || [];
+
+  // Fetch open continuity issue count for sidebar badge
+  const { data: continuityBadgeData, mutate: mutateContinuityBadge } = useSWR(
+    projectId ? `/projects/${projectId}/continuity/issues?status=open&limit=1` : null,
+    () => (projectId ? listContinuityIssues(projectId, { status: "open", limit: 1 }) : Promise.resolve(null)),
+    { revalidateOnFocus: false },
+  );
+  const openContinuityCount = continuityBadgeData?.counts?.open ?? 0;
 
   // Fetch active/latest Stage B tagging background job
   const { data: taggingJob, mutate: mutateTaggingJob } = useSWR<TaggingJob | null>(
@@ -545,6 +557,7 @@ export function ProjectWorkspacePage() {
               ? `${projectCharacters.filter((c) => Boolean(c.assigned_voice_id || c.assigned_voice_name)).length}/${projectCharacters.length}`
               : undefined
           }
+          continuityBadge={openContinuityCount}
           runsBadge={taggingHistory.length}
         />
 
@@ -569,6 +582,23 @@ export function ProjectWorkspacePage() {
               mutate(`/projects/${project.id}/pronunciation`);
             }}
             onOpenAdvancedPronunciation={() => setPronunciationOpen(true)}
+          />
+        ) : workspaceMode === "continuity" && project ? (
+          <WorkspaceContinuityView
+            projectId={project.id}
+            onRefreshWorkspace={() => {
+              mutateCharactersData();
+              mutateChapters();
+              mutateContinuityBadge();
+              if (activeChapterId) {
+                mutate(`/projects/${project.id}/chapters/${activeChapterId}`);
+              }
+            }}
+            onJumpToChapter={(chapterId) => {
+              setSelectedChapterId(chapterId);
+              setWorkspaceMode("script");
+              setSidebarPanelOpen(true);
+            }}
           />
         ) : workspaceMode === "runs" && project ? (
           <WorkspaceRunsView

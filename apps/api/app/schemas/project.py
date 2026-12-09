@@ -76,6 +76,7 @@ class ProjectSettingsUpdate(BaseModel):
     paralinguistic_tags_enabled: bool | None = None
     active_paralinguistic_tags: dict[str, bool] | None = None
     audio_pacing: AudioPacingConfigSchema | None = None
+    extract_continuity_facts_on_tag: bool | None = None
 
 
 class ProjectCounts(BaseModel):

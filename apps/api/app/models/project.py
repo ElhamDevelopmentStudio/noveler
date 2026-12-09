@@ -29,6 +29,7 @@ DEFAULT_PROJECT_SETTINGS: dict[str, Any] = {
         "clear_throat": True,
     },
     "audio_pacing": copy.deepcopy(DEFAULT_AUDIO_PACING),
+    "extract_continuity_facts_on_tag": False,
 }
 
 

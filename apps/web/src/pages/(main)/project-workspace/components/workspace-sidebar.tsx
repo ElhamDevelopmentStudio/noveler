@@ -2,11 +2,12 @@ import {
   RiBookOpenLine,
   RiGroupLine,
   RiSparkling2Line,
+  RiShieldCheckLine,
   RiHistoryLine,
 } from "@remixicon/react";
 import { cn } from "@/lib/utils";
 
-export type WorkspaceMode = "script" | "cast" | "prep" | "runs";
+export type WorkspaceMode = "script" | "cast" | "prep" | "continuity" | "runs";
 export type WorkspaceSidebarItem = WorkspaceMode;
 
 export interface WorkspaceSidebarProps {
@@ -14,6 +15,7 @@ export interface WorkspaceSidebarProps {
   isChaptersDrawerOpen?: boolean;
   onSelectMode: (mode: WorkspaceMode) => void;
   castBadge?: string;
+  continuityBadge?: number;
   runsBadge?: number;
   className?: string;
 }
@@ -41,6 +43,11 @@ const NAV_ITEMS: NavItemConfig[] = [
     icon: RiSparkling2Line,
   },
   {
+    id: "continuity",
+    label: "Continuity",
+    icon: RiShieldCheckLine,
+  },
+  {
     id: "runs",
     label: "Runs",
     icon: RiHistoryLine,
@@ -52,6 +59,7 @@ export function WorkspaceSidebar({
   isChaptersDrawerOpen = true,
   onSelectMode,
   castBadge,
+  continuityBadge,
   runsBadge,
   className,
 }: WorkspaceSidebarProps) {
@@ -93,6 +101,11 @@ export function WorkspaceSidebar({
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {item.id === "continuity" && continuityBadge !== undefined && continuityBadge > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-3.5 h-3.5 px-1 rounded-full bg-amber-500 text-white text-[8.5px] font-semibold flex items-center justify-center tabular-nums">
+                    {continuityBadge > 99 ? "99+" : continuityBadge}
+                  </span>
+                )}
                 {item.id === "runs" && runsBadge !== undefined && runsBadge > 0 && (
                   <span className="absolute -top-1 -right-1 min-w-3.5 h-3.5 px-1 rounded-full bg-secondary text-foreground border border-border text-[8.5px] font-semibold flex items-center justify-center tabular-nums">
                     {runsBadge > 99 ? "99+" : runsBadge}

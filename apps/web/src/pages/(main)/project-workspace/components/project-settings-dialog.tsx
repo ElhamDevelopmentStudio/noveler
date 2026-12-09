@@ -60,6 +60,7 @@ export function ProjectSettingsDialog({
 }: ProjectSettingsDialogProps) {
   const [activeTab, setActiveTab] = useState<"tags" | "pacing" | "info">("tags");
   const [enabled, setEnabled] = useState(true);
+  const [extractContinuityOnTag, setExtractContinuityOnTag] = useState(false);
   const [activeTags, setActiveTags] = useState<Record<string, boolean>>({});
   const [pacing, setPacing] = useState<Required<AudioPacingConfig>>(DEFAULT_AUDIO_PACING);
   const [saving, setSaving] = useState(false);
@@ -74,6 +75,7 @@ export function ProjectSettingsDialog({
     if (project) {
       const currentSettings = project.settings || {};
       setEnabled(currentSettings.paralinguistic_tags_enabled ?? true);
+      setExtractContinuityOnTag(currentSettings.extract_continuity_facts_on_tag ?? false);
       const initialMap: Record<string, boolean> = {};
       for (const t of ALLOWED_PARALINGUISTIC_TAGS) {
         initialMap[t.key] = currentSettings.active_paralinguistic_tags?.[t.key] ?? true;
@@ -128,6 +130,7 @@ export function ProjectSettingsDialog({
         await updateProjectSettings(project.id, {
           paralinguistic_tags_enabled: enabled,
           active_paralinguistic_tags: activeTags,
+          extract_continuity_facts_on_tag: extractContinuityOnTag,
         });
         toast.success("Project settings updated.");
       }
@@ -260,6 +263,27 @@ export function ProjectSettingsDialog({
                     type="checkbox"
                     checked={enabled}
                     onChange={(e) => setEnabled(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-10 h-6 bg-neutral-200 dark:bg-neutral-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white dark:after:bg-neutral-900 after:border-neutral-300 dark:after:border-neutral-600 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-neutral-900 dark:peer-checked:bg-neutral-100" />
+                </label>
+              </div>
+
+              {/* Continuity Fact Extraction on Tagging */}
+              <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 bg-white dark:bg-neutral-800/40 flex items-start justify-between gap-4 shadow-2xs">
+                <div className="space-y-1">
+                  <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                    Extract Continuity Facts on Stage B Tagging
+                  </h4>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
+                    Automatically populate the cross-chapter Continuity Fact Ledger (relationships, gender cues, aliases) whenever Stage B tagging finishes a chapter batch.
+                  </p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={extractContinuityOnTag}
+                    onChange={(e) => setExtractContinuityOnTag(e.target.checked)}
                     className="sr-only peer"
                   />
                   <div className="w-10 h-6 bg-neutral-200 dark:bg-neutral-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white dark:after:bg-neutral-900 after:border-neutral-300 dark:after:border-neutral-600 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-neutral-900 dark:peer-checked:bg-neutral-100" />

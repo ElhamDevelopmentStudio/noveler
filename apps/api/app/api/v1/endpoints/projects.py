@@ -197,6 +197,8 @@ async def update_project_settings(
         pacing_updates = payload.audio_pacing.model_dump(exclude_none=True)
         existing_pacing.update(pacing_updates)
         current_settings["audio_pacing"] = normalize_audio_pacing(existing_pacing)
+    if payload.extract_continuity_facts_on_tag is not None:
+        current_settings["extract_continuity_facts_on_tag"] = payload.extract_continuity_facts_on_tag
     project.settings = current_settings
     await db.commit()
     await db.refresh(project)
