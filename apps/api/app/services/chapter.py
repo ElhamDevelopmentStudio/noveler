@@ -3114,6 +3114,7 @@ class ChapterService:
         # 1-2. Probe unified Kaggle + Colab compute pool in strict priority order:
         #      Kaggle 1 -> Kaggle 2 -> ... -> Colab 1 -> Colab 2 -> ...
         from app.services.compute_pool import (
+            MAX_CHAPTERS_PER_KAGGLE_LANE,
             MAX_COLAB_LANES_PER_ACCOUNT,
             ActiveLaneTrack,
             BatchCoordinatorState,
@@ -3162,10 +3163,11 @@ class ChapterService:
         from app.services.character import CharacterService
         await CharacterService.sync_characters_from_segments(project_id, db)
 
-        # 4. Interleave chapters round-robin across ALL unified lanes with strict max 10 chapters/lane
+        # 4. Interleave chapters round-robin across ALL unified lanes (30/lane on dual-GPU Kaggle T4 x2, 10/lane on Colab T4)
         assignments, overflow_chapters = distribute_chapters_round_robin(
             target_chapters,
             unified_lanes,
+            max_chapters_per_kaggle_lane=MAX_CHAPTERS_PER_KAGGLE_LANE,
         )
 
         user_obj: UserModel | None = None

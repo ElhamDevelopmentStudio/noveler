@@ -364,7 +364,7 @@ async def test_kaggle_queue_5min_watchdog_cancels_and_repushes():
                 lane=lanes[0],
                 chapter_ids=[ch1.id],
                 kernel_ref=f"{k1.username}/noveler-session-{old_job_id[:8]}",
-                dispatched_at=datetime.now(UTC) - timedelta(minutes=6),
+                dispatched_at=datetime.now(UTC) - timedelta(minutes=21),
                 repush_count=0,
             )
         },

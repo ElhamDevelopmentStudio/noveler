@@ -26,7 +26,8 @@ logger = setup_logger("novelova.compute_pool")
 MAX_LANES_PER_ACCOUNT = 2
 MAX_COLAB_LANES_PER_ACCOUNT = 1
 MAX_CHAPTERS_PER_LANE = 10
-KAGGLE_QUEUE_TIMEOUT_SECONDS = 300.0  # 5 minutes
+MAX_CHAPTERS_PER_KAGGLE_LANE = 30
+KAGGLE_QUEUE_TIMEOUT_SECONDS = 1200.0  # 20 minutes (avoids resetting FIFO queue position on 10-15m T4 x2 waits)
 MAX_KAGGLE_QUEUE_REPUSHES = 2
 
 _QUOTA_ERROR_KEYWORDS = (
@@ -183,26 +184,38 @@ def distribute_chapters_round_robin(
     chapters: list[Any],
     lanes: list[ComputeLaneSlot],
     max_chapters_per_lane: int = MAX_CHAPTERS_PER_LANE,
+    max_chapters_per_kaggle_lane: int | None = None,
 ) -> tuple[list[LaneAssignment], list[Any]]:
     """
     Interleave chapters across ALL available lanes in unified round-robin order
-    with a strict maximum of `max_chapters_per_lane` (10) chapters per lane.
-
-    Returns `(assignments, overflow_chapters)` where every assignment has
-    `1 <= len(assignment.chapters) <= max_chapters_per_lane`.
+    with per-provider chapter caps (`max_chapters_per_kaggle_lane` for dual-GPU T4 x2
+    Kaggle lanes, `max_chapters_per_lane` for single-GPU Colab lanes).
     """
     if not chapters or not lanes:
         return [], list(chapters)
 
     num_lanes = min(len(lanes), len(chapters))
     active_lanes = lanes[:num_lanes]
-    wave_capacity = num_lanes * max_chapters_per_lane
-    wave_chapters = chapters[:wave_capacity]
-    overflow_chapters = chapters[wave_capacity:]
-
+    k_cap = max_chapters_per_kaggle_lane if max_chapters_per_kaggle_lane is not None else max_chapters_per_lane
+    lane_caps = [
+        k_cap if l.provider == "kaggle" else max_chapters_per_lane
+        for l in active_lanes
+    ]
     buckets: list[list[Any]] = [[] for _ in range(num_lanes)]
-    for idx, ch in enumerate(wave_chapters):
-        buckets[idx % num_lanes].append(ch)
+    overflow_chapters: list[Any] = []
+    cursor = 0
+
+    for ch in chapters:
+        placed = False
+        for _ in range(num_lanes):
+            slot = cursor % num_lanes
+            cursor += 1
+            if len(buckets[slot]) < lane_caps[slot]:
+                buckets[slot].append(ch)
+                placed = True
+                break
+        if not placed:
+            overflow_chapters.append(ch)
 
     assignments = [
         LaneAssignment(lane=active_lanes[i], chapters=buckets[i])
@@ -673,11 +686,17 @@ async def run_batch_coordinator(
                             track.last_completed_count = completed_in_lane
                             track.last_progress_at = now
 
-                        # Universal 18-minute stall/preemption watchdog for BOTH Colab & Kaggle lanes:
-                        # if a VM is preempted by Google Colab or hangs silently on Kaggle with no new
-                        # chapter completed for 18 minutes, clean it up and requeue unfinished chapters.
+                        # Universal stall/preemption watchdog for BOTH Colab & Kaggle lanes:
+                        # - Colab & active Kaggle lanes: 18 min (1080s) without a completed chapter -> recycle.
+                        # - Kaggle lanes still at 0 completed chapters: 25 min (1500s) so the 20-min queue
+                        #   watchdog gets first shot at real queue detection.
                         stall_elapsed_s = (now - track.last_progress_at).total_seconds()
-                        if not state.allow_dev_offline and stall_elapsed_s >= 1080.0:
+                        stall_limit_s = (
+                            1500.0
+                            if (track.lane.provider == "kaggle" and completed_in_lane == 0)
+                            else 1080.0
+                        )
+                        if not state.allow_dev_offline and stall_elapsed_s >= stall_limit_s:
                             unfinished_ids = [r[0] for r in ch_rows if r[1] != "complete"]
                             logger.warning(
                                 "Stall/preemption watchdog: %s lane '%s' (job %s) had no chapter progress for %.0fs (%d/%d done) — recycling lane and requeuing %d unfinished chapter(s).",
@@ -890,8 +909,13 @@ async def run_batch_coordinator(
                         # Wait for currently running lanes to finish or free a slot
                         break
 
-                    batch_ids = state.overflow_chapter_ids[:MAX_CHAPTERS_PER_LANE]
-                    state.overflow_chapter_ids = state.overflow_chapter_ids[MAX_CHAPTERS_PER_LANE:]
+                    lane_cap = (
+                        MAX_CHAPTERS_PER_KAGGLE_LANE
+                        if next_lane.provider == "kaggle"
+                        else MAX_CHAPTERS_PER_LANE
+                    )
+                    batch_ids = state.overflow_chapter_ids[:lane_cap]
+                    state.overflow_chapter_ids = state.overflow_chapter_ids[lane_cap:]
 
                     project = await db.get(ProjectModel, state.project_id)
                     user_obj = (

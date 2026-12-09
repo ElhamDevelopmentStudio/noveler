@@ -397,6 +397,57 @@ if R2_ENDPOINT and R2_ACCESS_KEY and R2_SECRET_KEY:
     except Exception as exc:
         print("Warning: Failed to connect to R2:", exc)
 
+# 2.5 Dual-GPU T4 x2 Auto-Sharding (runs cuda:0 and cuda:1 in parallel inside 1 Kaggle session!)
+_GPU_SHARD_IDX = int(os.environ.get("NOVELOVA_GPU_SHARD_IDX", "-1"))
+_GPU_SHARD_TOTAL = int(os.environ.get("NOVELOVA_GPU_SHARD_TOTAL", "1"))
+if (
+    _GPU_SHARD_IDX == -1
+    and "{tts_model}" in ("qwen3-tts", "cosyvoice-3", "indextts-2.5", "chatterbox-turbo")
+    and "__file__" in globals()
+    and os.path.isfile(os.path.abspath(__file__))
+):
+    try:
+        import torch as _t_gpu_chk
+        _avail_gpus = _t_gpu_chk.cuda.device_count() if _t_gpu_chk.cuda.is_available() else 0
+    except Exception:
+        _avail_gpus = 0
+    if _avail_gpus >= 2 and s3 and R2_BUCKET:
+        _shard_chapters_n = 0
+        try:
+            _m_peek = s3.get_object(Bucket=R2_BUCKET, Key="jobs/{job_id}/manifest.json")
+            _shard_chapters_n = len(json.loads(_m_peek["Body"].read().decode("utf-8")).get("chapters") or [])
+        except Exception:
+            _shard_chapters_n = 0
+        if _shard_chapters_n >= 2:
+            _n_shards = min(2, _avail_gpus, _shard_chapters_n)
+            print(f"Dual-GPU T4 x2 detected ({{_avail_gpus}} GPUs, {{_shard_chapters_n}} chapters) -> pre-installing deps once & launching {{_n_shards}} parallel GPU workers!")
+            if "{tts_model}" == "qwen3-tts":
+                os.environ["USE_TF"] = "0"
+                os.environ["USE_FLAX"] = "0"
+                os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
+                subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "-q", "-U", "faster-qwen3-tts", "qwen-tts", "soundfile", "openai-whisper", "inflect"],
+                    check=False,
+                )
+                try:
+                    from huggingface_hub import snapshot_download as _q3_snap
+                    _q3_snap("Qwen/Qwen3-TTS-12Hz-1.7B-Base")
+                except Exception as _snap_err:
+                    print("HF pre-download notice (non-fatal):", _snap_err)
+            _self_script = os.path.abspath(__file__)
+            _child_procs = []
+            for _s_idx in range(_n_shards):
+                _c_env = os.environ.copy()
+                _c_env["CUDA_VISIBLE_DEVICES"] = str(_s_idx)
+                _c_env["NOVELOVA_GPU_SHARD_IDX"] = str(_s_idx)
+                _c_env["NOVELOVA_GPU_SHARD_TOTAL"] = str(_n_shards)
+                _c_env["NOVELOVA_SKIP_PIP"] = "1"
+                print(f"[Dual-GPU Launcher] Spawning worker shard {{_s_idx}}/{{_n_shards}} on physical GPU {{_s_idx}}...")
+                _child_procs.append(subprocess.Popen([sys.executable, "-u", _self_script], env=_c_env))
+            _rc_list = [p.wait() for p in _child_procs]
+            print(f"[Dual-GPU Launcher] All {{_n_shards}} GPU workers finished with exit codes: {{_rc_list}}")
+            sys.exit(0 if any(rc == 0 for rc in _rc_list) else 1)
+
 # 3. Model Engine Warmup ({tts_model})
 print("Loading model weights into GPU VRAM: {tts_model}...")
 kokoro_model = None
@@ -744,10 +795,11 @@ if "{tts_model}" == "qwen3-tts":
     os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
     os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
     try:
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-q", "-U", "faster-qwen3-tts", "qwen-tts", "soundfile", "openai-whisper", "inflect"],
-            check=False,
-        )
+        if os.environ.get("NOVELOVA_SKIP_PIP") != "1":
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "-q", "-U", "faster-qwen3-tts", "qwen-tts", "soundfile", "openai-whisper", "inflect"],
+                check=False,
+            )
         import gc
         import torch
         qwen3_dtype = torch.float16
@@ -902,6 +954,8 @@ def _download_with_timeout(url, dest_path, timeout=30):
 
 local_voice_files = {{}}
 _WORKER_WORK_DIR = "/kaggle/working" if os.path.exists("/kaggle/working") else "/content/novelova_worker"
+if _GPU_SHARD_IDX >= 0:
+    _WORKER_WORK_DIR = os.path.join(_WORKER_WORK_DIR, f"shard_{{_GPU_SHARD_IDX}}")
 _VOICES_DIR = os.path.join(_WORKER_WORK_DIR, "voices")
 os.makedirs(_VOICES_DIR, exist_ok=True)
 custom_voices_manifest = manifest.get("custom_voices", {{}})
@@ -1831,8 +1885,11 @@ def _async_upload_segment(t_key, w_bytes, r_key, r_bytes, cache_key=None):
         except Exception as exc:
             print("Async receipt upload notice:", exc)
 
-# 6. Process Chapters Sequentially
+# 6. Process Chapters Sequentially (or sharded across physical GPUs in Dual-GPU T4 x2 mode)
 chapters = manifest.get("chapters", [])
+if _GPU_SHARD_IDX >= 0 and _GPU_SHARD_TOTAL > 1:
+    chapters = [c for _ci, c in enumerate(chapters) if (_ci % _GPU_SHARD_TOTAL) == _GPU_SHARD_IDX]
+    print(f"[GPU Shard {{_GPU_SHARD_IDX}}/{{_GPU_SHARD_TOTAL}}] Processing {{len(chapters)}} assigned chapter(s) on dedicated GPU!")
 for ch in chapters:
     if _is_job_cancelled():
         print("Shutdown signal detected in R2 before chapter start. Exiting GPU session immediately.")
