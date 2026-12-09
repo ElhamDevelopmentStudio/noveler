@@ -76,16 +76,17 @@ def test_unified_round_robin_10_chapters_across_8_lanes():
 
 
 def test_unified_round_robin_100_chapters_strict_max_10_per_lane():
-    """Verify 100 chapters interleave (1, 9, 17, ...) and strictly cap at 10 chapters per lane."""
+    """Verify 100 chapters interleave (1, 9, 17, ...) and respect explicit max_chapters_per_lane=10."""
     lanes = build_unified_lanes([_fake_kaggle(1), _fake_kaggle(2)], [_fake_colab(1), _fake_colab(2)])
     chapters = [SimpleNamespace(id=f"ch-{i}", chapter_number=i) for i in range(1, 101)]
 
-    assignments, overflow = distribute_chapters_round_robin(chapters, lanes)
+    assert MAX_CHAPTERS_PER_LANE == 30
+    assignments, overflow = distribute_chapters_round_robin(chapters, lanes, max_chapters_per_lane=10)
 
     assert len(assignments) == 8
     # Strict cap: NO lane ever receives more than 10 chapters
     for a in assignments:
-        assert len(a.chapters) == MAX_CHAPTERS_PER_LANE == 10
+        assert len(a.chapters) == 10
 
     # Interleaved check: Lane 0 gets 1, 9, 17, 25, 33, 41, 49, 57, 65, 73
     assert [c.chapter_number for c in assignments[0].chapters] == [1, 9, 17, 25, 33, 41, 49, 57, 65, 73]
@@ -304,8 +305,11 @@ async def test_mid_job_failover_priority_and_complete_exhaustion():
 
 
 @pytest.mark.asyncio
-async def test_kaggle_queue_5min_watchdog_cancels_and_repushes():
-    """Verify a Kaggle lane stuck in 'queued' > 5 minutes is cancelled and re-pushed with a fresh job_id."""
+async def test_kaggle_queue_preserves_fifo_and_recycles_on_terminal_status():
+    """
+    Verify a Kaggle lane in 'queued' is NEVER deleted/re-pushed (avoiding zombie Active Events),
+    and immediately recycles & fails over once Kaggle reports a terminal status like 'cancelled'.
+    """
     from datetime import UTC, datetime, timedelta
 
     factory = db_session.get_session_factory()
@@ -343,7 +347,7 @@ async def test_kaggle_queue_5min_watchdog_cancels_and_repushes():
                 id=str(uuid.uuid4()),
                 chapter_id=ch1.id,
                 order_index=0,
-                text="Stuck in Kaggle queue.",
+                text="Waiting in Kaggle queue.",
                 audio_status="queued",
             )
         )
@@ -364,18 +368,26 @@ async def test_kaggle_queue_5min_watchdog_cancels_and_repushes():
                 lane=lanes[0],
                 chapter_ids=[ch1.id],
                 kernel_ref=f"{k1.username}/noveler-session-{old_job_id[:8]}",
-                dispatched_at=datetime.now(UTC) - timedelta(minutes=21),
+                dispatched_at=datetime.now(UTC) - timedelta(minutes=25),
+                last_progress_at=datetime.now(UTC) - timedelta(minutes=25),
                 repush_count=0,
             )
         },
     )
 
-    repushed_calls: list[dict] = []
+    # First poll returns "queued" (must NOT cancel or re-push); second poll returns "cancelled" (must failover)
+    status_calls = 0
+
+    async def fake_status(acc, ref):
+        nonlocal status_calls
+        status_calls += 1
+        return "queued" if status_calls == 1 else "cancelled"
+
+    dispatched_calls: list[dict] = []
 
     async def fake_dispatch(**kwargs):
         new_jid = kwargs["job_id"]
-        repushed_calls.append({"job_id": new_jid, "lane": kwargs["lane"].label})
-        # Mark chapter complete immediately after re-push so coordinator exits cleanly
+        dispatched_calls.append({"job_id": new_jid, "lane": kwargs["lane"].label})
         async with factory() as db2:
             c = await db2.get(ChapterModel, ch1.id)
             c.audio_job_status = "complete"
@@ -387,20 +399,26 @@ async def test_kaggle_queue_5min_watchdog_cancels_and_repushes():
             "kernel_ref": f"{k1.username}/noveler-session-{new_jid[:8]}",
         }
 
+    async def fake_probe(user_id, db, allow_dev_offline=False, exclude_keys=None):
+        acc = await db.get(KaggleAccountModel, k1.id)
+        return [acc], [], [], 1
+
     cancel_mock = AsyncMock(return_value=True)
     with (
-        patch("app.services.compute_pool.check_kaggle_kernel_status", AsyncMock(return_value="queued")),
+        patch("app.services.compute_pool.check_kaggle_kernel_status", side_effect=fake_status),
         patch("app.services.kaggle_worker.KaggleWorkerService.cancel_job", cancel_mock),
+        patch("app.services.compute_pool.probe_available_compute_accounts", side_effect=fake_probe),
         patch("app.services.compute_pool.dispatch_single_lane", side_effect=fake_dispatch),
     ):
-        await run_batch_coordinator(state, poll_interval=0.01)
+        await run_batch_coordinator(state, poll_interval=0.01, queue_timeout_seconds=0.01)
 
-    # Old job was cancelled and re-pushed once with a brand new job_id
-    cancel_mock.assert_awaited_once_with(old_job_id)
-    assert len(repushed_calls) == 1
-    assert repushed_calls[0]["job_id"] != old_job_id
+    # Must NEVER have called cancel_job while queued; recycled cleanly once Kaggle returned 'cancelled'
+    cancel_mock.assert_not_awaited()
+    assert status_calls == 2
+    assert len(dispatched_calls) == 1
+    assert dispatched_calls[0]["job_id"] != old_job_id
 
     async with factory() as db:
         db_ch = await db.get(ChapterModel, ch1.id)
-        assert db_ch.audio_job_id == repushed_calls[0]["job_id"]
+        assert db_ch.audio_job_id == dispatched_calls[0]["job_id"]
         assert db_ch.audio_job_status == "complete"
