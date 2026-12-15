@@ -48,12 +48,17 @@ async def stream_jobs_events(
             if await request.is_disconnected():
                 break
 
-            async with factory() as session:
-                snapshot = await BackgroundJobService.list_unified_jobs(
-                    user=user_snapshot,
-                    db=session,
-                    limit=limit,
-                )
+            try:
+                async with factory() as session:
+                    snapshot = await BackgroundJobService.list_unified_jobs(
+                        user=user_snapshot,
+                        db=session,
+                        limit=limit,
+                    )
+            except Exception:
+                yield ": keepalive\n\n"
+                await asyncio.sleep(5.0)
+                continue
 
             serialized = json.dumps(snapshot, separators=(",", ":"), default=str)
             if serialized != last_serialized:

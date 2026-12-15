@@ -991,11 +991,11 @@ class BackgroundJobService:
             )
             for j in pkg_rows:
                 ptitle = project_titles.get(j.project_id)
-                pct = (
-                    (j.completed_chapters / j.total_chapters * 100.0)
-                    if j.total_chapters
-                    else (100.0 if _normalize_status(j.status) == "completed" else 0.0)
+                norm = _normalize_status(j.status)
+                pct = float(
+                    getattr(j, "progress_percentage", 0) or (100.0 if norm == "completed" else 0.0)
                 )
+                completed_at = getattr(j, "completed_at", None)
                 items.append(
                     {
                         "id": j.id,
@@ -1004,12 +1004,12 @@ class BackgroundJobService:
                         "title": f"Packaging ({j.format.upper()}): {ptitle}"
                         if ptitle
                         else "Audio packaging",
-                        "status": _normalize_status(j.status),
+                        "status": norm,
                         "progress_percent": round(pct, 1),
-                        "current_step": j.current_step,
+                        "current_step": getattr(j, "current_step", None),
                         "project_id": j.project_id,
                         "project_title": ptitle,
-                        "error_message": j.error_message,
+                        "error_message": getattr(j, "error_message", None),
                         "download_url": None,
                         "artifact_filename": None,
                         "can_retry": False,
@@ -1023,7 +1023,7 @@ class BackgroundJobService:
                         },
                         "created_at": j.created_at.isoformat() if j.created_at else None,
                         "updated_at": j.updated_at.isoformat() if j.updated_at else None,
-                        "completed_at": j.completed_at.isoformat() if j.completed_at else None,
+                        "completed_at": completed_at.isoformat() if completed_at else None,
                     }
                 )
 
@@ -1049,11 +1049,12 @@ class BackgroundJobService:
                         "job_type": "continuity_audit",
                         "title": f"Continuity audit: {ptitle}" if ptitle else "Continuity audit",
                         "status": _normalize_status(j.status),
-                        "progress_percent": float(j.progress_percent or 0.0),
-                        "current_step": j.current_step,
+                        "progress_percent": float(getattr(j, "progress_percent", 0.0) or 0.0),
+                        "current_step": getattr(j, "stage_label", None)
+                        or getattr(j, "stage", None),
                         "project_id": j.project_id,
                         "project_title": ptitle,
-                        "error_message": j.error_message,
+                        "error_message": getattr(j, "error_message", None),
                         "download_url": None,
                         "artifact_filename": None,
                         "can_retry": False,
@@ -1061,7 +1062,7 @@ class BackgroundJobService:
                         "can_dismiss": False,
                         "retry_count": 0,
                         "max_retries": 0,
-                        "result": {"issues_found": j.issues_found},
+                        "result": {"issues_found": getattr(j, "issues_found", 0)},
                         "created_at": j.created_at.isoformat() if j.created_at else None,
                         "updated_at": j.updated_at.isoformat() if j.updated_at else None,
                         "completed_at": j.completed_at.isoformat() if j.completed_at else None,
@@ -1090,7 +1091,8 @@ class BackgroundJobService:
                     ptitle = project_titles.get(j.project_id)
                     norm = _normalize_status(j.status)
                     pct = float(
-                        getattr(j, "progress_percent", 0.0)
+                        getattr(j, "progress_percentage", None)
+                        or getattr(j, "progress_percent", None)
                         or (100.0 if norm == "completed" else 0.0)
                     )
                     items.append(

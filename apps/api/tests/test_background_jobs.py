@@ -118,3 +118,55 @@ def test_fcm_token_registration_and_status(client: TestClient, monkeypatch):
     )
     assert unreg.status_code == 200
     assert unreg.json()["data"]["removed"] is True
+
+
+def test_unified_jobs_feed_handles_continuity_and_packaging_models(client: TestClient):
+    import sqlite3
+    import uuid
+    from datetime import UTC, datetime
+
+    from tests.conftest import TEST_DB_PATH
+
+    headers = _auth_headers(client)
+    proj = client.post(
+        f"{settings.API_V1_STR}/projects",
+        headers=headers,
+        json={"title": "Unified Feed Regression Novel"},
+    )
+    assert proj.status_code == 201
+    project_id = proj.json()["data"]["id"]
+
+    me = client.get(f"{settings.API_V1_STR}/auth/me", headers=headers).json()["data"]
+    user_id = me["id"]
+    now = datetime.now(UTC).isoformat()
+
+    cont_id = str(uuid.uuid4())
+    pkg_id = str(uuid.uuid4())
+    with sqlite3.connect(TEST_DB_PATH) as conn:
+        conn.execute(
+            "INSERT INTO continuity_audit_runs "
+            "(id, project_id, user_id, mode, status, progress_percent, stage, stage_label, "
+            "chapters_scanned, segments_scanned, issues_found, errors_count, warnings_count, "
+            "info_count, created_at, updated_at) "
+            "VALUES (?, ?, ?, 'deterministic', 'completed', 100, 'done', 'Audit finished', "
+            "10, 100, 2, 1, 1, 0, ?, ?)",
+            (cont_id, project_id, user_id, now, now),
+        )
+        conn.execute(
+            "INSERT INTO packaging_jobs "
+            "(id, project_id, user_id, status, format, mode, split_strategy, aac_bitrate, "
+            "total_volumes, completed_volumes, progress_percentage, current_step, created_at, updated_at) "
+            "VALUES (?, ?, ?, 'completed', 'm4b', 'all_synthesized', 'single', '96k', "
+            "1, 1, 100, 'Packaged 1 volume', ?, ?)",
+            (pkg_id, project_id, user_id, now, now),
+        )
+        conn.commit()
+
+    feed = client.get(f"{settings.API_V1_STR}/jobs?limit=50", headers=headers)
+    assert feed.status_code == 200
+    items = feed.json()["data"]["items"]
+    by_id = {it["id"]: it for it in items}
+    assert cont_id in by_id
+    assert by_id[cont_id]["current_step"] == "Audit finished"
+    assert pkg_id in by_id
+    assert by_id[pkg_id]["progress_percent"] == 100.0
