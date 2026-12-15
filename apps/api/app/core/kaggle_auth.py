@@ -33,7 +33,10 @@ def kaggle_authenticated_api(username: str, raw_key: str) -> Iterator[object]:
                 os.environ.pop("KAGGLE_API_TOKEN", None)
 
             api = KaggleApi()
-            api.authenticate()
+            try:
+                api.authenticate()
+            except SystemExit as exc:
+                raise RuntimeError("Kaggle API authentication failed") from exc
             yield api
         finally:
             if prev_username is None:

@@ -1680,6 +1680,7 @@ class ChapterService:
             chapter.title = payload.title.strip()
 
         await db.commit()
+        db.expire(chapter, ["segments"])
         return await ChapterService._get_chapter_detail_response(chapter.id, project_id, db)
 
     @staticmethod
@@ -1786,6 +1787,7 @@ class ChapterService:
         chapter.estimated_duration_seconds = max(60, int((total_words / WORDS_PER_MINUTE) * 60))
 
         await db.commit()
+        db.expire(chapter, ["segments"])
         return await ChapterService._get_chapter_detail_response(chapter.id, project_id, db)
 
     @staticmethod
@@ -2431,6 +2433,7 @@ class ChapterService:
             s.duration_ms = None
 
         await db.commit()
+        db.expire(chapter, ["segments"])
         return await ChapterService._get_chapter_detail_response(chapter.id, project_id, db)
 
     @staticmethod
