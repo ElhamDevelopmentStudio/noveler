@@ -113,13 +113,17 @@ async def retry_job(
 @router.post("/{job_id}/cancel", response_model=ApiResponse[dict[str, Any]])
 async def cancel_job(
     job_id: str,
+    source: str | None = Query(
+        default=None,
+        description="Optional job source (background, voice_design, sfx_design, sfx_cue, parse, tagging, packaging, continuity)",
+    ),
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Cancel a queued or running background job."""
-    job = await BackgroundJobService.cancel_job(job_id, current_user, db)
+    """Cancel a queued or running job across any subsystem."""
+    data = await BackgroundJobService.cancel_job(job_id, current_user, db, source=source)
     return ApiResponse(
-        data=BackgroundJobService.serialize_background_job(job),
+        data=data,
         message="Job cancelled",
     )
 

@@ -61,8 +61,14 @@ export async function retryBackgroundJob(jobId: string): Promise<UnifiedJobItem>
   return response.data.data;
 }
 
-export async function cancelBackgroundJob(jobId: string): Promise<UnifiedJobItem> {
-  const response = await apiClient.post<ApiResponse<UnifiedJobItem>>(`/jobs/${jobId}/cancel`);
+export async function cancelBackgroundJob(
+  jobId: string,
+  source?: string,
+): Promise<UnifiedJobItem> {
+  const qs = source ? `?source=${encodeURIComponent(source)}` : "";
+  const response = await apiClient.post<ApiResponse<UnifiedJobItem>>(
+    `/jobs/${jobId}/cancel${qs}`,
+  );
   return response.data.data;
 }
 

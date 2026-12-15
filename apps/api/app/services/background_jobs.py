@@ -736,22 +736,92 @@ class BackgroundJobService:
         job_id: str,
         user: UserModel,
         db: AsyncSession,
-    ) -> BackgroundJobModel:
-        job = await db.get(BackgroundJobModel, job_id)
-        if not job or (user.role != "admin" and job.user_id != user.id):
-            raise NotFoundError(f"Job '{job_id}' not found")
-        if job.status in ("completed", "failed", "cancelled"):
-            return job
-        task = ACTIVE_BACKGROUND_TASKS.get(job_id)
-        if task and not task.done():
-            task.cancel()
-        job.status = "cancelled"
-        job.current_step = "Cancelled by user"
-        job.completed_at = utc_now()
-        job.updated_at = utc_now()
-        await db.commit()
-        await db.refresh(job)
-        return job
+        *,
+        source: str | None = None,
+    ) -> dict[str, Any]:
+        """Cancel an active job from BackgroundJobModel or any specialized job table."""
+        is_admin = user.role == "admin"
+
+        # 1. BackgroundJobModel (default or source == "background")
+        if source in (None, "", "background"):
+            job = await db.get(BackgroundJobModel, job_id)
+            if job and (is_admin or job.user_id == user.id):
+                if job.status not in ("completed", "failed", "cancelled"):
+                    task = ACTIVE_BACKGROUND_TASKS.get(job_id)
+                    if task and not task.done():
+                        task.cancel()
+                    job.status = "cancelled"
+                    job.current_step = "Cancelled by user"
+                    job.completed_at = utc_now()
+                    job.updated_at = utc_now()
+                    await db.commit()
+                    await db.refresh(job)
+                return cls.serialize_background_job(job)
+
+        # 2. Specialized job tables (parse, tagging, packaging, continuity, voice_design, sfx_design, sfx_cue)
+        specialized_map: list[tuple[str, Any]] = [
+            ("voice_design", VoiceDesignJobModel),
+            ("sfx_design", SfxDesignJobModel),
+            ("sfx_cue", SfxCueJobModel),
+            ("parse", ParseJobModel),
+            ("tagging", TaggingJobModel),
+            ("packaging", PackagingJobModel),
+            ("continuity", ContinuityAuditRunModel),
+        ]
+        if source and source != "background":
+            specialized_map = [pair for pair in specialized_map if pair[0] == source]
+
+        for src_name, model in specialized_map:
+            row = await db.get(model, job_id)
+            if not row:
+                continue
+            # Ownership check via user_id or project ownership
+            if not is_admin:
+                row_user_id = getattr(row, "user_id", None)
+                if row_user_id and row_user_id != user.id:
+                    continue
+                if not row_user_id and getattr(row, "project_id", None):
+                    proj = await db.get(ProjectModel, row.project_id)
+                    if proj and proj.user_id != user.id:
+                        continue
+
+            if _normalize_status(row.status) not in ("completed", "failed", "cancelled"):
+                row.status = "cancelled"
+                if hasattr(row, "current_step"):
+                    row.current_step = "Cancelled by user"
+                if hasattr(row, "stage"):
+                    row.stage = "cancelled"
+                if hasattr(row, "stage_label"):
+                    row.stage_label = "Cancelled by user"
+                if hasattr(row, "completed_at"):
+                    row.completed_at = utc_now()
+                if hasattr(row, "updated_at"):
+                    row.updated_at = utc_now()
+
+                # Cancel in-process parse/format task if applicable
+                if src_name == "parse" and getattr(row, "project_id", None):
+                    try:
+                        from app.services.parse_job import ACTIVE_PARSE_TASKS
+
+                        key = (
+                            f"{row.project_id}_format"
+                            if getattr(row, "job_type", "") == "format"
+                            else row.project_id
+                        )
+                        t = ACTIVE_PARSE_TASKS.get(key)
+                        if t and not t.done():
+                            t.cancel()
+                    except Exception:
+                        pass
+
+                await db.commit()
+            return {
+                "id": row.id,
+                "source": src_name,
+                "status": "cancelled",
+            }
+
+        raise NotFoundError(f"Job '{job_id}' not found")
 
     @classmethod
     async def delete_job(
@@ -918,7 +988,7 @@ class BackgroundJobService:
                         "download_url": None,
                         "artifact_filename": None,
                         "can_retry": False,
-                        "can_cancel": False,
+                        "can_cancel": _normalize_status(j.status) in ("queued", "running"),
                         "can_dismiss": False,
                         "retry_count": 0,
                         "max_retries": 0,
@@ -962,7 +1032,7 @@ class BackgroundJobService:
                         "download_url": None,
                         "artifact_filename": None,
                         "can_retry": False,
-                        "can_cancel": False,
+                        "can_cancel": _normalize_status(j.status) in ("queued", "running"),
                         "can_dismiss": False,
                         "retry_count": 0,
                         "max_retries": 0,
@@ -1013,7 +1083,7 @@ class BackgroundJobService:
                         "download_url": None,
                         "artifact_filename": None,
                         "can_retry": False,
-                        "can_cancel": False,
+                        "can_cancel": norm in ("queued", "running"),
                         "can_dismiss": False,
                         "retry_count": 0,
                         "max_retries": 0,
@@ -1058,7 +1128,7 @@ class BackgroundJobService:
                         "download_url": None,
                         "artifact_filename": None,
                         "can_retry": False,
-                        "can_cancel": False,
+                        "can_cancel": _normalize_status(j.status) in ("queued", "running"),
                         "can_dismiss": False,
                         "retry_count": 0,
                         "max_retries": 0,
@@ -1110,7 +1180,7 @@ class BackgroundJobService:
                             "download_url": None,
                             "artifact_filename": None,
                             "can_retry": False,
-                            "can_cancel": False,
+                            "can_cancel": norm in ("queued", "running"),
                             "can_dismiss": False,
                             "retry_count": 0,
                             "max_retries": 0,

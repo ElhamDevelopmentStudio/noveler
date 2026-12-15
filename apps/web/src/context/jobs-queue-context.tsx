@@ -39,7 +39,7 @@ interface JobsQueueContextValue {
   refreshJobs: () => Promise<void>;
   openAndRefresh: () => Promise<void>;
   retryJob: (jobId: string) => Promise<void>;
-  cancelJob: (jobId: string) => Promise<void>;
+  cancelJob: (jobId: string, source?: string) => Promise<void>;
   dismissJob: (jobId: string) => Promise<void>;
   clearFinished: () => Promise<void>;
   downloadArtifact: (job: UnifiedJobItem) => Promise<void>;
@@ -174,9 +174,9 @@ export function JobsQueueProvider({ children }: { children: ReactNode }) {
   retryJobRef.current = retryJob;
 
   const cancelJob = useCallback(
-    async (jobId: string) => {
+    async (jobId: string, source?: string) => {
       try {
-        await cancelBackgroundJob(jobId);
+        await cancelBackgroundJob(jobId, source);
         toast.info("Job cancelled");
         await refreshJobs();
       } catch (err) {
