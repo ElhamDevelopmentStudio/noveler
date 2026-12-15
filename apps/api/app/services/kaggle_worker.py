@@ -1722,6 +1722,14 @@ _NATIVE_REACTIONS_W = {{
     "chatterbox-turbo": {{"laugh","chuckle","sigh","gasp","cough","clear throat"}},
     "cosyvoice-3": {{"laughter","breath"}},
 }}
+_KNOWN_DELIVERY_CUES_W = {{
+    "whisper","whispering","sigh","sighing","laugh","laughing","laughter",
+    "chuckle","chuckling","giggle","gasp","gasping","cough","coughing",
+    "clear throat","sob","sobbing","cry","crying","yawn","yawning",
+    "groan","groaning","pant","panting","snort","shiver","tremble",
+    "shout","shouting","murmur","mutter","breath","sniff","shush",
+    "scoff","grunt","hum","scream","cackle","snicker","mumble",
+}}
 
 def _apply_prosody_hints_worker(raw_text, emotion_profile):
     if not raw_text or not isinstance(emotion_profile, dict):
@@ -1758,10 +1766,15 @@ def _normalize_engine_tags_worker(raw_text, engine_id):
         low = inner.lower()
         if _SSML_PRESERVE_RE_W.match(inner) or low in native:
             return m.group(0)
-        if len(inner.split()) <= 3:
+        # Only strip KNOWN vocal/delivery reaction cues (e.g. [sigh], [laugh]).
+        # Never delete LitRPG/novel bracketed terms like [Shadow Dance] or [Fated] —
+        # unwrap their brackets so TTS speaks the words cleanly instead of leaving empty
+        # quotes "" that trigger "WOOM/VHOOM" hallucinations.
+        if low in _KNOWN_DELIVERY_CUES_W:
             return " "
-        return m.group(0)
+        return inner
     out = _REACTION_TAG_RE_W.sub(_sub, raw_text)
+    out = re.sub(r'""|\'\'|“”|‘’', " ", out)
     out = re.sub(r"\\s{{2,}}", " ", out).strip()
     return re.sub(r"\\s+([,.;:!?])", r"\\1", out)
 
@@ -2434,9 +2447,13 @@ for ch in chapters:
                             if _sp_kind == "pause":
                                 _q3_work_items.append(("pause", "", int(_sp_val), False))
                             else:
-                                _sp_san = _sanitize_indextts_text(_sp_txt).replace("[", "").replace("]", "").strip()
+                                _sp_san = _sanitize_indextts_text(_sp_txt)
+                                for _brk in ("[", "]", "【", "】", "「", "」", "『", "』", "〈", "〉", "《", "》"):
+                                    _sp_san = _sp_san.replace(_brk, "")
+                                _sp_san = re.sub(r'""|\'\'|“”|‘’', " ", _sp_san)
+                                _sp_san = re.sub(r"\\s{{2,}}", " ", _sp_san).strip()
                                 for _sub_c in _split_tts_chunks(_sp_san, max_chars=320):
-                                    if _sub_c.strip():
+                                    if _sub_c.strip() and not is_deterministic_silence(_sub_c):
                                         _q3_work_items.append(("speech", _sub_c, float(_sp_val), bool(_sp_emph)))
                         _q3_audio_chunks = []
                         _q3_sr = sample_rate
@@ -2448,22 +2465,46 @@ for ch in chapters:
                                 if not _q3_chunk.strip():
                                     continue
                                 if qwen3_is_faster:
+                                    # Cap max_new_tokens proportionally to word count (12 Hz codec: ~5-6 tok/word;
+                                    # 22 tok/word + 40 gives ~3.5x headroom while preventing runaway "WOOM/VHOOM" loops
+                                    # on short 1-3 word bracketed phrases).
+                                    _q3_fast_words = max(1, len(_q3_chunk.split()))
+                                    _q3_fast_max_tok = max(48, min(2048, int(_q3_fast_words * 22 + 40)))
                                     try:
                                         if rt_q3:
-                                            _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
-                                                text=_q3_chunk,
-                                                language="English",
-                                                ref_audio=rp_q3,
-                                                ref_text=rt_q3,
-                                            )
+                                            try:
+                                                _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                                    text=_q3_chunk,
+                                                    language="English",
+                                                    ref_audio=rp_q3,
+                                                    ref_text=rt_q3,
+                                                    max_new_tokens=_q3_fast_max_tok,
+                                                )
+                                            except TypeError:
+                                                _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                                    text=_q3_chunk,
+                                                    language="English",
+                                                    ref_audio=rp_q3,
+                                                    ref_text=rt_q3,
+                                                )
                                         else:
-                                            _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
-                                                text=_q3_chunk,
-                                                language="English",
-                                                ref_audio=rp_q3,
-                                                ref_text="",
-                                                xvec_only=True,
-                                            )
+                                            try:
+                                                _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                                    text=_q3_chunk,
+                                                    language="English",
+                                                    ref_audio=rp_q3,
+                                                    ref_text="",
+                                                    xvec_only=True,
+                                                    max_new_tokens=_q3_fast_max_tok,
+                                                )
+                                            except TypeError:
+                                                _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                                    text=_q3_chunk,
+                                                    language="English",
+                                                    ref_audio=rp_q3,
+                                                    ref_text="",
+                                                    xvec_only=True,
+                                                )
                                     except RuntimeError as _q3_rt_err:
                                         _err_l = str(_q3_rt_err).lower()
                                         if any(k in _err_l for k in ("cuda", "graph", "captur")):

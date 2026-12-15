@@ -197,3 +197,28 @@ def test_build_kaggle_worker_script_for_qwen3tts_compiles_and_resolves_default()
 
     assert KaggleWorkerService.get_user_tts_model(_UserQ3()) == "qwen3-tts"
     assert KaggleWorkerService.get_user_tts_model(_UserDefault()) == "qwen3-tts"
+    assert "_KNOWN_DELIVERY_CUES_W" in script
+    assert "_q3_fast_max_tok" in script
+
+
+def test_litrpg_bracketed_terms_unwrapped_not_deleted():
+    from app.core.tts_catalog import normalize_text_for_engine
+
+    # LitRPG / Shadow Slave bracketed terms inside quotes MUST stay spoken (not deleted into empty "")
+    cleaned, cues = normalize_text_for_engine('He saw "[Shadow Dance]" and "[Fated]" glow.', "qwen3-tts")
+    assert cleaned == 'He saw "Shadow Dance" and "Fated" glow.'
+    assert cues == []
+
+    # Standalone bracketed ability name must not vanish into empty quotes
+    cleaned2, cues2 = normalize_text_for_engine('"[Sin of Solace]"', "qwen3-tts")
+    assert cleaned2 == '"Sin of Solace"'
+    assert cues2 == []
+
+    # Real vocal/delivery cues are still cleanly stripped & extracted
+    cleaned3, cues3 = normalize_text_for_engine("[sigh] Not again.", "qwen3-tts")
+    assert cleaned3 == "Not again."
+    assert cues3 == ["sigh"]
+
+    # SSML-lite tags remain intact
+    cleaned4, _ = normalize_text_for_engine("[pause 500ms] [slow]Wait.[/slow]", "qwen3-tts")
+    assert cleaned4 == "[pause 500ms] [slow]Wait.[/slow]"

@@ -79,6 +79,17 @@ _KNOWN_DELIVERY_CUES: frozenset[str] = frozenset(
         "shouting",
         "murmur",
         "mutter",
+        "laughter",
+        "breath",
+        "sniff",
+        "shush",
+        "scoff",
+        "grunt",
+        "hum",
+        "scream",
+        "cackle",
+        "snicker",
+        "mumble",
     }
 )
 
@@ -342,15 +353,14 @@ def normalize_text_for_engine(text: str, model_id: str | None) -> tuple[str, lis
                 extracted_cues.append(lower)
             return " "
 
-        # Unknown single-word/short stage direction tag -> strip safely so TTS never reads brackets
-        if len(inner.split()) <= 3:
-            if lower not in extracted_cues:
-                extracted_cues.append(lower)
-            return " "
-
-        return m.group(0)
+        # LitRPG / novel bracketed terms (e.g. [Shadow Dance], [Fated], [Class: Terror])
+        # MUST be spoken aloud rather than deleted (deleting them leaves empty quotes "" that
+        # trigger neural TTS "WOOM/VHOOM" hallucinations). Unwrap the square brackets cleanly.
+        return inner
 
     cleaned = _REACTION_TAG_RE.sub(_handle_tag, text)
+    # Strip empty quote pairs (e.g. "" or “”) that could cause TTS audio hallucinations
+    cleaned = re.sub(r'""|\'\'|“”|‘’', " ", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     cleaned = re.sub(r"\s+([,.;:!?])", r"\1", cleaned)
     return cleaned, extracted_cues
