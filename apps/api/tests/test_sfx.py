@@ -2,6 +2,7 @@ import io
 import struct
 import wave
 
+import pytest
 from app.core.config import settings
 from fastapi.testclient import TestClient
 
@@ -28,6 +29,24 @@ def get_auth_headers(client: TestClient) -> dict[str, str]:
     assert login_resp.status_code == 200
     token = login_resp.json()["data"]["access_token"]
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(autouse=True)
+def clean_kaggle_accounts_fixture(client: TestClient):
+    headers = get_auth_headers(client)
+    res = client.get(f"{settings.API_V1_STR}/profile/kaggle/accounts", headers=headers)
+    if res.status_code == 200:
+        for acc in res.json().get("data", []):
+            client.delete(
+                f"{settings.API_V1_STR}/profile/kaggle/accounts/{acc['id']}", headers=headers
+            )
+    yield
+    res = client.get(f"{settings.API_V1_STR}/profile/kaggle/accounts", headers=headers)
+    if res.status_code == 200:
+        for acc in res.json().get("data", []):
+            client.delete(
+                f"{settings.API_V1_STR}/profile/kaggle/accounts/{acc['id']}", headers=headers
+            )
 
 
 def test_sfx_crud_flow(client: TestClient):
