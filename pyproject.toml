@@ -12,6 +12,11 @@ dependencies = [
     "pyinstaller>=6.10.0",
 ]
 
+[dependency-groups]
+dev = [
+    "ruff>=0.9.0",
+]
+
 [tool.uv.workspace]
 members = [
     "apps/api",

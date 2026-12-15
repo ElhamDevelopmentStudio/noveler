@@ -35,7 +35,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Sync Python workspace
-        run: uv sync
+        run: uv sync --all-packages
 
       - name: Python Lint & Format Check
         run: |
