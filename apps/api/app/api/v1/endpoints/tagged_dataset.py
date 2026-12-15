@@ -5,8 +5,9 @@ from app.schemas.tagged_dataset import (
     ExportTaggedDatasetRequest,
     TaggedProjectSummaryResponse,
 )
+from app.services.background_jobs import BackgroundJobService
 from app.services.tagged_dataset_exporter import TaggedDatasetExporterService
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from fastapi.responses import StreamingResponse
 from novelova_core.models import ApiResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +42,8 @@ async def get_tagged_dataset_summary(
 )
 async def download_tagged_dataset(
     payload: ExportTaggedDatasetRequest,
+    background: bool = Query(default=False, description="Run dataset export asynchronously"),
+    response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -48,6 +51,29 @@ async def download_tagged_dataset(
     Streams a complete, fine-tuning optimized ZIP dataset of all tagged chapters
     for the selected novels in JSON or TXT format.
     """
+    if background:
+        count_label = (
+            f"{len(payload.project_ids)} project(s)" if payload.project_ids else "all tagged projects"
+        )
+        job = await BackgroundJobService.enqueue(
+            user_id=current_user.id,
+            project_id=None,
+            job_type="tagged_dataset_export",
+            title=f"Exporting tagged dataset ({count_label})",
+            db=db,
+            payload={
+                "project_ids": payload.project_ids or [],
+                "format": payload.format,
+            },
+            initial_step="Queued tagged dataset export...",
+        )
+        if response:
+            response.status_code = status.HTTP_202_ACCEPTED
+        return ApiResponse(
+            data=BackgroundJobService.serialize_background_job(job),
+            message="Tagged dataset export queued in background",
+        )
+
     zip_buf, archive_name = await TaggedDatasetExporterService.export_tagged_dataset(
         db=db,
         project_ids=payload.project_ids if payload.project_ids else None,

@@ -1,6 +1,7 @@
 from app.models.api_token import ApiTokenModel
 from app.models.arena import ArenaCandidateModel, ArenaSessionModel, ArenaVoteModel
 from app.models.attachment import AttachmentModel
+from app.models.background_job import BackgroundJobModel
 from app.models.chapter import ChapterModel, ScriptSegmentModel
 from app.models.character import CharacterModel
 from app.models.colab_account import ColabAccountModel
@@ -9,6 +10,7 @@ from app.models.continuity import (
     ContinuityFactModel,
     ContinuityIssueModel,
 )
+from app.models.fcm_token import FcmDeviceTokenModel
 from app.models.job_log import JobLogModel
 from app.models.kaggle_account import KaggleAccountModel
 from app.models.packaging_job import PackagingJobModel, PackagingVolumeModel
@@ -39,12 +41,14 @@ __all__ = [
     "ArenaSessionModel",
     "ArenaVoteModel",
     "AttachmentModel",
+    "BackgroundJobModel",
     "ChapterModel",
     "CharacterModel",
     "ColabAccountModel",
     "ContinuityAuditRunModel",
     "ContinuityFactModel",
     "ContinuityIssueModel",
+    "FcmDeviceTokenModel",
     "ScriptSegmentModel",
     "JobLogModel",
     "KaggleAccountModel",

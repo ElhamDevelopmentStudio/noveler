@@ -19,7 +19,7 @@ from app.schemas.sfx import (
 from app.services.attachment import AttachmentService
 from app.services.sfx import SFXService
 from app.services.sfx_cueing import AutoSfxCueingService
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from fastapi.responses import FileResponse
 from novelova_core.exceptions import NotFoundError
 from novelova_core.models import ApiResponse
@@ -234,15 +234,43 @@ async def delete_sfx(
     )
 
 
-@router.post("/{sfx_id}/scan", response_model=ApiResponse[ScanFoleyResponseSchema])
+@router.post("/{sfx_id}/scan", response_model=ApiResponse[ScanFoleyResponseSchema | dict])
 async def scan_foley_occurrences(
     sfx_id: str,
     payload: ScanFoleyOccurrencesSchema,
     project_id: str = Query(..., description="Project ID to scan"),
+    background: bool = Query(default=False, description="Run Foley scan asynchronously"),
+    response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> ApiResponse[ScanFoleyResponseSchema]:
+) -> ApiResponse[ScanFoleyResponseSchema | dict]:
     """Scan novel segments for trigger words matching this Foley sound."""
+    if background:
+        from app.services.background_jobs import BackgroundJobService
+        from app.services.project import ProjectService
+        from fastapi import status as http_status
+
+        project = await ProjectService.get_project_by_id(project_id, db)
+        job = await BackgroundJobService.enqueue(
+            user_id=current_user.id,
+            project_id=project_id,
+            job_type="foley_scan",
+            title=f"Scanning Foley triggers: {project.title}",
+            db=db,
+            payload={
+                "sfx_id": sfx_id,
+                "triggers": payload.triggers,
+                "chapter_ids": payload.chapter_ids,
+            },
+            initial_step="Queued Foley trigger scan...",
+        )
+        if response:
+            response.status_code = http_status.HTTP_202_ACCEPTED
+        return ApiResponse(
+            data=BackgroundJobService.serialize_background_job(job, project_title=project.title),
+            message="Foley scan queued in background",
+        )
+
     res = await SFXService.scan_foley_occurrences(
         sfx_id=sfx_id,
         project_id=project_id,
@@ -257,15 +285,45 @@ async def scan_foley_occurrences(
     )
 
 
-@router.post("/{sfx_id}/apply", response_model=ApiResponse[ApplyFoleyResponseSchema])
+@router.post("/{sfx_id}/apply", response_model=ApiResponse[ApplyFoleyResponseSchema | dict])
 async def apply_foley_to_novel(
     sfx_id: str,
     payload: ApplyFoleySchema,
     project_id: str = Query(..., description="Project ID to apply sound effect"),
+    background: bool = Query(default=False, description="Apply Foley cues asynchronously"),
+    response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> ApiResponse[ApplyFoleyResponseSchema]:
+) -> ApiResponse[ApplyFoleyResponseSchema | dict]:
     """Apply Foley sound effect to chosen segments or all matching trigger lines."""
+    if background:
+        from app.services.background_jobs import BackgroundJobService
+        from app.services.project import ProjectService
+        from fastapi import status as http_status
+
+        project = await ProjectService.get_project_by_id(project_id, db)
+        job = await BackgroundJobService.enqueue(
+            user_id=current_user.id,
+            project_id=project_id,
+            job_type="foley_apply",
+            title=f"Applying Foley cues: {project.title}",
+            db=db,
+            payload={
+                "sfx_id": sfx_id,
+                "action": payload.action,
+                "targets": payload.targets,
+                "triggers": payload.triggers,
+                "volume": payload.volume,
+            },
+            initial_step="Queued Foley application...",
+        )
+        if response:
+            response.status_code = http_status.HTTP_202_ACCEPTED
+        return ApiResponse(
+            data=BackgroundJobService.serialize_background_job(job, project_title=project.title),
+            message="Foley application queued in background",
+        )
+
     res = await SFXService.apply_foley_to_novel(
         sfx_id=sfx_id,
         project_id=project_id,

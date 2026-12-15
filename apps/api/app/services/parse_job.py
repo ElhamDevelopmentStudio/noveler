@@ -163,6 +163,19 @@ class ParseJobService:
                     j.current_step = "Manuscript successfully parsed."
                     j.completed_at = utc_now()
                     await db.commit()
+                proj = await db.get(ProjectModel, project_id)
+                if proj:
+                    from app.services.fcm_notifications import FcmNotificationService
+
+                    FcmNotificationService.notify_job_event_background(
+                        user_id=proj.user_id,
+                        title=f"Manuscript Parsed: {proj.title}",
+                        body="Your manuscript chapters and segments are ready.",
+                        job_id=job_id,
+                        job_type="manuscript_parse",
+                        status="completed",
+                        project_id=project_id,
+                    )
             logger.info("Background parse job %s for project %s completed successfully", job_id, project_id)
 
         except Exception as exc:
@@ -174,6 +187,19 @@ class ParseJobService:
                     j.error_message = str(exc)
                     j.completed_at = utc_now()
                     await db.commit()
+                proj = await db.get(ProjectModel, project_id)
+                if proj:
+                    from app.services.fcm_notifications import FcmNotificationService
+
+                    FcmNotificationService.notify_job_event_background(
+                        user_id=proj.user_id,
+                        title=f"Parse Failed: {proj.title}",
+                        body=str(exc)[:160],
+                        job_id=job_id,
+                        job_type="manuscript_parse",
+                        status="failed",
+                        project_id=project_id,
+                    )
         finally:
             ACTIVE_PARSE_TASKS.pop(project_id, None)
 
@@ -300,5 +326,18 @@ class ParseJobService:
                     j.error_message = str(exc)
                     j.completed_at = utc_now()
                     await db.commit()
+                proj = await db.get(ProjectModel, project_id)
+                if proj:
+                    from app.services.fcm_notifications import FcmNotificationService
+
+                    FcmNotificationService.notify_job_event_background(
+                        user_id=proj.user_id,
+                        title=f"Parse Failed: {proj.title}",
+                        body=str(exc)[:160],
+                        job_id=job_id,
+                        job_type="manuscript_parse",
+                        status="failed",
+                        project_id=project_id,
+                    )
         finally:
             ACTIVE_PARSE_TASKS.pop(f"{project_id}_format", None)

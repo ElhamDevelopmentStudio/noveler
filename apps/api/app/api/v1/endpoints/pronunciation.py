@@ -12,9 +12,11 @@ from app.schemas.pronunciation import (
     PronunciationRuleResponseSchema,
     PronunciationRuleToggleSchema,
 )
+from app.services.background_jobs import BackgroundJobService
+from app.services.project import ProjectService
 from app.services.pronunciation import PronunciationService
 from app.services.pronunciation_extractor import PronunciationExtractorService
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Response, status
 from novelova_core.exceptions import NotFoundError
 from novelova_core.models import ApiResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -109,15 +111,40 @@ async def import_fiction_starter_pack(
 
 @router.post(
     "/projects/{project_id}/pronunciation/extract",
-    response_model=ApiResponse[PronunciationExtractResponseSchema],
+    response_model=ApiResponse[PronunciationExtractResponseSchema | dict],
     summary="Auto-extract pronunciation glossary suggestions using LLM",
 )
 async def extract_glossary(
     project_id: str,
     dto: PronunciationExtractRequestSchema,
+    background: bool = Query(default=False, description="Run LLM extraction asynchronously"),
+    response: Response = None,
     db: AsyncSession = Depends(get_db),
     current_user: UserModel = Depends(get_current_user),
 ):
+    if background:
+        project = await ProjectService.get_project_by_id(project_id, db)
+        job = await BackgroundJobService.enqueue(
+            user_id=current_user.id,
+            project_id=project_id,
+            job_type="pronunciation_extract",
+            title=f"Extracting pronunciations: {project.title}",
+            db=db,
+            payload={
+                "chapter_ids": dto.chapter_ids,
+                "sample_chapters": dto.sample_chapters,
+                "save_as_drafts": dto.save_as_drafts,
+            },
+            initial_step="Queued pronunciation glossary extraction...",
+        )
+        if response:
+            response.status_code = status.HTTP_202_ACCEPTED
+        return ApiResponse(
+            success=True,
+            data=BackgroundJobService.serialize_background_job(job, project_title=project.title),
+            message="Pronunciation extraction queued in background",
+        )
+
     res = await PronunciationExtractorService.extract_glossary(
         project_id=project_id,
         db=db,

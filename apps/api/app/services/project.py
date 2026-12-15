@@ -590,6 +590,8 @@ class ProjectService:
         cls,
         project_id: str,
         db: AsyncSession,
+        *,
+        user_id: str | None = None,
     ) -> dict[str, object]:
         """Mark project as deleting immediately and purge all rows asynchronously in batches."""
         project = await db.get(ProjectModel, project_id)
@@ -597,6 +599,7 @@ class ProjectService:
             raise NotFoundError(f"Project '{project_id}' not found")
 
         title = project.title
+        owner_user_id = user_id or project.user_id
         if project.status != ProjectStatus.DELETING.value:
             project.status = ProjectStatus.DELETING.value
             project.updated_at = utc_now()
@@ -613,17 +616,45 @@ class ProjectService:
         except Exception:
             pass
 
-        cls.schedule_delete_task(project_id)
-        logger.info("Queued background deletion for project: %s (id: %s)", title, project_id)
+        job_id: str | None = None
+        if owner_user_id:
+            from app.services.background_jobs import BackgroundJobService
+
+            job = await BackgroundJobService.enqueue(
+                user_id=owner_user_id,
+                project_id=None,
+                job_type="project_delete",
+                title=f"Deleting '{title}'",
+                db=db,
+                payload={"project_id": project_id, "title": title},
+                max_retries=2,
+                initial_step="Queued for batched deletion...",
+            )
+            job_id = job.id
+        else:
+            cls.schedule_delete_task(project_id)
+
+        logger.info(
+            "Queued background deletion for project: %s (id: %s, job_id: %s)",
+            title,
+            project_id,
+            job_id,
+        )
         return {
             "deleted": True,
             "queued": True,
             "status": ProjectStatus.DELETING.value,
             "id": project_id,
+            "job_id": job_id,
         }
 
     @classmethod
-    async def _execute_delete_project_worker(cls, project_id: str) -> None:
+    async def _execute_delete_project_worker(
+        cls,
+        project_id: str,
+        *,
+        progress_callback=None,
+    ) -> int:
         """Background worker that purges a project and all child rows in small SQL batches."""
         started = time.monotonic()
         factory = get_session_factory()
@@ -657,7 +688,8 @@ class ProjectService:
                     .all()
                 )
 
-            for i in range(0, len(chapter_ids), DELETE_CHAPTER_BATCH_SIZE):
+            total_chapters = len(chapter_ids)
+            for i in range(0, total_chapters, DELETE_CHAPTER_BATCH_SIZE):
                 batch = chapter_ids[i : i + DELETE_CHAPTER_BATCH_SIZE]
                 async with factory() as db:
                     await db.execute(
@@ -674,6 +706,12 @@ class ProjectService:
                     await db.execute(delete(ChapterModel).where(ChapterModel.id.in_(batch)))
                     await db.commit()
                 purged_chapters += len(batch)
+                if progress_callback:
+                    await progress_callback(
+                        purged_chapters,
+                        total_chapters,
+                        f"Purged {purged_chapters} / {total_chapters} chapters...",
+                    )
                 # Yield to event loop so concurrent API traffic remains responsive
                 await asyncio.sleep(0)
 
@@ -710,6 +748,7 @@ class ProjectService:
                 purged_chapters,
                 elapsed,
             )
+            return purged_chapters
         except Exception as exc:
             logger.error(
                 "Background deletion failed for project %s after %d chapters: %s",
@@ -718,6 +757,7 @@ class ProjectService:
                 exc,
                 exc_info=True,
             )
+            raise
         finally:
             ACTIVE_DELETE_TASKS.pop(project_id, None)
 

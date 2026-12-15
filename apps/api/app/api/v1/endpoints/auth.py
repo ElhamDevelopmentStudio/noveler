@@ -22,7 +22,7 @@ from app.schemas.auth import (
     UserUpdate,
 )
 from app.services.attachment import AttachmentService
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, status
 from novelova_core.exceptions import AuthenticationError, ConflictError, NotFoundError
 from novelova_core.models import ApiResponse
 from sqlalchemy import select
@@ -183,18 +183,27 @@ async def logout(
     )
 
 
-@router.delete("/me", response_model=ApiResponse[dict])
+@router.delete("/me", response_model=ApiResponse[dict], status_code=status.HTTP_202_ACCEPTED)
 async def delete_me(
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Permanently delete the currently authenticated user's account."""
+    """Queue asynchronous deletion of the currently authenticated user's account and all projects."""
+    from app.services.background_jobs import BackgroundJobService
+
     user_id = current_user.id
-    await db.delete(current_user)
-    await db.flush()
+    job = await BackgroundJobService.enqueue(
+        user_id=user_id,
+        project_id=None,
+        job_type="account_delete",
+        title="Deleting account & projects",
+        db=db,
+        payload={"user_id": user_id},
+        initial_step="Queued account deletion...",
+    )
     return ApiResponse(
-        data={"deleted": True, "user_id": user_id},
-        message="Account deleted successfully",
+        data={"deleted": True, "queued": True, "user_id": user_id, "job_id": job.id},
+        message="Account deletion queued in background",
     )
 
 

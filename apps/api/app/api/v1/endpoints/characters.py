@@ -11,8 +11,10 @@ from app.schemas.character import (
     CharacterResponseSchema,
     CharacterUpdateSchema,
 )
+from app.services.background_jobs import BackgroundJobService
 from app.services.character import CharacterService
-from fastapi import APIRouter, Depends, Query
+from app.services.project import ProjectService
+from fastapi import APIRouter, Depends, Query, Response, status
 from novelova_core.models import ApiResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -147,14 +149,34 @@ async def reset_all_cast(
 
 @router.post(
     "/projects/{project_id}/characters/sync",
-    response_model=ApiResponse[list[CharacterResponseSchema]],
+    response_model=ApiResponse[list[CharacterResponseSchema] | dict],
     summary="Sync and aggregate characters from parsed dialogue segments",
 )
 async def sync_characters(
     project_id: str,
+    background: bool = Query(default=False, description="Run character sync asynchronously"),
+    response: Response = None,
     db: AsyncSession = Depends(get_db),
     current_user: UserModel = Depends(get_current_user),
 ):
+    if background:
+        project = await ProjectService.get_project_by_id(project_id, db)
+        job = await BackgroundJobService.enqueue(
+            user_id=current_user.id,
+            project_id=project_id,
+            job_type="characters_sync",
+            title=f"Syncing characters: {project.title}",
+            db=db,
+            initial_step="Queued character sync...",
+        )
+        if response:
+            response.status_code = status.HTTP_202_ACCEPTED
+        return ApiResponse(
+            success=True,
+            data=BackgroundJobService.serialize_background_job(job, project_title=project.title),
+            message="Character sync queued in background",
+        )
+
     chars = await CharacterService.sync_characters_from_segments(project_id, db)
     return ApiResponse(
         success=True,
@@ -165,15 +187,36 @@ async def sync_characters(
 
 @router.post(
     "/projects/{project_id}/characters/merge",
-    response_model=ApiResponse[CharacterResponseSchema],
+    response_model=ApiResponse[CharacterResponseSchema | dict],
     summary="Merge redundant character into canonical character",
 )
 async def merge_characters(
     project_id: str,
     payload: CharacterMergeSchema,
+    background: bool = Query(default=False, description="Run character merge asynchronously"),
+    response: Response = None,
     db: AsyncSession = Depends(get_db),
     current_user: UserModel = Depends(get_current_user),
 ):
+    if background:
+        project = await ProjectService.get_project_by_id(project_id, db)
+        job = await BackgroundJobService.enqueue(
+            user_id=current_user.id,
+            project_id=project_id,
+            job_type="characters_merge",
+            title=f"Merging characters: {project.title}",
+            db=db,
+            payload=payload.model_dump(),
+            initial_step="Queued character merge...",
+        )
+        if response:
+            response.status_code = status.HTTP_202_ACCEPTED
+        return ApiResponse(
+            success=True,
+            data=BackgroundJobService.serialize_background_job(job, project_title=project.title),
+            message="Character merge queued in background",
+        )
+
     char = await CharacterService.merge_characters(project_id, payload, db)
     return ApiResponse(
         success=True,

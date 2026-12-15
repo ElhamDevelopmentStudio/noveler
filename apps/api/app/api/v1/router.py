@@ -3,12 +3,14 @@ from app.api.v1.endpoints import (
     arena,
     attachments,
     auth,
+    background_jobs,
     characters,
     colab,
     continuity,
     health,
     kaggle,
     local_inference,
+    notifications,
     preflight,
     project_jobs,
     projects,
@@ -30,6 +32,8 @@ from fastapi import APIRouter
 api_router = APIRouter()
 api_router.include_router(health.router, tags=["Health"])
 api_router.include_router(auth.router, prefix="/auth", tags=["Auth"])
+api_router.include_router(background_jobs.router, prefix="/jobs", tags=["Background Jobs"])
+api_router.include_router(notifications.router, prefix="/notifications", tags=["Notifications"])
 api_router.include_router(telegram.router, prefix="/profile/telegram", tags=["Telegram"])
 api_router.include_router(kaggle.router, prefix="/profile/kaggle", tags=["Kaggle"])
 api_router.include_router(colab.router, prefix="/profile/colab", tags=["Colab"])

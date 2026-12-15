@@ -21,9 +21,11 @@ async def _recover_orphaned_jobs() -> None:
     and resume any projects left in 'deleting' status."""
     try:
         from app.db.session import get_session_factory
+        from app.models.background_job import BackgroundJobModel
         from app.models.parse_job import ParseJobModel
         from app.models.project import ProjectModel, ProjectStatus
         from app.models.tagging_job import TaggingJobModel
+        from app.services.background_jobs import BackgroundJobService
         from app.services.project import ProjectService
         from sqlalchemy import select, update
 
@@ -41,6 +43,27 @@ async def _recover_orphaned_jobs() -> None:
                 .where(TaggingJobModel.status.in_(("pending", "running")))
                 .values(status="failed", error_message=msg, completed_at=now)
             )
+            orphaned_bg_jobs = list(
+                (
+                    await db.execute(
+                        select(BackgroundJobModel).where(
+                            BackgroundJobModel.status.in_(("queued", "running"))
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            resume_bg_ids: list[str] = []
+            for bg_job in orphaned_bg_jobs:
+                if bg_job.job_type in ("project_delete", "account_delete"):
+                    resume_bg_ids.append(bg_job.id)
+                else:
+                    bg_job.status = "failed"
+                    bg_job.error_message = msg
+                    bg_job.current_step = "Interrupted by server restart"
+                    bg_job.completed_at = now
+
             deleting_ids = list(
                 (
                     await db.execute(
@@ -53,10 +76,12 @@ async def _recover_orphaned_jobs() -> None:
                 .all()
             )
             await db.commit()
-            recovered = (parse_res.rowcount or 0) + (tag_res.rowcount or 0)
+            recovered = (parse_res.rowcount or 0) + (tag_res.rowcount or 0) + len(orphaned_bg_jobs)
             if recovered > 0:
                 logger.warning("Recovered %d orphaned in-process job(s) on startup", recovered)
-            if deleting_ids:
+            for jid in resume_bg_ids:
+                BackgroundJobService.schedule_task(jid)
+            if deleting_ids and not resume_bg_ids:
                 logger.warning(
                     "Resuming background deletion for %d project(s) interrupted by restart",
                     len(deleting_ids),
@@ -79,11 +104,25 @@ async def lifespan(app: FastAPI):
     start_scheduler()
     yield
     logger.info("Shutting down %s", settings.PROJECT_NAME)
+    import asyncio
+    from app.services.background_jobs import ACTIVE_BACKGROUND_TASKS
     from app.services.project import ACTIVE_DELETE_TASKS
 
-    for task in list(ACTIVE_DELETE_TASKS.values()):
-        if not task.done():
-            task.cancel()
+    pending_tasks = [
+        task
+        for task in list(ACTIVE_DELETE_TASKS.values()) + list(ACTIVE_BACKGROUND_TASKS.values())
+        if not task.done()
+    ]
+    for task in pending_tasks:
+        task.cancel()
+    if pending_tasks:
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*pending_tasks, return_exceptions=True),
+                timeout=2.0,
+            )
+        except Exception:
+            pass
     shutdown_scheduler()
     await close_http_client()
 

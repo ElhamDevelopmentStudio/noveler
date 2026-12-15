@@ -67,6 +67,7 @@ from app.schemas.telegram import (
     TelegramSendChapterResponse,
 )
 from app.services.audio_packaging import AudioPackagingService
+from app.services.background_jobs import BackgroundJobService
 from app.services.chapter import ChapterService
 from app.services.gdrive_vault import GoogleDriveVaultService
 from app.services.kaggle_worker import presign_r2_url_or_key
@@ -219,7 +220,9 @@ async def delete_project(
     db: AsyncSession = Depends(get_db),
 ):
     """Queue asynchronous background deletion of a project and all its content."""
-    result = await ProjectService.enqueue_delete_project(project_id, db)
+    result = await ProjectService.enqueue_delete_project(
+        project_id, db, user_id=current_user.id
+    )
     return ApiResponse(
         data=result,
         message="Project deletion queued in background",
@@ -229,6 +232,8 @@ async def delete_project(
 @router.get("/{project_id}/export")
 async def export_project_raw(
     project_id: str,
+    background: bool = Query(default=False, description="Run export asynchronously in background"),
+    response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -237,6 +242,23 @@ async def export_project_raw(
     dramatis personae, pronunciation glossary, chapter scripts (.md / .jsonl),
     concatenated full script, and original manuscript attachment.
     """
+    if background:
+        project = await ProjectService.get_project_by_id(project_id, db)
+        job = await BackgroundJobService.enqueue(
+            user_id=current_user.id,
+            project_id=project_id,
+            job_type="project_export_raw",
+            title=f"Exporting LLM context: {project.title}",
+            db=db,
+            initial_step="Queued raw context export...",
+        )
+        if response:
+            response.status_code = status.HTTP_202_ACCEPTED
+        return ApiResponse(
+            data=BackgroundJobService.serialize_background_job(job, project_title=project.title),
+            message="Raw project export queued in background",
+        )
+
     zip_buf, archive_name = await ProjectService.export_project_archive(project_id, db)
     return StreamingResponse(
         zip_buf,
@@ -722,15 +744,35 @@ async def verify_chapter_takes(
 
 @router.post(
     "/{project_id}/chapters/{chapter_id}/rebuild-master",
-    response_model=ApiResponse[ChapterDetailResponse],
+    response_model=ApiResponse[ChapterDetailResponse | dict],
 )
 async def rebuild_chapter_master(
     project_id: str,
     chapter_id: str,
+    background: bool = Query(default=False, description="Rebuild master asynchronously in background"),
+    response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Rebuild the full playable chapter master WAV and alignment_json on CPU from active R2 segment takes."""
+    if background:
+        project = await ProjectService.get_project_by_id(project_id, db)
+        job = await BackgroundJobService.enqueue(
+            user_id=current_user.id,
+            project_id=project_id,
+            job_type="chapter_rebuild_master",
+            title=f"Rebuilding chapter master: {project.title}",
+            db=db,
+            payload={"chapter_id": chapter_id},
+            initial_step="Queued master WAV rebuild...",
+        )
+        if response:
+            response.status_code = status.HTTP_202_ACCEPTED
+        return ApiResponse(
+            data=BackgroundJobService.serialize_background_job(job, project_title=project.title),
+            message="Chapter master rebuild queued in background",
+        )
+
     data = await ChapterService.rebuild_chapter_master_from_takes(
         project_id=project_id,
         chapter_id=chapter_id,
@@ -1271,6 +1313,8 @@ async def download_packaged_chapters_archive(
 )
 async def export_project_archive(
     project_id: str,
+    background: bool = Query(default=False, description="Run full archive export in background"),
+    response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1279,6 +1323,23 @@ async def export_project_archive(
     Contains all chapters, segments, tagging history, character profiles,
     pronunciations, and media files for seamless migration/backup.
     """
+    if background:
+        project = await ProjectService.get_project_by_id(project_id, db)
+        job = await BackgroundJobService.enqueue(
+            user_id=current_user.id,
+            project_id=project_id,
+            job_type="project_export_archive",
+            title=f"Exporting full backup: {project.title}",
+            db=db,
+            initial_step="Queued full archive backup...",
+        )
+        if response:
+            response.status_code = status.HTTP_202_ACCEPTED
+        return ApiResponse(
+            data=BackgroundJobService.serialize_background_job(job, project_title=project.title),
+            message="Project archive export queued in background",
+        )
+
     zip_buf, filename = await ProjectArchiveService.export_project(project_id, db)
     return StreamingResponse(
         zip_buf,
@@ -1309,12 +1370,14 @@ async def preview_project_archive(
 
 @router.post(
     "/import-archive",
-    response_model=ApiResponse[ProjectResponse],
+    response_model=ApiResponse[ProjectResponse | dict],
     status_code=status.HTTP_201_CREATED,
 )
 async def import_project_archive(
     file: UploadFile = File(...),
     override_title: str | None = Form(default=None),
+    background: bool = Query(default=False, description="Run project archive import in background"),
+    response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1323,6 +1386,30 @@ async def import_project_archive(
     Restores chapters, segments, speaker attributions, character roster, rules, and history.
     """
     content = await file.read()
+    if background:
+        staged_path = BackgroundJobService.stage_upload_bytes(
+            file.filename or "project-archive.zip", content
+        )
+        display_title = (override_title or "").strip() or (file.filename or "Project Archive")
+        job = await BackgroundJobService.enqueue(
+            user_id=current_user.id,
+            project_id=None,
+            job_type="project_import_archive",
+            title=f"Importing archive: {display_title}",
+            db=db,
+            payload={
+                "staged_zip_path": staged_path,
+                "override_title": override_title,
+            },
+            initial_step="Archive uploaded, queued for import...",
+        )
+        if response:
+            response.status_code = status.HTTP_202_ACCEPTED
+        return ApiResponse(
+            data=BackgroundJobService.serialize_background_job(job),
+            message="Project archive import queued in background",
+        )
+
     imported_project = await ProjectArchiveService.import_project_archive(
         zip_bytes=content,
         user_id=current_user.id,
@@ -1475,10 +1562,35 @@ async def export_chapter_audacity_stems(
     project_id: str,
     chapter_id: str,
     payload: ExportStemsRequest = ExportStemsRequest(),
+    background: bool = Query(default=False, description="Build stems ZIP asynchronously in background"),
+    response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Export a single synthesized chapter as a DAW-ready Audacity multi-track stems ZIP."""
+    if background:
+        project = await ProjectService.get_project_by_id(project_id, db)
+        job = await BackgroundJobService.enqueue(
+            user_id=current_user.id,
+            project_id=project_id,
+            job_type="chapter_export_stems",
+            title=f"Exporting Audacity stems: {project.title}",
+            db=db,
+            payload={
+                "chapter_id": chapter_id,
+                "include_atmosphere": payload.include_atmosphere,
+                "include_master": payload.include_master,
+                "speaker_gains": payload.speaker_gains,
+            },
+            initial_step="Queued multi-track stems export...",
+        )
+        if response:
+            response.status_code = status.HTTP_202_ACCEPTED
+        return ApiResponse(
+            data=BackgroundJobService.serialize_background_job(job, project_title=project.title),
+            message="Audacity stems export queued in background",
+        )
+
     from app.services.stems_export import AudacityStemsExportService
     from fastapi.responses import FileResponse
     from starlette.background import BackgroundTask
@@ -1507,6 +1619,8 @@ async def export_chapter_audacity_stems(
 async def generate_chapter_packaging_metadata(
     project_id: str,
     payload: dict,
+    background: bool = Query(default=False, description="Generate episode metadata asynchronously"),
+    response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1515,6 +1629,27 @@ async def generate_chapter_packaging_metadata(
     from app.services.chapter_packaging import ChapterPackagingService
 
     dto = ChapterPackagingGenerateRequest(**payload)
+    if background:
+        project = await ProjectService.get_project_by_id(project_id, db)
+        job = await BackgroundJobService.enqueue(
+            user_id=current_user.id,
+            project_id=project_id,
+            job_type="chapter_packaging_generate",
+            title=f"Generating episode metadata: {project.title}",
+            db=db,
+            payload={
+                "chapter_ids": dto.chapter_ids,
+                "style": dto.style,
+            },
+            initial_step="Queued LLM episode metadata generation...",
+        )
+        if response:
+            response.status_code = status.HTTP_202_ACCEPTED
+        return ApiResponse(
+            data=BackgroundJobService.serialize_background_job(job, project_title=project.title),
+            message="Episode packaging metadata generation queued in background",
+        )
+
     res = await ChapterPackagingService.generate_packaging(
         project_id=project_id,
         chapter_ids=dto.chapter_ids,
