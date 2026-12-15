@@ -23,8 +23,10 @@ import { ScrollFade } from "@/components/ui/scroll-fade";
 import type { TaggedProjectSummary } from "@novelova/shared-types";
 import {
   getTaggedProjectsSummary,
-  downloadTaggedDataset,
+  queueTaggedDatasetExport,
 } from "@/services/tagged-dataset";
+import { useJobsQueue } from "@/context/jobs-queue-context";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 export interface ExportTaggedModalProps {
@@ -115,6 +117,8 @@ export function ExportTaggedModal({
     };
   }, [projects, selectedIds]);
 
+  const { openAndRefresh } = useJobsQueue();
+
   const handleExport = async () => {
     if (selectedIds.size === 0) return;
 
@@ -123,14 +127,14 @@ export function ExportTaggedModal({
     setExportSuccess(false);
 
     try {
-      await downloadTaggedDataset({
+      await queueTaggedDatasetExport({
         project_ids: Array.from(selectedIds),
         format,
       });
       setExportSuccess(true);
-      setTimeout(() => {
-        onOpenChange(false);
-      }, 1500);
+      toast.success("Tagged dataset export queued — download from Jobs Queue when ready.");
+      onOpenChange(false);
+      void openAndRefresh();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to export tagged dataset.";
       setErrorMessage(msg);

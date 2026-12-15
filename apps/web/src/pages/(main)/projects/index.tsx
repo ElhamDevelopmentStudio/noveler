@@ -14,6 +14,7 @@ import { ProjectTable } from "./components/project-table";
 import { ImportProjectModal } from "./components/import-project-modal";
 import { ExportTaggedModal } from "@/components/export-tagged-modal";
 import { getProjects, deleteProject, updateProject } from "@/services/projects";
+import { useJobsQueue } from "@/context/jobs-queue-context";
 import type { PaginatedProjects, Project } from "@novelova/shared-types";
 import { ScrollFade } from "@/components/ui/scroll-fade";
 
@@ -282,6 +283,7 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
   };
 
   const confirm = useConfirm();
+  const { refreshJobs } = useJobsQueue();
 
   const handleRateProject = async (projectId: string, nextRating: number) => {
     const normalized = nextRating === 0 ? null : nextRating;
@@ -330,6 +332,7 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
     }
     try {
       await deleteProject(projectId);
+      void refreshJobs();
       mutate(
         (current) =>
           current

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Link } from "react-router-dom";
 import { BrandLogo } from "@/components/brand-logo";
+import { JobsQueuePopover } from "@/components/jobs-queue-popover";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { NavbarUserMenu } from "@/components/navbar-user-menu";
 import { cn } from "@/lib/utils";
@@ -75,9 +76,10 @@ export function AppHeader({
         </div>
       )}
 
-      {/* Right: Actions + Theme + User Menu */}
+      {/* Right: Actions + Jobs + Theme + User Menu */}
       <div className="flex items-center gap-2 shrink-0">
         {actions}
+        <JobsQueuePopover />
         {showThemeToggle && <ThemeToggle />}
         <NavbarUserMenu />
       </div>

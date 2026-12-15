@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import useSWR from "swr";
 import { RiAddLine, RiArrowRightUpLine } from "@remixicon/react";
 import { BrandLogo } from "@/components/brand-logo";
+import { JobsQueuePopover } from "@/components/jobs-queue-popover";
 import { NavbarUserMenu } from "@/components/navbar-user-menu";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useAuth } from "@/context/auth-context";
@@ -71,6 +72,7 @@ export function LauncherPage() {
         </Link>
 
         <div className="flex items-center gap-2.5">
+          <JobsQueuePopover />
           <ThemeToggle />
           <NavbarUserMenu />
         </div>

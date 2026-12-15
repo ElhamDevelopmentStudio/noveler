@@ -12,6 +12,18 @@ export async function getTaggedProjectsSummary(): Promise<TaggedProjectSummary[]
   return response.data.data;
 }
 
+import type { UnifiedJobItem } from "./jobs";
+
+export async function queueTaggedDatasetExport(
+  payload: ExportTaggedDatasetPayload,
+): Promise<UnifiedJobItem> {
+  const response = await apiClient.post<ApiResponse<UnifiedJobItem>>(
+    "/exports/tagged/download?background=true",
+    payload,
+  );
+  return response.data.data;
+}
+
 export async function downloadTaggedDataset(
   payload: ExportTaggedDatasetPayload,
   fallbackFilename: string = "novelova_tagged_dataset.zip",

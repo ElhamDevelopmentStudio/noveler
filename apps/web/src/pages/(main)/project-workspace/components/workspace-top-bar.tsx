@@ -15,6 +15,7 @@ import {
   RiFileZipLine,
 } from "@remixicon/react";
 import { BrandLogo } from "@/components/brand-logo";
+import { JobsQueuePopover } from "@/components/jobs-queue-popover";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { NavbarUserMenu } from "@/components/navbar-user-menu";
 import {
@@ -23,7 +24,8 @@ import {
   PopoverContent,
 } from "@/components/ui/popover";
 import type { Project, Chapter, TaggingJob, ParseJob } from "@novelova/shared-types";
-import { downloadFullProjectArchive } from "@/services/projects";
+import { queueFullProjectArchiveExport } from "@/services/projects";
+import { useJobsQueue } from "@/context/jobs-queue-context";
 import { TaggingLatestRunPopover } from "./tagging-latest-run-popover";
 import { cn } from "@/lib/utils";
 
@@ -70,18 +72,17 @@ export function WorkspaceTopBar({
   const [chapterSearch, setChapterSearch] = useState("");
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [isExportingArchive, setIsExportingArchive] = useState(false);
+  const { openAndRefresh } = useJobsQueue();
 
   const handleExportArchive = async () => {
     if (!project?.id || isExportingArchive) return;
     setIsExportingArchive(true);
     try {
-      const safeTitle = (project.title || "project")
-        .replace(/[^\w\s-]/g, "")
-        .trim()
-        .replace(/\s+/g, "_");
-      await downloadFullProjectArchive(project.id, `${safeTitle}_archive.zip`);
+      await queueFullProjectArchiveExport(project.id);
+      toast.success("Full project backup queued — download from Jobs Queue when ready.");
+      void openAndRefresh();
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to export project archive.");
+      toast.error(err instanceof Error ? err.message : "Failed to queue project archive export.");
     } finally {
       setIsExportingArchive(false);
       setToolsMenuOpen(false);
@@ -449,6 +450,9 @@ export function WorkspaceTopBar({
           )}
 
           <div className="h-4 w-[1px] bg-border hidden sm:block" />
+
+          {/* Background Jobs Queue */}
+          <JobsQueuePopover />
 
           {/* Theme Toggle */}
           <div className="hidden sm:block">

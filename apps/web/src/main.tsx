@@ -4,6 +4,7 @@ import { SWRConfig } from "swr";
 import { Toaster } from "sonner";
 import { swrFetcher } from "./services/api-client";
 import { AuthProvider } from "./context/auth-context";
+import { JobsQueueProvider } from "./context/jobs-queue-context";
 import { ThemeProvider, useTheme } from "./context/theme-context";
 import { ConfirmDialogProvider } from "./components/ui/confirm-dialog";
 import { TooltipProvider } from "./components/ui/tooltip";
@@ -24,22 +25,24 @@ ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
     <ThemeProvider>
       <AuthProvider>
-        <TooltipProvider>
-          <ConfirmDialogProvider>
-            <SWRConfig
-              value={{
-                fetcher: swrFetcher,
-                revalidateOnFocus: false,
-                revalidateOnReconnect: true,
-                dedupingInterval: 5000,
-                errorRetryCount: 2,
-              }}
-            >
-              <AppRouter />
-              <ThemedToaster />
-            </SWRConfig>
-          </ConfirmDialogProvider>
-        </TooltipProvider>
+        <JobsQueueProvider>
+          <TooltipProvider>
+            <ConfirmDialogProvider>
+              <SWRConfig
+                value={{
+                  fetcher: swrFetcher,
+                  revalidateOnFocus: false,
+                  revalidateOnReconnect: true,
+                  dedupingInterval: 5000,
+                  errorRetryCount: 2,
+                }}
+              >
+                <AppRouter />
+                <ThemedToaster />
+              </SWRConfig>
+            </ConfirmDialogProvider>
+          </TooltipProvider>
+        </JobsQueueProvider>
       </AuthProvider>
     </ThemeProvider>
   </React.StrictMode>,

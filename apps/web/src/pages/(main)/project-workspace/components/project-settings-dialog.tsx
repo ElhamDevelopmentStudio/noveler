@@ -20,7 +20,8 @@ import {
   DialogContent,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { updateProject, updateProjectSettings, deleteProject, downloadProjectArchive } from "@/services/projects";
+import { updateProject, updateProjectSettings, deleteProject, queueRawProjectExport } from "@/services/projects";
+import { useJobsQueue } from "@/context/jobs-queue-context";
 
 interface ProjectSettingsDialogProps {
   project: Project | null;
@@ -145,15 +146,14 @@ export function ProjectSettingsDialog({
   };
 
   const confirm = useConfirm();
+  const { openAndRefresh, refreshJobs } = useJobsQueue();
 
   const handleExportRawProject = async () => {
     setIsExporting(true);
     try {
-      const sanitized = (project.title || "novelova-project")
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]/g, "_");
-      await downloadProjectArchive(project.id, `${sanitized}-llm-context.zip`);
-      toast.success("Project archive downloaded.");
+      await queueRawProjectExport(project.id);
+      toast.success("LLM context archive queued — download from Jobs Queue when ready.");
+      void openAndRefresh();
     } catch (err: unknown) {
       console.error("Failed to export project archive:", err);
       toast.error(err instanceof Error ? err.message : "Failed to export project archive");
@@ -177,6 +177,7 @@ export function ProjectSettingsDialog({
     try {
       await deleteProject(project.id);
       toast.success(`Deleting "${project.title}" in the background`);
+      void refreshJobs();
       onDeleted?.(project.id);
       onOpenChange(false);
     } catch (err: unknown) {

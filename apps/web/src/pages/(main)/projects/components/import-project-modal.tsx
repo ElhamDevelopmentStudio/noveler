@@ -1,5 +1,4 @@
 import { useState, useRef, type ChangeEvent, type DragEvent } from "react";
-import { useNavigate } from "react-router-dom";
 import {
   RiUpload2Line,
   RiFileZipLine,
@@ -21,7 +20,9 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import type { Project, ProjectArchivePreviewResponse } from "@novelova/shared-types";
-import { previewProjectArchive, importProjectArchive } from "@/services/projects";
+import { previewProjectArchive, queueImportProjectArchive } from "@/services/projects";
+import { useJobsQueue } from "@/context/jobs-queue-context";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 export interface ImportProjectModalProps {
@@ -33,9 +34,8 @@ export interface ImportProjectModalProps {
 export function ImportProjectModal({
   open,
   onOpenChange,
-  onSuccess,
+  onSuccess: _onSuccess,
 }: ImportProjectModalProps) {
-  const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -111,6 +111,8 @@ export function ImportProjectModal({
     }
   };
 
+  const { openAndRefresh } = useJobsQueue();
+
   const handleImport = async () => {
     if (!selectedFile) return;
 
@@ -118,17 +120,14 @@ export function ImportProjectModal({
     setErrorMessage(null);
 
     try {
-      const imported = await importProjectArchive(
+      await queueImportProjectArchive(
         selectedFile,
         overrideTitle.trim() || undefined,
       );
+      toast.success("Project archive import queued — track progress in Jobs Queue.");
       onOpenChange(false);
       handleReset();
-      if (onSuccess) {
-        onSuccess(imported);
-      } else {
-        navigate(`/projects/${imported.id}`);
-      }
+      void openAndRefresh();
     } catch (err: unknown) {
       const msg =
         err instanceof Error

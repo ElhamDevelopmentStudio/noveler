@@ -117,6 +117,43 @@ export async function getRawManuscriptContent(
   return response.data.data;
 }
 
+import type { UnifiedJobItem } from "./jobs";
+
+export async function queueRawProjectExport(projectId: string): Promise<UnifiedJobItem> {
+  const response = await apiClient.get<ApiResponse<UnifiedJobItem>>(
+    `/projects/${projectId}/export?background=true`,
+  );
+  return response.data.data;
+}
+
+export async function queueFullProjectArchiveExport(projectId: string): Promise<UnifiedJobItem> {
+  const response = await apiClient.get<ApiResponse<UnifiedJobItem>>(
+    `/projects/${projectId}/export-archive?background=true`,
+  );
+  return response.data.data;
+}
+
+export async function queueImportProjectArchive(
+  file: File,
+  overrideTitle?: string,
+): Promise<UnifiedJobItem> {
+  const formData = new FormData();
+  formData.append("file", file);
+  if (overrideTitle && overrideTitle.trim()) {
+    formData.append("override_title", overrideTitle.trim());
+  }
+  const response = await apiClient.post<ApiResponse<UnifiedJobItem>>(
+    "/projects/import-archive?background=true",
+    formData,
+    {
+      headers: {
+        "Content-Type": "multipart/form-data",
+      },
+    },
+  );
+  return response.data.data;
+}
+
 export async function downloadProjectArchive(
   projectId: string,
   fallbackFilename: string = "novelova-project-export.zip",
