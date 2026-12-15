@@ -7,7 +7,7 @@ from typing import Any
 
 from app.db.base import Base
 from novelova_core.models import utc_now
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, JSON, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 

@@ -5,16 +5,17 @@ Revises: c4e7a9f2d8b1
 Create Date: 2026-12-02 11:45:00.000000
 
 """
-from typing import Sequence, Union
+
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "e9b4f2a1c6d3"
-down_revision: Union[str, Sequence[str], None] = "c4e7a9f2d8b1"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = "c4e7a9f2d8b1"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -75,7 +76,9 @@ def upgrade() -> None:
             sa.Column("take_number", sa.Integer(), nullable=False, server_default="1"),
             sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
             sa.Column("seed", sa.Integer(), nullable=True),
-            sa.Column("tts_model", sa.String(length=100), nullable=False, server_default="qwen3-tts"),
+            sa.Column(
+                "tts_model", sa.String(length=100), nullable=False, server_default="qwen3-tts"
+            ),
             sa.Column("tts_model_version", sa.String(length=255), nullable=True),
             sa.Column("tts_engine_version", sa.String(length=100), nullable=True),
             sa.Column("voice_id", sa.String(length=36), nullable=True),
@@ -94,9 +97,15 @@ def upgrade() -> None:
                 server_default=sa.func.now(),
             ),
         )
-        op.create_index("ix_segment_takes_segment_id", "segment_takes", ["segment_id"], unique=False)
-        op.create_index("ix_segment_takes_chapter_id", "segment_takes", ["chapter_id"], unique=False)
-        op.create_index("ix_segment_takes_project_id", "segment_takes", ["project_id"], unique=False)
+        op.create_index(
+            "ix_segment_takes_segment_id", "segment_takes", ["segment_id"], unique=False
+        )
+        op.create_index(
+            "ix_segment_takes_chapter_id", "segment_takes", ["chapter_id"], unique=False
+        )
+        op.create_index(
+            "ix_segment_takes_project_id", "segment_takes", ["project_id"], unique=False
+        )
         op.create_index(
             "ix_segment_takes_segment_number",
             "segment_takes",

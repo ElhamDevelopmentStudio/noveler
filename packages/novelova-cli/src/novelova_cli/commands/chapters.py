@@ -1,15 +1,17 @@
-from typing import Any
-import typer
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
 import time
+from typing import Any
+
+import typer
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
+
 from novelova_cli.client import NovelovaClient, NovelovaCliError
 from novelova_cli.commands.projects import _resolve_project_id
 from novelova_cli.output import (
+    output_result,
     print_error,
+    print_panel,
     print_success,
     print_table,
-    print_panel,
-    output_result,
 )
 
 app = typer.Typer(help="Chapter inspection, script segment review, and Stage B tagging")
@@ -17,7 +19,9 @@ app = typer.Typer(help="Chapter inspection, script segment review, and Stage B t
 
 @app.command("list")
 def list_chapters(
-    project_id: str = typer.Option(None, "--project", "-p", help="Target project ID (omitted = active project)"),
+    project_id: str = typer.Option(
+        None, "--project", "-p", help="Target project ID (omitted = active project)"
+    ),
     search: str = typer.Option(None, "--search", "-s", help="Search by title or chapter number"),
     limit: int = typer.Option(100, "--limit", "-n", help="Number of chapters to fetch"),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
@@ -41,17 +45,21 @@ def list_chapters(
         for c in items:
             status_val = c.get("status") or "parsed"
             is_tagged = bool(c.get("is_tagged")) or status_val == "tagged"
-            words = c.get("word_count") if c.get("word_count") is not None else c.get("total_words", 0)
+            words = (
+                c.get("word_count") if c.get("word_count") is not None else c.get("total_words", 0)
+            )
             audio_st = c.get("audio_job_status") or c.get("audio_status") or "none"
-            rows.append([
-                c.get("chapter_number") or (c.get("order_index", 0) + 1),
-                c.get("id"),
-                c.get("title"),
-                words,
-                status_val,
-                "✓" if is_tagged else "✗",
-                audio_st,
-            ])
+            rows.append(
+                [
+                    c.get("chapter_number") or (c.get("order_index", 0) + 1),
+                    c.get("id"),
+                    c.get("title"),
+                    words,
+                    status_val,
+                    "✓" if is_tagged else "✗",
+                    audio_st,
+                ]
+            )
         print_table(f"Chapters for Project {resolved_id}", columns, rows)
     except NovelovaCliError as e:
         print_error(f"Failed to list chapters: {e.message}", is_json=json_output)
@@ -61,8 +69,12 @@ def list_chapters(
 @app.command("show")
 def show_chapter(
     chapter_id: str = typer.Argument(..., help="Chapter ID"),
-    project_id: str = typer.Option(None, "--project", "-p", help="Target project ID (omitted = active project)"),
-    limit_segments: int = typer.Option(20, "--limit-segments", "-l", help="Number of script segments to display"),
+    project_id: str = typer.Option(
+        None, "--project", "-p", help="Target project ID (omitted = active project)"
+    ),
+    limit_segments: int = typer.Option(
+        20, "--limit-segments", "-l", help="Number of script segments to display"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """View chapter details and script segments with dialogue and speaker attributions."""
@@ -75,7 +87,11 @@ def show_chapter(
             return
 
         segments = data.get("segments", [])
-        words = data.get("word_count") if data.get("word_count") is not None else data.get("total_words", 0)
+        words = (
+            data.get("word_count")
+            if data.get("word_count") is not None
+            else data.get("total_words", 0)
+        )
         is_tagged = bool(data.get("is_tagged")) or data.get("status") == "tagged"
         audio_st = data.get("audio_job_status") or data.get("audio_status") or "none"
         content = (
@@ -99,7 +115,11 @@ def show_chapter(
                 if len(txt) > 80:
                     txt = txt[:77] + "..."
                 rows.append([s.get("order_index", 0), speaker, delivery, txt])
-            print_table(f"Script Segments (Showing first {len(preview_segments)} of {len(segments)})", columns, rows)
+            print_table(
+                f"Script Segments (Showing first {len(preview_segments)} of {len(segments)})",
+                columns,
+                rows,
+            )
     except NovelovaCliError as e:
         print_error(f"Failed to show chapter: {e.message}", is_json=json_output)
         raise typer.Exit(1)
@@ -107,14 +127,24 @@ def show_chapter(
 
 @app.command("tag")
 def tag_chapters(
-    project_id: str = typer.Option(None, "--project", "-p", help="Target project ID (omitted = active project)"),
+    project_id: str = typer.Option(
+        None, "--project", "-p", help="Target project ID (omitted = active project)"
+    ),
     start_chapter: int = typer.Option(None, "--start", "-s", help="Start chapter number (1-based)"),
     end_chapter: int = typer.Option(None, "--end", "-e", help="End chapter number (1-based)"),
     chapter_ids: list[str] = typer.Option(None, "--id", help="Specific chapter ID(s) to tag"),
-    resume: bool = typer.Option(True, "--resume/--no-resume", help="Resume and skip already tagged chapters"),
-    force: bool = typer.Option(False, "--force", "-f", help="Force re-tagging of already tagged chapters"),
-    offline: bool = typer.Option(False, "--offline", help="Use local fast heuristics without external LLM"),
-    watch: bool = typer.Option(True, "--watch/--no-watch", help="Follow job progress in real-time until completion"),
+    resume: bool = typer.Option(
+        True, "--resume/--no-resume", help="Resume and skip already tagged chapters"
+    ),
+    force: bool = typer.Option(
+        False, "--force", "-f", help="Force re-tagging of already tagged chapters"
+    ),
+    offline: bool = typer.Option(
+        False, "--offline", help="Use local fast heuristics without external LLM"
+    ),
+    watch: bool = typer.Option(
+        True, "--watch/--no-watch", help="Follow job progress in real-time until completion"
+    ),
     poll_interval: float = typer.Option(2.0, "--interval", help="Polling interval in seconds"),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
@@ -139,7 +169,9 @@ def tag_chapters(
                 output_result(job, is_json=True)
             else:
                 print_success(f"Stage B tagging job enqueued (Job ID: {job_id}).")
-                typer.echo(f"Check status with: novelova chapters tag-status --project {resolved_id}")
+                typer.echo(
+                    f"Check status with: novelova chapters tag-status --project {resolved_id}"
+                )
             return
 
         # Interactive progress watching
@@ -166,8 +198,14 @@ def tag_chapters(
 
                 if state in ("completed", "failed", "cancelled"):
                     if state == "completed":
-                        progress.update(task, completed=100, description="[bold green]Tagging completed![/bold green]")
-                        print_success("Stage B dialogue and character tagging completed successfully.")
+                        progress.update(
+                            task,
+                            completed=100,
+                            description="[bold green]Tagging completed![/bold green]",
+                        )
+                        print_success(
+                            "Stage B dialogue and character tagging completed successfully."
+                        )
                     elif state == "failed":
                         err = status_res.get("error_message") or "Unknown error"
                         print_error(f"Tagging job failed: {err}")
@@ -182,7 +220,9 @@ def tag_chapters(
 
 @app.command("tag-status")
 def tag_status(
-    project_id: str = typer.Option(None, "--project", "-p", help="Target project ID (omitted = active project)"),
+    project_id: str = typer.Option(
+        None, "--project", "-p", help="Target project ID (omitted = active project)"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """Check the real-time status and metrics of the latest Stage B tagging job."""

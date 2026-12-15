@@ -5,10 +5,22 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class VocalTraitsSchema(BaseModel):
-    pitch: str = Field(default="medium", description="Vocal pitch (e.g., deep baritone, bright soprano, gravelly low)")
-    timbre: str = Field(default="clear", description="Vocal texture/timbre (e.g., smooth, raspy, warm, crisp, resonant)")
-    cadence: str = Field(default="measured", description="Speaking rhythm & pacing (e.g., brisk, unhurried, commanding, hesitant)")
-    accent_or_style: str = Field(default="neutral", description="Accent, register, or speaking style (e.g., formal noble, streetwise, scholarly)")
+    pitch: str = Field(
+        default="medium",
+        description="Vocal pitch (e.g., deep baritone, bright soprano, gravelly low)",
+    )
+    timbre: str = Field(
+        default="clear",
+        description="Vocal texture/timbre (e.g., smooth, raspy, warm, crisp, resonant)",
+    )
+    cadence: str = Field(
+        default="measured",
+        description="Speaking rhythm & pacing (e.g., brisk, unhurried, commanding, hesitant)",
+    )
+    accent_or_style: str = Field(
+        default="neutral",
+        description="Accent, register, or speaking style (e.g., formal noble, streetwise, scholarly)",
+    )
 
 
 class CharacterRelationshipSchema(BaseModel):
@@ -17,8 +29,12 @@ class CharacterRelationshipSchema(BaseModel):
 
 
 class CharacterDossierSchema(BaseModel):
-    age_group: str = Field(default="adult", description="Estimated age range (e.g., late teens, late 20s, elderly)")
-    personality_traits: list[str] = Field(default_factory=list, description="3-6 concise personality traits")
+    age_group: str = Field(
+        default="adult", description="Estimated age range (e.g., late teens, late 20s, elderly)"
+    )
+    personality_traits: list[str] = Field(
+        default_factory=list, description="3-6 concise personality traits"
+    )
     vocal_traits: VocalTraitsSchema = Field(default_factory=VocalTraitsSchema)
     relationships: list[CharacterRelationshipSchema] = Field(default_factory=list)
     summary: str = Field(default="", description="2-3 sentence character profile for voice casting")

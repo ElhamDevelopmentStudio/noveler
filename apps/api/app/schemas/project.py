@@ -135,6 +135,3 @@ class ProjectArchivePreviewResponse(BaseModel):
     total_voices: int = 0
     total_sfx: int = 0
     total_foley_cues: int = 0
-
-
-

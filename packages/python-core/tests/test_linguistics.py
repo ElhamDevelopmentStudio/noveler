@@ -3,7 +3,6 @@
 import pytest
 from novelova_core.linguistics import (
     DISCOURSE_AND_GRAMMAR_STOPWORDS,
-    DISCOURSE_IDIOMS,
     GENERIC_TITLES_OF_ADDRESS,
     is_invalid_character_name,
 )
@@ -144,7 +143,9 @@ def test_generic_titles_of_address_coverage():
     ],
 )
 def test_is_invalid_character_name_rejects_non_characters(invalid_name: str):
-    assert is_invalid_character_name(invalid_name) is True, f"Expected '{invalid_name}' to be rejected as invalid"
+    assert is_invalid_character_name(invalid_name) is True, (
+        f"Expected '{invalid_name}' to be rejected as invalid"
+    )
 
 
 @pytest.mark.parametrize(
@@ -192,7 +193,9 @@ def test_is_invalid_character_name_rejects_non_characters(invalid_name: str):
     ],
 )
 def test_is_invalid_character_name_accepts_valid_characters(valid_name: str):
-    assert is_invalid_character_name(valid_name) is False, f"Expected '{valid_name}' to be accepted as valid"
+    assert is_invalid_character_name(valid_name) is False, (
+        f"Expected '{valid_name}' to be accepted as valid"
+    )
 
 
 @pytest.mark.parametrize(
@@ -223,7 +226,9 @@ def test_is_invalid_character_name_accepts_valid_characters(valid_name: str):
 def test_infer_name_gender_female(female_name: str):
     from novelova_core.linguistics import infer_name_gender
 
-    assert infer_name_gender(female_name) == "female", f"Expected '{female_name}' to infer as female"
+    assert infer_name_gender(female_name) == "female", (
+        f"Expected '{female_name}' to infer as female"
+    )
 
 
 @pytest.mark.parametrize(

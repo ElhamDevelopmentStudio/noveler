@@ -53,7 +53,9 @@ def test_phase1_item1_novel_sanitizer_patterns():
     assert sanitize_text_for_indextts25("He carried a .45 and a .308 rifle.") == (
         "He carried a forty-five and a three oh eight rifle."
     )
-    assert sanitize_text_for_indextts25("In the 1800's and the 80's, people dialed 9-1-1 24/7.") == (
+    assert sanitize_text_for_indextts25(
+        "In the 1800's and the 80's, people dialed 9-1-1 24/7."
+    ) == (
         "In the eighteen hundreds and the eighties, people dialed nine one one twenty four seven."
     )
 
@@ -76,7 +78,9 @@ def test_phase1_item3_inline_pronunciation_overrides():
     # Inline overrides resolve cleanly even if a conflicting global rule exists
     global_tear = _fake_rule("tear", "teer")
     synthesized = PronunciationService.apply_rules_to_text(src, [global_tear])
-    assert synthesized == "She red the letter with a teer in her eye, careful not to tare the paper."
+    assert (
+        synthesized == "She red the letter with a teer in her eye, careful not to tare the paper."
+    )
 
     # Display helper strips `{phonetic}` back to original spelling
     assert PronunciationService.strip_inline_overrides(src) == (
@@ -85,7 +89,10 @@ def test_phase1_item3_inline_pronunciation_overrides():
 
     # CMU tokens remain untouched alongside inline overrides
     cmu_src = "He read{reed} about <Seojun|S UH1 JH UW2 N>."
-    assert PronunciationService.apply_rules_to_text(cmu_src, []) == "He reed about <Seojun|S UH1 JH UW2 N>."
+    assert (
+        PronunciationService.apply_rules_to_text(cmu_src, [])
+        == "He reed about <Seojun|S UH1 JH UW2 N>."
+    )
 
 
 def test_phase1_item4_deterministic_rule_ordering_and_no_clobber():
@@ -96,8 +103,12 @@ def test_phase1_item4_deterministic_rule_ordering_and_no_clobber():
     ]
     rules_b = list(reversed(rules_a))
     text = "Lord Wind felt the cold wind."
-    assert PronunciationService.apply_rules_to_text(text, rules_a) == "Lord Wined felt the cold wend."
-    assert PronunciationService.apply_rules_to_text(text, rules_b) == "Lord Wined felt the cold wend."
+    assert (
+        PronunciationService.apply_rules_to_text(text, rules_a) == "Lord Wined felt the cold wend."
+    )
+    assert (
+        PronunciationService.apply_rules_to_text(text, rules_b) == "Lord Wined felt the cold wend."
+    )
 
     # No cascading double-substitution: rule1 output ("red") must not be re-matched by rule2 ("red" -> "blue")
     cascade_rules = [
@@ -110,9 +121,9 @@ def test_phase1_item4_deterministic_rule_ordering_and_no_clobber():
 
 
 def test_phase1_item6_kokoro_fixes_and_starter_pack():
-    assert PronunciationService.apply_kokoro_fixes("Aye, the cursed samurai amused them for eons.") == (
-        "eye, the curst samoorye amused them for eeons."
-    )
+    assert PronunciationService.apply_kokoro_fixes(
+        "Aye, the cursed samurai amused them for eons."
+    ) == ("eye, the curst samoorye amused them for eeons.")
     assert PronunciationService.apply_kokoro_fixes("It will amuse ye to prophesy.") == (
         "It will a muse yee to prophesee."
     )
@@ -157,7 +168,9 @@ def test_phase1_item11_worker_script_valid_python_and_acx_padding():
     ],
 )
 def test_phase1_item14_procedural_telecom_sfx(cue_name: str):
-    wav_bytes = generate_synthesized_foley_wav(cue_name, duration_ms=600, volume=0.8, sample_rate=16000)
+    wav_bytes = generate_synthesized_foley_wav(
+        cue_name, duration_ms=600, volume=0.8, sample_rate=16000
+    )
     with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
         assert wf.getnchannels() == 1
         assert wf.getsampwidth() == 2
@@ -186,7 +199,9 @@ def test_phase2_item2_harvard_sentences_and_voice_design_fallback():
         role_description="seasoned starship captain",
         dossier={
             "voice_design_prompt": "A resonant adult man in his late thirties with a warm baritone voice.",
-            "sample_lines": ["Legacy dossier dialogue that should be ignored in favor of Harvard sentences."],
+            "sample_lines": [
+                "Legacy dossier dialogue that should be ignored in favor of Harvard sentences."
+            ],
         },
     )
     prompt, lines = VoiceDesignService._build_default_prompt_and_lines(fake_char)
@@ -285,6 +300,3 @@ def test_phase2_items_9_10_12_13_15_all_wired_and_valid():
     assert "chatterbox_pacing_ellipsis" in worker_script
     assert "_crispvoice_master_pcm16" in worker_script
     assert "studio_44k" in worker_script
-
-
-

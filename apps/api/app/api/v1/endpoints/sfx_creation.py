@@ -55,7 +55,9 @@ async def get_sfx_creation_models(
 ):
     """List available T4-safe Text-to-SFX models."""
     models = list_sfx_design_models()
-    return ApiResponse(data={"models": models, "total": len(models)}, message="SFX models retrieved")
+    return ApiResponse(
+        data={"models": models, "total": len(models)}, message="SFX models retrieved"
+    )
 
 
 @router.post("/sfx-creation/sharpen-prompt")

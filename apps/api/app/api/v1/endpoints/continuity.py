@@ -316,7 +316,9 @@ async def list_continuity_facts(
     total = int((await db.execute(total_stmt)).scalar() or 0)
 
     rows_stmt = (
-        base.order_by(ContinuityFactModel.chapter_number.asc(), ContinuityFactModel.created_at.asc())
+        base.order_by(
+            ContinuityFactModel.chapter_number.asc(), ContinuityFactModel.created_at.asc()
+        )
         .limit(limit)
         .offset(offset)
     )

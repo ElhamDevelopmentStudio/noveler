@@ -43,7 +43,9 @@ async def get_stt_models(
 ):
     """List available T4-safe Speech-to-Text (ASR) models."""
     models = list_stt_models()
-    return ApiResponse(data={"models": models, "total": len(models)}, message="STT models retrieved")
+    return ApiResponse(
+        data={"models": models, "total": len(models)}, message="STT models retrieved"
+    )
 
 
 @router.post("/stt/jobs", status_code=202)
@@ -85,7 +87,9 @@ async def list_stt_jobs(
 ):
     """List recent Speech to Text jobs for the current user."""
     jobs = await SpeechToTextService.list_jobs(current_user.id, db, limit=limit)
-    return ApiResponse(data={"jobs": jobs, "total": len(jobs)}, message="Transcription jobs retrieved")
+    return ApiResponse(
+        data={"jobs": jobs, "total": len(jobs)}, message="Transcription jobs retrieved"
+    )
 
 
 @router.get("/stt/jobs/{job_id}")

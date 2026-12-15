@@ -43,7 +43,9 @@ async def get_current_user(
 ) -> UserModel:
     """Validate bearer access token or long-lived API key and return active UserModel."""
     # 1. Check for long-lived API token via X-API-Key header or Bearer prefix nv_live_
-    raw_api_key = request.headers.get("x-api-key") or (token if token and token.startswith("nv_live_") else None)
+    raw_api_key = request.headers.get("x-api-key") or (
+        token if token and token.startswith("nv_live_") else None
+    )
     if raw_api_key:
         api_key_hash = hash_api_token(raw_api_key)
         stmt = (

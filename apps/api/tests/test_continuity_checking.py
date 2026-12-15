@@ -101,7 +101,9 @@ async def _seed_continuity_project() -> dict[str, str]:
             slug="yerial",
             gender="female",
             dialogue_count=2,
-            aliases=["Head Maid"],  # Triggers IDENTITY_TRANSLITERATION_DRIFT + IDENTITY_ALIAS_COLLISION
+            aliases=[
+                "Head Maid"
+            ],  # Triggers IDENTITY_TRANSLITERATION_DRIFT + IDENTITY_ALIAS_COLLISION
         )
         julie = CharacterModel(
             id=str(uuid.uuid4()),
@@ -451,7 +453,12 @@ def test_tier2_hybrid_llm_adjudication_mocked(client):
                 )
         return (
             LLMAdjudicationBatchSchema(decisions=decisions),
-            {"prompt_tokens": 1200, "completion_tokens": 250, "total_tokens": 1450, "cached_tokens": 400},
+            {
+                "prompt_tokens": 1200,
+                "completion_tokens": 250,
+                "total_tokens": 1450,
+                "cached_tokens": 400,
+            },
         )
 
     async def _run_hybrid():

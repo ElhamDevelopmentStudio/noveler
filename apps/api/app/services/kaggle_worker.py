@@ -3,8 +3,6 @@ import io
 import json
 import os
 import re
-import shutil
-import subprocess
 import tempfile
 import time
 import uuid
@@ -12,18 +10,18 @@ import wave
 from datetime import UTC, datetime
 from typing import Any
 
+import inflect
 from app.core.config import settings
 from app.core.security import decrypt_secret
+from app.core.storage import get_cached_presigned_url, get_s3_client
 from app.models.chapter import ChapterModel
 from app.models.kaggle_account import KaggleAccountModel
 from app.models.project import ProjectModel
 from app.models.user import UserModel
-from app.core.storage import get_cached_presigned_url, get_s3_client
 from app.services.attachment import AttachmentService
-from novelova_core.exceptions import AppError, NotFoundError
+from novelova_core.exceptions import AppError
 from novelova_core.logging import setup_logger
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 logger = setup_logger("novelova.kaggle_worker")
@@ -59,9 +57,6 @@ _STUTTER_SYLLABLE_MAP: dict[str, str] = {
 _ISOLATED_STUTTER_RE = re.compile(
     r"(?<![A-Za-z0-9<|])([B-DF-HJ-NP-TV-Zb-df-hj-np-tv-z])(\.{2,3}|—|–|-)(\s*)([A-Za-z]{2,})"
 )
-
-
-import inflect
 
 _inflect_engine = inflect.engine()
 
@@ -344,7 +339,7 @@ print("=====================================================")
 print("🎧 Noveler Kaggle Session Worker Starting...")
 print("Job ID: {job_id}")
 print("TTS Model Engine: {tts_model}")
-print("Cache Mode: {'Dataset Pre-mounted (<1s startup)' if cache_to_dataset else 'Ephemeral Single-Run (Dynamic download)'}")
+print("Cache Mode: {"Dataset Pre-mounted (<1s startup)" if cache_to_dataset else "Ephemeral Single-Run (Dynamic download)"}")
 print("=====================================================")
 
 # 0. Zero-Latency Import Setup from Pre-Mounted Dataset
@@ -378,10 +373,10 @@ except ImportError:
     import boto3
 
 # 2. Configure S3/R2 client
-R2_ENDPOINT = "{r2_endpoint or ''}"
-R2_BUCKET = "{r2_bucket or 'novelova'}"
-R2_ACCESS_KEY = "{r2_access_key or ''}"
-R2_SECRET_KEY = "{r2_secret_key or ''}"
+R2_ENDPOINT = "{r2_endpoint or ""}"
+R2_BUCKET = "{r2_bucket or "novelova"}"
+R2_ACCESS_KEY = "{r2_access_key or ""}"
+R2_SECRET_KEY = "{r2_secret_key or ""}"
 
 s3 = None
 if R2_ENDPOINT and R2_ACCESS_KEY and R2_SECRET_KEY:
@@ -2275,7 +2270,7 @@ for ch in chapters:
 
         clean_text = clean_text_for_foley(text, sfx_cues) if sfx_cues else text
         # Strip leading dashes / hyphens / em-dashes to avoid TTS grunting "Ugh"
-        clean_text = re.sub(r"^[—–\-─\s]+", "", clean_text).strip()
+        clean_text = re.sub(r"^[—–\\-─\\s]+", "", clean_text).strip()
         # Non-destructively inject validated Stage B spell_tokens & inline_pause hints
         clean_text = _apply_prosody_hints_worker(clean_text, seg.get("emotion_profile"))
         # Apply model-agnostic novel token normalization (abbreviations, times, decades, calibers, acronyms)
@@ -3148,16 +3143,19 @@ def scale_narrator_emotion_profile(
     narrator_speed: float = 1.2,
 ) -> dict[str, Any] | None:
     """Keep Narrator delivery natural and relaxed (no forced word-pressing) at 1.2x speed while keeping dialogue untouched."""
-    is_narrator = (
-        (speaker or "").strip().lower() == "narrator"
-        or (delivery_type or "").strip().lower() == "narration"
-    )
+    is_narrator = (speaker or "").strip().lower() == "narrator" or (
+        delivery_type or ""
+    ).strip().lower() == "narration"
     if not is_narrator:
         return emotion_profile
 
     ep = dict(emotion_profile) if isinstance(emotion_profile, dict) else {}
     raw_vec = ep.get("vector")
-    has_active_emotion = isinstance(raw_vec, list) and len(raw_vec) == 8 and max(float(v) for v in raw_vec[:7]) >= 0.15
+    has_active_emotion = (
+        isinstance(raw_vec, list)
+        and len(raw_vec) == 8
+        and max(float(v) for v in raw_vec[:7]) >= 0.15
+    )
     if has_active_emotion:
         ep["vector"] = [round(float(v) * scale, 3) for v in raw_vec[:7]] + [0.0]
         raw_alpha = float(ep.get("emo_alpha", 0.22))
@@ -3221,14 +3219,20 @@ class KaggleWorkerService:
 
         char_list: list[Any] = []
         try:
-            if attributes.instance_state(project).attrs.characters.loaded_value is not attributes.NO_VALUE:
+            if (
+                attributes.instance_state(project).attrs.characters.loaded_value
+                is not attributes.NO_VALUE
+            ):
                 char_list = list(project.characters)
         except Exception:
             pass
 
         sfx_list: list[Any] = []
         try:
-            if attributes.instance_state(project).attrs.sfx_items.loaded_value is not attributes.NO_VALUE:
+            if (
+                attributes.instance_state(project).attrs.sfx_items.loaded_value
+                is not attributes.NO_VALUE
+            ):
                 sfx_list = list(project.sfx_items)
         except Exception:
             pass
@@ -3238,18 +3242,22 @@ class KaggleWorkerService:
             async with factory() as session:
                 if not char_list:
                     c_res = await session.execute(
-                        select(CharacterModel).where(CharacterModel.project_id == project.id).order_by(CharacterModel.name)
+                        select(CharacterModel)
+                        .where(CharacterModel.project_id == project.id)
+                        .order_by(CharacterModel.name)
                     )
                     char_list = list(c_res.scalars().all())
                 if not sfx_list:
                     s_res = await session.execute(
-                        select(SFXModel).where(
+                        select(SFXModel)
+                        .where(
                             or_(
                                 SFXModel.project_id == project.id,
                                 SFXModel.is_global.is_(True),
                                 SFXModel.project_id.is_(None),
                             )
-                        ).order_by(SFXModel.created_at.desc())
+                        )
+                        .order_by(SFXModel.created_at.desc())
                     )
                     sfx_list = list(s_res.scalars().all())
 
@@ -3257,7 +3265,11 @@ class KaggleWorkerService:
         for char in char_list:
             v_id = char.assigned_voice_id
             v_name = char.assigned_voice_name
-            if not v_id and not getattr(char, "is_system", False) and char.name.lower() != "narrator":
+            if (
+                not v_id
+                and not getattr(char, "is_system", False)
+                and char.name.lower() != "narrator"
+            ):
                 if (char.gender or "").lower() == "female" and def_female_id:
                     v_id = def_female_id
                     v_name = def_female_name
@@ -3284,7 +3296,7 @@ class KaggleWorkerService:
         referenced_sfx_ids: set[str] = set()
         referenced_sfx_names: set[str] = set()
         for ch in target_chapters:
-            for s in (ch.segments or []):
+            for s in ch.segments or []:
                 if getattr(s, "speaker", None):
                     used_speakers.add(s.speaker)
                 if getattr(s, "character_id", None):
@@ -3293,7 +3305,7 @@ class KaggleWorkerService:
                     referenced_sfx_ids.add(s.atmosphere_id)
                 if getattr(s, "atmosphere_name", None):
                     referenced_sfx_names.add(str(s.atmosphere_name).strip().lower())
-                for cue in (getattr(s, "sfx_cues", None) or []):
+                for cue in getattr(s, "sfx_cues", None) or []:
                     if cue.get("sfx_id"):
                         referenced_sfx_ids.add(cue["sfx_id"])
                     c_name = cue.get("sfx_name") or cue.get("name")
@@ -3305,7 +3317,12 @@ class KaggleWorkerService:
         for c_key, cinfo in characters_map.items():
             if not cinfo.get("voice_id"):
                 continue
-            if not target_chapters or c_key in used_speakers or c_key in used_char_ids or c_key == "Narrator":
+            if (
+                not target_chapters
+                or c_key in used_speakers
+                or c_key in used_char_ids
+                or c_key == "Narrator"
+            ):
                 referenced_voice_ids.add(cinfo["voice_id"])
         if def_male_id:
             referenced_voice_ids.add(def_male_id)
@@ -3334,15 +3351,23 @@ class KaggleWorkerService:
                         "gender": v.gender,
                         "audio_url": audio_url,
                         "audio_storage_key": v.audio_storage_key,
-                        "updated_at": v.updated_at.isoformat() if getattr(v, "updated_at", None) else None,
+                        "updated_at": v.updated_at.isoformat()
+                        if getattr(v, "updated_at", None)
+                        else None,
                         "reference_text": v.reference_text,
                         "default_seed": getattr(v, "default_seed", None),
                     }
         except Exception as exc:
-            logger.warning("Could not query voices from DB for manifest: %s. Using project.voices fallback.", exc)
+            logger.warning(
+                "Could not query voices from DB for manifest: %s. Using project.voices fallback.",
+                exc,
+            )
             v_list: list[Any] = []
             try:
-                if attributes.instance_state(project).attrs.voices.loaded_value is not attributes.NO_VALUE:
+                if (
+                    attributes.instance_state(project).attrs.voices.loaded_value
+                    is not attributes.NO_VALUE
+                ):
                     v_list = list(project.voices)
             except Exception:
                 pass
@@ -3400,23 +3425,24 @@ class KaggleWorkerService:
                 logger.warning("Could not query global sfx items for manifest: %s", exc)
 
         # Fetch active pronunciation rules for project
+        import re
+
         from app.models.pronunciation import PronunciationRuleModel
         from app.services.pronunciation import PronunciationService
-        import re
+
         project_pron_rules = []
         try:
             from app.db.session import get_session_factory
+
             factory = get_session_factory()
             async with factory() as session:
-                pron_stmt = (
-                    select(PronunciationRuleModel)
-                    .where(PronunciationRuleModel.project_id == project.id, PronunciationRuleModel.is_active == True)
+                pron_stmt = select(PronunciationRuleModel).where(
+                    PronunciationRuleModel.project_id == project.id,
+                    PronunciationRuleModel.is_active.is_(True),
                 )
                 project_pron_rules = list((await session.execute(pron_stmt)).scalars().all())
         except Exception as exc:
             logger.warning("Could not query pronunciation rules for manifest: %s", exc)
-
-        import hashlib
 
         manifest_chapters = []
         narrator_info = characters_map.get("Narrator", {})
@@ -3436,7 +3462,9 @@ class KaggleWorkerService:
             # Prepend spoken chapter intro ("Chapter X: Chapter title") unless segment 0 already announces it
             intro_text = format_chapter_title_intro(ch.chapter_number, ch.title)
             if project_pron_rules:
-                intro_text = PronunciationService.apply_rules_to_text(intro_text, project_pron_rules, None)
+                intro_text = PronunciationService.apply_rules_to_text(
+                    intro_text, project_pron_rules, None
+                )
             first_seg_text = (sorted_segs[0].text or "").strip() if sorted_segs else ""
             already_has_intro = bool(
                 re.match(rf"^chapter\s+{ch.chapter_number}\b", first_seg_text, flags=re.IGNORECASE)
@@ -3490,7 +3518,9 @@ class KaggleWorkerService:
                 # Strip leading dashes and apply active pronunciation rules
                 raw_text = re.sub(r"^[—–\-─\s]+", "", raw_text).strip()
                 if project_pron_rules:
-                    raw_text = PronunciationService.apply_rules_to_text(raw_text, project_pron_rules, s.id)
+                    raw_text = PronunciationService.apply_rules_to_text(
+                        raw_text, project_pron_rules, s.id
+                    )
                 raw_text = re.sub(r"^[—–\-─\s]+", "", raw_text).strip()
 
                 seg_voice_id = characters_map.get(s.speaker, {}).get("voice_id")
@@ -3500,7 +3530,9 @@ class KaggleWorkerService:
                     if seg_voice_id
                     else None
                 )
-                seg_filter_id = s.voice_filter_id or characters_map.get(s.speaker, {}).get("voice_filter_id")
+                seg_filter_id = s.voice_filter_id or characters_map.get(s.speaker, {}).get(
+                    "voice_filter_id"
+                )
                 seg_sfx = s.sfx_cues or []
                 seg_emotion_profile = scale_narrator_emotion_profile(
                     getattr(s, "emotion_profile", None),
@@ -3568,11 +3600,15 @@ class KaggleWorkerService:
             "lane_index": lane_index,
             "created_at": datetime.now(UTC).isoformat(),
             "audio_pacing": normalize_audio_pacing(project_cfg.get("audio_pacing")),
-            "enable_qwen3_codec_compile": bool(project_cfg.get("enable_qwen3_codec_compile", False)),
+            "enable_qwen3_codec_compile": bool(
+                project_cfg.get("enable_qwen3_codec_compile", False)
+            ),
             "qwen3_compile_min_segments": int(project_cfg.get("qwen3_compile_min_segments", 40)),
             "clean_reference_voices": bool(project_cfg.get("clean_reference_voices", False)),
             "enable_neural_denoise": bool(project_cfg.get("enable_neural_denoise", False)),
-            "chatterbox_pacing_ellipsis": bool(project_cfg.get("chatterbox_pacing_ellipsis", False)),
+            "chatterbox_pacing_ellipsis": bool(
+                project_cfg.get("chatterbox_pacing_ellipsis", False)
+            ),
             "enable_crispvoice": bool(project_cfg.get("enable_crispvoice", False)),
             "mastering_quality": str(project_cfg.get("mastering_quality", "standard")),
             "default_male_voice_id": def_male_id,
@@ -3583,7 +3619,6 @@ class KaggleWorkerService:
             "sfx_library": sfx_library_map,
             "chapters": manifest_chapters,
         }
-
 
         # Upload manifest to R2 if configured
         s3 = get_s3_client()
@@ -3618,7 +3653,9 @@ class KaggleWorkerService:
     ) -> dict[str, Any]:
         """Deploy and push Kaggle Session Worker notebook with Kokoro/Chatterbox model."""
         job_id = job_id or str(uuid.uuid4())
-        tts_model = (tts_model_override.strip().lower() if tts_model_override else None) or cls.get_user_tts_model(user)
+        tts_model = (
+            tts_model_override.strip().lower() if tts_model_override else None
+        ) or cls.get_user_tts_model(user)
 
         target_chapters = chapters if chapters is not None else ([chapter] if chapter else [])
 
@@ -3662,7 +3699,9 @@ class KaggleWorkerService:
 
                 dataset_sources = []
                 if cache_to_dataset:
-                    ds_owner = getattr(settings, "KAGGLE_DATASET_NAMESPACE", None) or account.username
+                    ds_owner = (
+                        getattr(settings, "KAGGLE_DATASET_NAMESPACE", None) or account.username
+                    )
                     primary_ds = f"{ds_owner}/noveler-models"
                     if primary_ds not in dataset_sources:
                         dataset_sources.append(primary_ds)
@@ -3673,8 +3712,13 @@ class KaggleWorkerService:
                             dataset_sources.append(cb_ds)
 
                     from app.core.tts_catalog import get_model_spec
+
                     model_spec = get_model_spec(tts_model)
-                    if model_spec.dataset_slug and model_spec.dataset_slug not in ("noveler-models", "novelova-runtime-core", "novelova-chatterbox"):
+                    if model_spec.dataset_slug and model_spec.dataset_slug not in (
+                        "noveler-models",
+                        "novelova-runtime-core",
+                        "novelova-chatterbox",
+                    ):
                         model_ds_ref = f"{ds_owner}/{model_spec.dataset_slug}"
                         if model_ds_ref not in dataset_sources:
                             dataset_sources.append(model_ds_ref)
@@ -3707,9 +3751,13 @@ class KaggleWorkerService:
                 except Exception as exc:
                     logger.error("Kaggle kernel push failed: %s", exc)
                     if allow_dev_offline:
-                        logger.info("Falling back to local offline simulation (allow_dev_offline=True)")
+                        logger.info(
+                            "Falling back to local offline simulation (allow_dev_offline=True)"
+                        )
                         asyncio.create_task(
-                            cls._simulate_worker_execution(job_id, project, target_chapters, tts_model, account.id)
+                            cls._simulate_worker_execution(
+                                job_id, project, target_chapters, tts_model, account.id
+                            )
                         )
                     else:
                         raise AppError(
@@ -3718,9 +3766,15 @@ class KaggleWorkerService:
                         )
         else:
             # Offline / local dev simulation
-            logger.info("Executing offline session worker simulation for Job %s with %d chapters", job_id, len(target_chapters))
+            logger.info(
+                "Executing offline session worker simulation for Job %s with %d chapters",
+                job_id,
+                len(target_chapters),
+            )
             asyncio.create_task(
-                cls._simulate_worker_execution(job_id, project, target_chapters, tts_model, account.id)
+                cls._simulate_worker_execution(
+                    job_id, project, target_chapters, tts_model, account.id
+                )
             )
 
         return {
@@ -3748,7 +3802,11 @@ class KaggleWorkerService:
                     Bucket=settings.R2_BUCKET,
                     Key=shutdown_key,
                     Body=json.dumps(
-                        {"command": "shutdown", "job_id": job_id, "timestamp": datetime.now(UTC).isoformat()}
+                        {
+                            "command": "shutdown",
+                            "job_id": job_id,
+                            "timestamp": datetime.now(UTC).isoformat(),
+                        }
                     ).encode("utf-8"),
                     ContentType="application/json",
                 )
@@ -3795,7 +3853,9 @@ class KaggleWorkerService:
             for ch in chapter_list:
                 # Check for shutdown signal
                 if f"shutdown:{job_id}" in cls._in_memory_receipts:
-                    logger.info("Simulated worker for job %s aborted due to shutdown signal.", job_id)
+                    logger.info(
+                        "Simulated worker for job %s aborted due to shutdown signal.", job_id
+                    )
                     break
 
                 alignments = []
@@ -3807,7 +3867,9 @@ class KaggleWorkerService:
                     if f"shutdown:{job_id}" in cls._in_memory_receipts:
                         break
                     char_obj = next((c for c in sim_char_list if c.name == s.speaker), None)
-                    eff_filter = s.voice_filter_id or (char_obj.voice_filter_id if char_obj else None)
+                    eff_filter = s.voice_filter_id or (
+                        char_obj.voice_filter_id if char_obj else None
+                    )
                     seg_bytes, dur_ms = generate_segment_take_wav(
                         s.text,
                         gender=s.speaker_gender or "male",
@@ -3843,8 +3905,11 @@ class KaggleWorkerService:
                                     content_type="audio/wav",
                                     db=session,
                                 )
-                        except Exception as exc:
-                            seg_audio_url = presign_r2_url_or_key(seg_take_key) or f"/api/v1/attachments/take_{s.id[:8]}.wav"
+                        except Exception:
+                            seg_audio_url = (
+                                presign_r2_url_or_key(seg_take_key)
+                                or f"/api/v1/attachments/take_{s.id[:8]}.wav"
+                            )
 
                     seg_receipt_data = {
                         "job_id": job_id,
@@ -3873,15 +3938,17 @@ class KaggleWorkerService:
                         except Exception as exc:
                             logger.warning("Could not upload segment receipt to R2: %s", exc)
 
-                    alignments.append({
-                        "segment_id": s.id,
-                        "order_index": s.order_index,
-                        "start_ms": start_ms,
-                        "end_ms": end_ms,
-                        "duration_ms": dur_ms,
-                        "storage_key": seg_take_key,
-                        "audio_url": None,
-                    })
+                    alignments.append(
+                        {
+                            "segment_id": s.id,
+                            "order_index": s.order_index,
+                            "start_ms": start_ms,
+                            "end_ms": end_ms,
+                            "duration_ms": dur_ms,
+                            "storage_key": seg_take_key,
+                            "audio_url": None,
+                        }
+                    )
                     current_ms = end_ms + 300
 
                     try:
@@ -3920,7 +3987,11 @@ class KaggleWorkerService:
                         }
                         for s, a in zip(sorted_segs, alignments)
                     ]
-                    from app.services.audio_effects import build_atmosphere_spans, overlay_atmosphere_to_master
+                    from app.services.audio_effects import (
+                        build_atmosphere_spans,
+                        overlay_atmosphere_to_master,
+                    )
+
                     atmo_spans = build_atmosphere_spans(segments_timings)
                     if atmo_spans:
                         stitched_bytes = overlay_atmosphere_to_master(
@@ -3945,8 +4016,14 @@ class KaggleWorkerService:
                                     .options(selectinload(ChapterModel.segments))
                                 )
                                 ch_obj = (await session.execute(ch_stmt)).scalar_one_or_none()
-                                is_retake = (ch_obj.title or "").startswith("Retake:") if ch_obj else False
-                                if ch_obj and not is_retake and f"shutdown:{job_id}" not in cls._in_memory_receipts:
+                                is_retake = (
+                                    (ch_obj.title or "").startswith("Retake:") if ch_obj else False
+                                )
+                                if (
+                                    ch_obj
+                                    and not is_retake
+                                    and f"shutdown:{job_id}" not in cls._in_memory_receipts
+                                ):
                                     ch_obj.audio_url = full_audio_url
                                     ch_obj.audio_job_status = "complete"
                                     ch_obj.status = "complete"
@@ -3989,7 +4066,9 @@ class KaggleWorkerService:
                 try:
                     factory = get_session_factory()
                     async with factory() as session:
-                        acc_stmt = select(KaggleAccountModel).where(KaggleAccountModel.id == account_id)
+                        acc_stmt = select(KaggleAccountModel).where(
+                            KaggleAccountModel.id == account_id
+                        )
                         acc_obj = (await session.execute(acc_stmt)).scalar_one_or_none()
                         if acc_obj and acc_obj.status == "in_use":
                             still_running_stmt = (
@@ -4000,7 +4079,9 @@ class KaggleWorkerService:
                                 )
                                 .limit(1)
                             )
-                            has_running = (await session.execute(still_running_stmt)).scalar_one_or_none()
+                            has_running = (
+                                await session.execute(still_running_stmt)
+                            ).scalar_one_or_none()
                             if not has_running:
                                 acc_obj.status = "available"
                                 await session.commit()
@@ -4050,13 +4131,15 @@ class KaggleWorkerService:
         return await asyncio.to_thread(cls._sync_check_job_receipt, job_id, chapter_number)
 
     @classmethod
-    def _sync_check_segment_receipts(cls, job_id: str, project_id: str) -> dict[str, dict[str, Any]]:
+    def _sync_check_segment_receipts(
+        cls, job_id: str, project_id: str
+    ) -> dict[str, dict[str, Any]]:
         """Internal synchronous helper to poll segment receipts via worker thread."""
         results: dict[str, dict[str, Any]] = {}
         prefix_mem = f"seg:{job_id}:"
         for k, v in list(cls._in_memory_receipts.items()):
             if k.startswith(prefix_mem):
-                seg_id = k[len(prefix_mem):]
+                seg_id = k[len(prefix_mem) :]
                 results[seg_id] = v
 
         s3 = get_s3_client()
@@ -4084,8 +4167,13 @@ class KaggleWorkerService:
                         try:
                             obj = s3.get_object(Bucket=settings.R2_BUCKET, Key=key)
                             seg_data = json.loads(obj["Body"].read().decode("utf-8"))
-                            storage_key = seg_data.get("storage_key") or f"projects/{project_id}/audio/takes/{seg_id}.wav"
-                            seg_data["audio_url"] = get_cached_presigned_url(storage_key, expires_in=86400)
+                            storage_key = (
+                                seg_data.get("storage_key")
+                                or f"projects/{project_id}/audio/takes/{seg_id}.wav"
+                            )
+                            seg_data["audio_url"] = get_cached_presigned_url(
+                                storage_key, expires_in=86400
+                            )
 
                             results[seg_id] = seg_data
                             if len(cls._in_memory_receipts) >= 5000:

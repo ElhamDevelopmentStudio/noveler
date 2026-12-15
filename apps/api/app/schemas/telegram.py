@@ -12,13 +12,24 @@ class TelegramSettingsResponse(BaseModel):
 
 class TelegramSettingsUpdate(BaseModel):
     enabled: bool
-    bot_token: str | None = Field(default=None, description="Plaintext bot token. If omitted or masked, existing token is preserved.")
-    chat_id: str | None = Field(default=None, description="Target Telegram chat ID or channel handle.")
+    bot_token: str | None = Field(
+        default=None,
+        description="Plaintext bot token. If omitted or masked, existing token is preserved.",
+    )
+    chat_id: str | None = Field(
+        default=None, description="Target Telegram chat ID or channel handle."
+    )
 
 
 class TelegramTestRequest(BaseModel):
-    bot_token: str | None = Field(default=None, description="Optional token to test before saving. If omitted, uses saved token.")
-    chat_id: str | None = Field(default=None, description="Optional chat ID to test before saving. If omitted, uses saved chat ID.")
+    bot_token: str | None = Field(
+        default=None,
+        description="Optional token to test before saving. If omitted, uses saved token.",
+    )
+    chat_id: str | None = Field(
+        default=None,
+        description="Optional chat ID to test before saving. If omitted, uses saved chat ID.",
+    )
 
 
 class TelegramTestResponse(BaseModel):
@@ -29,7 +40,10 @@ class TelegramTestResponse(BaseModel):
 
 
 class TelegramSendChapterRequest(BaseModel):
-    force_preview: bool = Field(default=False, description="Send synthetic audio preview if full master audio is not yet rendered.")
+    force_preview: bool = Field(
+        default=False,
+        description="Send synthetic audio preview if full master audio is not yet rendered.",
+    )
 
 
 class TelegramSendChapterResponse(BaseModel):
@@ -48,10 +62,19 @@ class TelegramSendBatchRequest(BaseModel):
         default="all_synthesized",
         description="Selection mode: all_synthesized, selected, or range",
     )
-    chapter_ids: list[str] | None = Field(default=None, description="Explicit list of chapter IDs when mode='selected'")
-    range_start: int | None = Field(default=None, description="Starting chapter number when mode='range'")
-    range_end: int | None = Field(default=None, description="Ending chapter number when mode='range'")
-    force_preview: bool = Field(default=False, description="Whether to send preview tracks for chapters without full master audio")
+    chapter_ids: list[str] | None = Field(
+        default=None, description="Explicit list of chapter IDs when mode='selected'"
+    )
+    range_start: int | None = Field(
+        default=None, description="Starting chapter number when mode='range'"
+    )
+    range_end: int | None = Field(
+        default=None, description="Ending chapter number when mode='range'"
+    )
+    force_preview: bool = Field(
+        default=False,
+        description="Whether to send preview tracks for chapters without full master audio",
+    )
 
 
 class TelegramSendBatchResponse(BaseModel):

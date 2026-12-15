@@ -12,8 +12,9 @@ Strictly isolated from production synthesis pipelines. Provides:
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
-from typing import Any, Sequence
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -41,19 +42,40 @@ BENCHMARK_CATEGORIES: tuple[str, ...] = (
 
 _RAW_BENCHMARK_SPECS: dict[str, list[tuple[str, str]]] = {
     "neutral_narration": [
-        ("The harbor fog lifted just before noon, revealing the weathered hulls of three merchant vessels.", "Calm narration."),
-        ("Elena folded the parchment twice and slid it beneath the brass paperweight.", "Neutral, even narration."),
-        ("Along the northern ridge, pine needles carpeted the narrow stone stairs.", "Measured narration."),
-        ("A faint draft stirred the tapestries hanging beside the arched doorway.", "Quiet, steady narration."),
-        ("Marcus checked his pocket watch and turned down the cobblestone lane.", "Calm narration."),
-        ("The archive smelled of cedarwood, dry ink, and decades of undisturbed dust.", "Warm, measured narration."),
+        (
+            "The harbor fog lifted just before noon, revealing the weathered hulls of three merchant vessels.",
+            "Calm narration.",
+        ),
+        (
+            "Elena folded the parchment twice and slid it beneath the brass paperweight.",
+            "Neutral, even narration.",
+        ),
+        (
+            "Along the northern ridge, pine needles carpeted the narrow stone stairs.",
+            "Measured narration.",
+        ),
+        (
+            "A faint draft stirred the tapestries hanging beside the arched doorway.",
+            "Quiet, steady narration.",
+        ),
+        (
+            "Marcus checked his pocket watch and turned down the cobblestone lane.",
+            "Calm narration.",
+        ),
+        (
+            "The archive smelled of cedarwood, dry ink, and decades of undisturbed dust.",
+            "Warm, measured narration.",
+        ),
         ("By dusk the rain had slowed to a fine mist over the courtyard.", "Even narration."),
         ("Three iron lanterns burned at the entrance to the lower vault.", "Steady narration."),
         ("She set the ceramic cup on the saucer without making a sound.", "Calm narration."),
         ("The ledger remained open to the final page of autumn accounts.", "Neutral narration."),
     ],
     "sadness_grief": [
-        ("We promised we would come back before winter, and now the house is empty.", "Quiet sorrow, voice wavering."),
+        (
+            "We promised we would come back before winter, and now the house is empty.",
+            "Quiet sorrow, voice wavering.",
+        ),
         ("I kept his compass in my coat pocket for seven years.", "Soft grief, slow delivery."),
         ("There is nothing left of the orchard where we used to sit.", "Heavy, somber tone."),
         ("She did not even get to hear the bells ring one last time.", "Tearful, breathy sorrow."),
@@ -65,33 +87,69 @@ _RAW_BENCHMARK_SPECS: dict[str, list[tuple[str, str]]] = {
         ("Leave the lantern burning anyway, just in case.", "Weary, resigned sadness."),
     ],
     "anger_frustration": [
-        ("You knew the seal was broken and you sent them down there anyway!", "Furious, sharp delivery."),
+        (
+            "You knew the seal was broken and you sent them down there anyway!",
+            "Furious, sharp delivery.",
+        ),
         ("Do not stand there telling me this was an unavoidable mistake!", "Cold anger, clipped."),
-        ("I warned the council three times before the floodgates failed.", "Bitter frustration, tight voice."),
+        (
+            "I warned the council three times before the floodgates failed.",
+            "Bitter frustration, tight voice.",
+        ),
         ("Take your hand off the ledger before I call the watch.", "Low, threatening fury."),
         ("How many more names have to vanish before you open your eyes?", "Exasperated, forceful."),
         ("Enough! Not another word about patience or protocol!", "Explosive anger, loud."),
         ("You traded their safety for a signature on a piece of paper.", "Scathing, tight fury."),
-        ("Get out of my study and do not come back until you have answers.", "Commanding anger, sharp."),
-        ("I am tired of cleaning up the ruins you leave behind.", "Exhausted frustration, gravelly."),
+        (
+            "Get out of my study and do not come back until you have answers.",
+            "Commanding anger, sharp.",
+        ),
+        (
+            "I am tired of cleaning up the ruins you leave behind.",
+            "Exhausted frustration, gravelly.",
+        ),
         ("Never lie to me about the vault again.", "Icy, controlled rage."),
     ],
     "fear_tension": [
-        ("Did you hear that? Something is moving behind the inner wall.", "Tense, breathless fear."),
+        (
+            "Did you hear that? Something is moving behind the inner wall.",
+            "Tense, breathless fear.",
+        ),
         ("Do not look down—just keep your feet on the narrow ledge.", "Urgent, strained whisper."),
-        ("The lock just clicked from the outside; we are trapped in here.", "Panicked, rapid delivery."),
-        ("Stay back from the water, the current is pulling under the pilings.", "Alarmed, tight voice."),
-        ("Someone has been in this room within the last five minutes.", "Suspicious, hushed tension."),
-        ("If the lantern goes out now, we will never find the stairwell.", "Fearful, voice trembling."),
+        (
+            "The lock just clicked from the outside; we are trapped in here.",
+            "Panicked, rapid delivery.",
+        ),
+        (
+            "Stay back from the water, the current is pulling under the pilings.",
+            "Alarmed, tight voice.",
+        ),
+        (
+            "Someone has been in this room within the last five minutes.",
+            "Suspicious, hushed tension.",
+        ),
+        (
+            "If the lantern goes out now, we will never find the stairwell.",
+            "Fearful, voice trembling.",
+        ),
         ("Put the blade down slowly and step away from the window.", "Taut, guarded warning."),
         ("The footsteps stopped right outside the door.", "Breathless, terrified whisper."),
         ("We do not have a second to spare—move!", "Urgent, high tension."),
-        ("Whatever woke beneath the catacombs is climbing toward us.", "Dread-filled, shaking voice."),
+        (
+            "Whatever woke beneath the catacombs is climbing toward us.",
+            "Dread-filled, shaking voice.",
+        ),
     ],
     "whispering_soft": [
-        ("Keep your voice down; the guards change shift at the top of the hour.", "Hushed whisper, close mic."),
+        (
+            "Keep your voice down; the guards change shift at the top of the hour.",
+            "Hushed whisper, close mic.",
+        ),
         ("I hid the spare key under the loose tile beside the hearth.", "Conspiratorial whisper."),
-        ("Do not wake the children—we leave as soon as the carriage arrives.", "Soft, gentle whisper."),
+        (
+            "Do not wake the children—we leave as soon as the carriage arrives.",
+            "Soft, gentle whisper.",
+        ),
         ("Listen closely, because I can only say this once.", "Low, breathy whisper."),
         ("Count to ten after I slip through the side gate.", "Quiet, urgent whisper."),
         ("She is finally asleep; pull the curtain across the glass.", "Tender, hushed tone."),
@@ -101,9 +159,18 @@ _RAW_BENCHMARK_SPECS: dict[str, list[tuple[str, str]]] = {
         ("Just follow the sound of my voice in the dark.", "Calm, soothing whisper."),
     ],
     "excitement_happiness": [
-        ("We found it! The astrolabe is completely intact after two centuries!", "Bright excitement, energetic."),
-        ("I cannot believe the signal actually reached the northern tower!", "Joyful, enthusiastic."),
-        ("Look at the skyline—the whole harbor is lit up for the festival!", "Warm, delighted energy."),
+        (
+            "We found it! The astrolabe is completely intact after two centuries!",
+            "Bright excitement, energetic.",
+        ),
+        (
+            "I cannot believe the signal actually reached the northern tower!",
+            "Joyful, enthusiastic.",
+        ),
+        (
+            "Look at the skyline—the whole harbor is lit up for the festival!",
+            "Warm, delighted energy.",
+        ),
         ("You passed the examination on the very first attempt!", "Triumphant, cheerful."),
         ("Open the crates—the printing press arrived two weeks early!", "Eager, upbeat delivery."),
         ("That was the sharpest deduction I have heard all year!", "Amused, warm delight."),
@@ -125,16 +192,46 @@ _RAW_BENCHMARK_SPECS: dict[str, list[tuple[str, str]]] = {
         ("Run!", "Panicked shout."),
     ],
     "long_dialogue": [
-        ("If we cross the aqueduct before moonrise, we can bypass the customs checkpoint altogether, reach the old observatory by midnight, and still have two hours to decipher the brass plates before the envoy arrives.", "Measured, strategic delivery."),
-        ("You keep asking why I never returned to the capital, as if the answer were simple, when every single street in that city reminds me of the night the council burned the eastern library to the ground.", "Bitter, building intensity."),
-        ("Let me explain this once more so there is zero misunderstanding: the ledger does not list cargo weights, it lists coordinates, and every third entry corresponds to a hidden anchorage along the southern shoals.", "Crisp, analytical authority."),
-        ("When my grandfather built this workshop, he insisted that every gear be cut by hand, because he believed a machine only keeps true time when the craftsman remembers every tooth he shaped.", "Warm, reflective storytelling."),
-        ("Do not mistake my silence for agreement; I have listened to every proposal on this table, weighed the cost in both coin and lives, and concluded that your plan will collapse before the first week ends.", "Calm, firm authority."),
-        ("We searched the upper gallery, the bell tower, the flooded cellar, and even the gardener's shed, yet the only clue left behind was a single silver cufflink wedged beneath the hearthstone.", "Focused, investigative pacing."),
-        ("If the storm hits the breakwater at high tide, the lower warehouses will flood within twenty minutes, which means we need every wagon loaded and halfway up the hill before the first thunderclap.", "Urgent, decisive command."),
-        ("I used to think courage meant never feeling afraid, until I watched a seventeen-year-old apprentice walk straight into a burning foundry to pull three strangers out through the smoke.", "Sincere, grounded emotion."),
-        ("Before you sign that charter, read the seventh clause twice, because the wording grants the syndicate permanent salvage rights over every vessel that enters the strait under a foreign flag.", "Cautious, sharp warning."),
-        ("Tomorrow morning the bells will ring, the merchants will open their shutters, and not one person in the square will ever know how close the entire city came to vanishing tonight.", "Quiet, awe-struck reflection."),
+        (
+            "If we cross the aqueduct before moonrise, we can bypass the customs checkpoint altogether, reach the old observatory by midnight, and still have two hours to decipher the brass plates before the envoy arrives.",
+            "Measured, strategic delivery.",
+        ),
+        (
+            "You keep asking why I never returned to the capital, as if the answer were simple, when every single street in that city reminds me of the night the council burned the eastern library to the ground.",
+            "Bitter, building intensity.",
+        ),
+        (
+            "Let me explain this once more so there is zero misunderstanding: the ledger does not list cargo weights, it lists coordinates, and every third entry corresponds to a hidden anchorage along the southern shoals.",
+            "Crisp, analytical authority.",
+        ),
+        (
+            "When my grandfather built this workshop, he insisted that every gear be cut by hand, because he believed a machine only keeps true time when the craftsman remembers every tooth he shaped.",
+            "Warm, reflective storytelling.",
+        ),
+        (
+            "Do not mistake my silence for agreement; I have listened to every proposal on this table, weighed the cost in both coin and lives, and concluded that your plan will collapse before the first week ends.",
+            "Calm, firm authority.",
+        ),
+        (
+            "We searched the upper gallery, the bell tower, the flooded cellar, and even the gardener's shed, yet the only clue left behind was a single silver cufflink wedged beneath the hearthstone.",
+            "Focused, investigative pacing.",
+        ),
+        (
+            "If the storm hits the breakwater at high tide, the lower warehouses will flood within twenty minutes, which means we need every wagon loaded and halfway up the hill before the first thunderclap.",
+            "Urgent, decisive command.",
+        ),
+        (
+            "I used to think courage meant never feeling afraid, until I watched a seventeen-year-old apprentice walk straight into a burning foundry to pull three strangers out through the smoke.",
+            "Sincere, grounded emotion.",
+        ),
+        (
+            "Before you sign that charter, read the seventh clause twice, because the wording grants the syndicate permanent salvage rights over every vessel that enters the strait under a foreign flag.",
+            "Cautious, sharp warning.",
+        ),
+        (
+            "Tomorrow morning the bells will ring, the merchants will open their shutters, and not one person in the square will ever know how close the entire city came to vanishing tonight.",
+            "Quiet, awe-struck reflection.",
+        ),
     ],
     "cross_emotion_identity": [
         ("The bronze compass still points true north.", "Calm, neutral."),
@@ -149,16 +246,46 @@ _RAW_BENCHMARK_SPECS: dict[str, list[tuple[str, str]]] = {
         ("I told you the gate would open at dawn.", "Low, secretive whisper."),
     ],
     "difficult_vocabulary": [
-        ("The archivist catalogued the palimpsest alongside an idiosyncratic Phoenician astrolabe.", "Clear, measured narration."),
-        ("Archduke Deculein von Yukline addressed the subterranean conclave in crisp, unhurried syllables.", "Formal, authoritative."),
-        ("The apothecary measured three drams of belladonna, myrrh, and pulverized lapis lazuli.", "Precise, calm delivery."),
-        ("Simultaneous bioluminescent phenomena illuminated the stalactites above the subterranean archipelago.", "Clear, awed narration."),
-        ("Colonel Beauregard's reconnaissance squadron navigated the labyrinthine fjords near Reykjavik.", "Crisp, steady narration."),
-        ("Her ubiquitous skepticism undermined the sycophantic bureaucrat's labyrinthine memorandum.", "Dry, articulate tone."),
-        ("The chronometer's escapement mechanism oscillated at precisely 28,800 vibrations per hour.", "Analytical, measured."),
-        ("In 1894, Dr. Aloysius C. MacLeod published his treatise on acoustic resonance and timbre.", "Scholarly, even tone."),
-        ("The kaleidoscope refracted cerulean, vermilion, and chartreuse prisms across the parquet floor.", "Warm, vivid narration."),
-        ("Chiaroscuro shadows stretched across the cloister as the choir sang a hushed requiem.", "Somber, resonant narration."),
+        (
+            "The archivist catalogued the palimpsest alongside an idiosyncratic Phoenician astrolabe.",
+            "Clear, measured narration.",
+        ),
+        (
+            "Archduke Deculein von Yukline addressed the subterranean conclave in crisp, unhurried syllables.",
+            "Formal, authoritative.",
+        ),
+        (
+            "The apothecary measured three drams of belladonna, myrrh, and pulverized lapis lazuli.",
+            "Precise, calm delivery.",
+        ),
+        (
+            "Simultaneous bioluminescent phenomena illuminated the stalactites above the subterranean archipelago.",
+            "Clear, awed narration.",
+        ),
+        (
+            "Colonel Beauregard's reconnaissance squadron navigated the labyrinthine fjords near Reykjavik.",
+            "Crisp, steady narration.",
+        ),
+        (
+            "Her ubiquitous skepticism undermined the sycophantic bureaucrat's labyrinthine memorandum.",
+            "Dry, articulate tone.",
+        ),
+        (
+            "The chronometer's escapement mechanism oscillated at precisely 28,800 vibrations per hour.",
+            "Analytical, measured.",
+        ),
+        (
+            "In 1894, Dr. Aloysius C. MacLeod published his treatise on acoustic resonance and timbre.",
+            "Scholarly, even tone.",
+        ),
+        (
+            "The kaleidoscope refracted cerulean, vermilion, and chartreuse prisms across the parquet floor.",
+            "Warm, vivid narration.",
+        ),
+        (
+            "Chiaroscuro shadows stretched across the cloister as the choir sang a hushed requiem.",
+            "Somber, resonant narration.",
+        ),
     ],
 }
 
@@ -212,11 +339,15 @@ def filter_synthetic_dataset_samples(
     for s in samples:
         reasons: list[str] = []
         if s.speaker_similarity < min_speaker_similarity:
-            reasons.append(f"speaker_similarity {s.speaker_similarity:.3f} < {min_speaker_similarity}")
+            reasons.append(
+                f"speaker_similarity {s.speaker_similarity:.3f} < {min_speaker_similarity}"
+            )
         if s.whisper_wer > max_whisper_wer:
             reasons.append(f"whisper_wer {s.whisper_wer:.3f} > {max_whisper_wer}")
         if s.duration_sec < min_duration_sec or s.duration_sec > max_duration_sec:
-            reasons.append(f"duration_sec {s.duration_sec:.2f} outside [{min_duration_sec}, {max_duration_sec}]")
+            reasons.append(
+                f"duration_sec {s.duration_sec:.2f} outside [{min_duration_sec}, {max_duration_sec}]"
+            )
         if s.max_peak_linear >= max_peak_linear:
             reasons.append(f"clipping peak {s.max_peak_linear:.3f} >= {max_peak_linear}")
         if s.rms_dbfs < min_rms_dbfs:
@@ -282,10 +413,12 @@ def evaluate_candidate_against_baseline(
     cannot hide a speaker-identity or pronunciation regression).
     """
     gates = {
-        "speaker_similarity": candidate.speaker_similarity >= (baseline.speaker_similarity - max_similarity_regression),
+        "speaker_similarity": candidate.speaker_similarity
+        >= (baseline.speaker_similarity - max_similarity_regression),
         "pronunciation_wer": candidate.whisper_wer <= (baseline.whisper_wer + max_wer_regression),
         "short_utterance_eos": candidate.short_utterance_eos_rate >= min_eos_rate,
-        "emotional_expression": candidate.prosody_separation_score >= (baseline.prosody_separation_score + min_prosody_gain),
+        "emotional_expression": candidate.prosody_separation_score
+        >= (baseline.prosody_separation_score + min_prosody_gain),
         "zero_artifacts": candidate.artifact_count <= max_artifacts,
     }
     if candidate.human_ab_win_rate is not None:
@@ -299,9 +432,13 @@ def evaluate_candidate_against_baseline(
         "gates": gates,
         "failed_gates": failed_gates,
         "deltas": {
-            "speaker_similarity": round(candidate.speaker_similarity - baseline.speaker_similarity, 4),
+            "speaker_similarity": round(
+                candidate.speaker_similarity - baseline.speaker_similarity, 4
+            ),
             "whisper_wer": round(candidate.whisper_wer - baseline.whisper_wer, 4),
-            "prosody_separation": round(candidate.prosody_separation_score - baseline.prosody_separation_score, 4),
+            "prosody_separation": round(
+                candidate.prosody_separation_score - baseline.prosody_separation_score, 4
+            ),
             "rtf_ratio": round(candidate.rtf / max(1e-6, baseline.rtf), 3),
         },
     }

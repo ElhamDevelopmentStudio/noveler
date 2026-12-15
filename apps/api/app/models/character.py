@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from app.db.base import Base
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 if TYPE_CHECKING:
@@ -17,9 +17,7 @@ def utc_now() -> datetime:
 
 class CharacterModel(Base):
     __tablename__ = "characters"
-    __table_args__ = (
-        Index("ix_characters_project_dialogue", "project_id", "dialogue_count"),
-    )
+    __table_args__ = (Index("ix_characters_project_dialogue", "project_id", "dialogue_count"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     project_id: Mapped[str] = mapped_column(
@@ -27,7 +25,9 @@ class CharacterModel(Base):
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     slug: Mapped[str] = mapped_column(String(255), nullable=False)
-    gender: Mapped[str] = mapped_column(String(50), nullable=False, default="male")  # "male", "female", "narrator"
+    gender: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="male"
+    )  # "male", "female", "narrator"
     role_description: Mapped[str | None] = mapped_column(String(255), nullable=True)
     dialogue_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     word_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

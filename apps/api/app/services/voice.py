@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
+from app.core.storage import get_cached_presigned_url, get_s3_client
 from app.models.voice import VoiceModel
 from app.schemas.voice import MakeDefaultVoiceResponseSchema, VoiceResponseSchema
-from app.core.storage import get_cached_presigned_url, get_s3_client
 from app.services.attachment import AttachmentService
 from fastapi import UploadFile
 from novelova_core.exceptions import ForbiddenError, NotFoundError, ValidationError
@@ -93,11 +93,14 @@ class VoiceService:
         if not project_id:
             return None, None
         from app.models.project import ProjectModel
+
         proj = await db.get(ProjectModel, project_id)
         if not proj:
             return None, None
         settings_dict = proj.settings or {}
-        return settings_dict.get("default_male_voice_id"), settings_dict.get("default_female_voice_id")
+        return settings_dict.get("default_male_voice_id"), settings_dict.get(
+            "default_female_voice_id"
+        )
 
     @staticmethod
     def _upload_file_bytes(
@@ -286,14 +289,22 @@ class VoiceService:
             source_type=source_type if source_type in {"upload", "clone", "design"} else "upload",
             design_settings_json=design_settings_json,
             avatar_storage_key=avatar_storage_key,
-            reference_text=reference_text.strip() if reference_text and reference_text.strip() else None,
+            reference_text=reference_text.strip()
+            if reference_text and reference_text.strip()
+            else None,
             description=description.strip() if description and description.strip() else None,
             duration_seconds=duration_seconds,
         )
         db.add(voice)
         await db.commit()
         await db.refresh(voice)
-        logger.info("Created custom voice '%s' (%s, %s) for user %s", voice.name, voice.id, voice.gender, user_id)
+        logger.info(
+            "Created custom voice '%s' (%s, %s) for user %s",
+            voice.name,
+            voice.id,
+            voice.gender,
+            user_id,
+        )
         return voice
 
     @classmethod

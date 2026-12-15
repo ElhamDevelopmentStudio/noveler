@@ -88,12 +88,8 @@ def render_t4_sfx_colab_script(
     - Per-seed isolation (partial recovery if 1 variation OOMs)
     - NaN/Inf & silence guard + peak normalization to 0.90 + PCM_16 WAV export
     """
-    overlap_sec = (
-        round(min(1.5, max(0.35, duration_seconds * 0.18)), 2) if looping else 0.0
-    )
-    gen_duration = round(
-        min(model_info.max_duration_seconds, duration_seconds + overlap_sec), 2
-    )
+    overlap_sec = round(min(1.5, max(0.35, duration_seconds * 0.18)), 2) if looping else 0.0
+    gen_duration = round(min(model_info.max_duration_seconds, duration_seconds + overlap_sec), 2)
     cfg_json = json.dumps(
         {
             "job_id": job_id,
@@ -139,11 +135,11 @@ CFG = json.loads({cfg_json!r})
 JOB_ID = CFG["job_id"]
 MODEL_ID = CFG["hf_repo"]
 MODEL_NAME = CFG["model_name"]
-R2_ENDPOINT = "{r2_endpoint or ''}"
-R2_BUCKET = "{r2_bucket or 'novelova'}"
-R2_ACCESS_KEY = "{r2_access_key or ''}"
-R2_SECRET_KEY = "{r2_secret_key or ''}"
-HF_TOKEN = "{hf_token or ''}"
+R2_ENDPOINT = "{r2_endpoint or ""}"
+R2_BUCKET = "{r2_bucket or "novelova"}"
+R2_ACCESS_KEY = "{r2_access_key or ""}"
+R2_SECRET_KEY = "{r2_secret_key or ""}"
+HF_TOKEN = "{hf_token or ""}"
 
 if HF_TOKEN:
     os.environ["HF_TOKEN"] = HF_TOKEN

@@ -1,14 +1,16 @@
 from pathlib import Path
 from typing import Any
+
 import typer
+
 from novelova_cli.client import NovelovaClient, NovelovaCliError
 from novelova_cli.config import load_config, set_active_project
 from novelova_cli.output import (
+    output_result,
     print_error,
+    print_panel,
     print_success,
     print_table,
-    print_panel,
-    output_result,
 )
 
 app = typer.Typer(help="Project lifecycle and catalog management")
@@ -20,13 +22,17 @@ def _resolve_project_id(project_id: str | None) -> str:
     cfg = load_config()
     if cfg.active_project_id:
         return cfg.active_project_id
-    raise NovelovaCliError("No project ID specified and no active project selected. Run 'novelova projects select <id>' or provide project ID.")
+    raise NovelovaCliError(
+        "No project ID specified and no active project selected. Run 'novelova projects select <id>' or provide project ID."
+    )
 
 
 @app.command("list")
 def list_projects(
     search: str = typer.Option(None, "--search", "-s", help="Filter by title or author"),
-    status: str = typer.Option(None, "--status", help="Filter by status (in_production, review, complete)"),
+    status: str = typer.Option(
+        None, "--status", help="Filter by status (in_production, review, complete)"
+    ),
     page: int = typer.Option(1, "--page", "-p", help="Page number"),
     page_size: int = typer.Option(50, "--limit", "-n", help="Results per page"),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
@@ -51,15 +57,17 @@ def list_projects(
         rows = []
         for p in items:
             is_active = "*" if p.get("id") == cfg.active_project_id else ""
-            rows.append([
-                p.get("id"),
-                p.get("title"),
-                p.get("author") or "—",
-                p.get("status_label") or p.get("status"),
-                p.get("total_chapters", 0),
-                p.get("total_words", 0),
-                is_active,
-            ])
+            rows.append(
+                [
+                    p.get("id"),
+                    p.get("title"),
+                    p.get("author") or "—",
+                    p.get("status_label") or p.get("status"),
+                    p.get("total_chapters", 0),
+                    p.get("total_words", 0),
+                    is_active,
+                ]
+            )
         print_table("Studio Projects", columns, rows)
     except NovelovaCliError as e:
         print_error(f"Failed to list projects: {e.message}", is_json=json_output)
@@ -71,12 +79,18 @@ def create_project(
     title: str = typer.Option(..., "--title", "-t", help="Project title"),
     author: str = typer.Option(None, "--author", "-a", help="Author name"),
     owner: str = typer.Option(None, "--owner", "--publisher", help="Publisher / Creator owner"),
-    publication_date: str = typer.Option(None, "--publication-date", help="Publication date (e.g. YYYY-MM-DD)"),
-    created_date: str = typer.Option(None, "--created-date", help="Creation date (e.g. YYYY-MM-DD)"),
+    publication_date: str = typer.Option(
+        None, "--publication-date", help="Publication date (e.g. YYYY-MM-DD)"
+    ),
+    created_date: str = typer.Option(
+        None, "--created-date", help="Creation date (e.g. YYYY-MM-DD)"
+    ),
     genre: str = typer.Option(None, "--genre", "-g", help="Genre (e.g. Fantasy, LitRPG, Sci-Fi)"),
     language: str = typer.Option("en", "--language", "-l", help="Language code"),
     cover: Path = typer.Option(None, "--cover", "-c", help="Path to cover art image file"),
-    select: bool = typer.Option(True, "--select/--no-select", help="Set as active project immediately"),
+    select: bool = typer.Option(
+        True, "--select/--no-select", help="Set as active project immediately"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """Create a new novel audio drama project."""
@@ -89,7 +103,9 @@ def create_project(
             raise typer.Exit(1)
         try:
             with open(cover, "rb") as f:
-                upload_res = client.post("/attachments/upload", files={"file": (cover.name, f, "image/jpeg")})
+                upload_res = client.post(
+                    "/attachments/upload", files={"file": (cover.name, f, "image/jpeg")}
+                )
             cover_attachment_id = upload_res.get("id")
         except Exception as e:
             print_error(f"Failed to upload cover art: {e}", is_json=json_output)
@@ -161,7 +177,9 @@ def update_project(
     title: str = typer.Option(None, "--title", "-t", help="New title"),
     author: str = typer.Option(None, "--author", "-a", help="New author"),
     genre: str = typer.Option(None, "--genre", "-g", help="New genre"),
-    status: str = typer.Option(None, "--status", "-s", help="New status (in_production, review, complete)"),
+    status: str = typer.Option(
+        None, "--status", "-s", help="New status (in_production, review, complete)"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """Update project details and production state."""
@@ -169,10 +187,14 @@ def update_project(
     try:
         resolved_id = _resolve_project_id(project_id)
         payload: dict[str, Any] = {}
-        if title: payload["title"] = title.strip()
-        if author is not None: payload["author"] = author.strip()
-        if genre is not None: payload["genre"] = genre.strip()
-        if status: payload["status"] = status.strip()
+        if title:
+            payload["title"] = title.strip()
+        if author is not None:
+            payload["author"] = author.strip()
+        if genre is not None:
+            payload["genre"] = genre.strip()
+        if status:
+            payload["status"] = status.strip()
 
         if not payload:
             print_error("No fields to update provided.", is_json=json_output)
@@ -199,7 +221,9 @@ def delete_project(
     try:
         resolved_id = _resolve_project_id(project_id)
         if not force and not json_output:
-            confirm = typer.confirm(f"Are you sure you want to permanently delete project '{resolved_id}'?")
+            confirm = typer.confirm(
+                f"Are you sure you want to permanently delete project '{resolved_id}'?"
+            )
             if not confirm:
                 raise typer.Abort()
 

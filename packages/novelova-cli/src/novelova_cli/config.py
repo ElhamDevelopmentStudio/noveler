@@ -1,8 +1,8 @@
 import json
 import os
 from pathlib import Path
-from pydantic import BaseModel, Field
 
+from pydantic import BaseModel, Field
 
 CONFIG_DIR = Path.home() / ".novelova"
 CONFIG_FILE = CONFIG_DIR / "config.json"

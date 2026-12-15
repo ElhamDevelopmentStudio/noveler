@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx
 from app.core.config import settings
 from app.core.http import get_http_client
 from app.models.chapter import ChapterModel
@@ -67,10 +66,16 @@ class AudioPackagingService:
         # 0. Google Drive Vaulted Audio (Solution 1)
         if getattr(chapter, "gdrive_file_id", None):
             from app.services.gdrive_vault import GoogleDriveVaultService
+
             if GoogleDriveVaultService.is_available():
                 try:
-                    logger.info("Fetching raw chapter audio from Google Drive (ID: %s)", chapter.gdrive_file_id)
-                    raw_bytes = await GoogleDriveVaultService.download_file_bytes(chapter.gdrive_file_id)
+                    logger.info(
+                        "Fetching raw chapter audio from Google Drive (ID: %s)",
+                        chapter.gdrive_file_id,
+                    )
+                    raw_bytes = await GoogleDriveVaultService.download_file_bytes(
+                        chapter.gdrive_file_id
+                    )
                     if raw_bytes and len(raw_bytes) > 0:
                         return raw_bytes, "wav"
                 except Exception as gd_err:
@@ -89,9 +94,17 @@ class AudioPackagingService:
                 client = get_http_client()
                 resp = await client.get(url_str)
                 if resp.status_code == 200 and len(resp.content) > 0:
-                    fmt = "mp3" if ".mp3" in url_str.lower() else ("m4a" if ".m4a" in url_str.lower() else "wav")
+                    fmt = (
+                        "mp3"
+                        if ".mp3" in url_str.lower()
+                        else ("m4a" if ".m4a" in url_str.lower() else "wav")
+                    )
                     return resp.content, fmt
-                logger.warning("Remote fetch returned status %d for chapter audio %s", resp.status_code, url_str)
+                logger.warning(
+                    "Remote fetch returned status %d for chapter audio %s",
+                    resp.status_code,
+                    url_str,
+                )
             except Exception as exc:
                 logger.warning("Failed to fetch chapter audio from %s: %s", url_str, exc)
 
@@ -125,7 +138,11 @@ class AudioPackagingService:
                     obj = s3.get_object(Bucket=settings.R2_BUCKET, Key=key)
                     data = obj["Body"].read()
                     if data and len(data) > 0:
-                        fmt = "mp3" if key.lower().endswith(".mp3") else ("m4a" if key.lower().endswith(".m4a") else "wav")
+                        fmt = (
+                            "mp3"
+                            if key.lower().endswith(".mp3")
+                            else ("m4a" if key.lower().endswith(".m4a") else "wav")
+                        )
                         return data, fmt
                 except Exception:
                     continue
@@ -331,7 +348,9 @@ class AudioPackagingService:
             raise NotFoundError(f"Chapter '{chapter_id}' not found in project")
 
         # Count total chapters in project
-        total_stmt = select(func.count(ChapterModel.id)).where(ChapterModel.project_id == project_id)
+        total_stmt = select(func.count(ChapterModel.id)).where(
+            ChapterModel.project_id == project_id
+        )
         total_chapters = (await db.execute(total_stmt)).scalar() or 1
 
         # Check local cache first
@@ -378,7 +397,11 @@ class AudioPackagingService:
         try:
             factory = get_session_factory()
             async with factory() as session:
-                logger.info("Pre-caching packaged MP3 for chapter %s in project %s...", chapter_id, project_id)
+                logger.info(
+                    "Pre-caching packaged MP3 for chapter %s in project %s...",
+                    chapter_id,
+                    project_id,
+                )
                 _bytes, fname, _dur = await cls.package_single_chapter_mp3(
                     project_id=project_id,
                     chapter_id=chapter_id,

@@ -20,7 +20,9 @@ from app.services.packaging_jobs import (
 )
 
 
-def _write_test_wav(path: Path, duration_sec: float, freq_hz: float = 330.0, sr: int = 24000) -> None:
+def _write_test_wav(
+    path: Path, duration_sec: float, freq_hz: float = 330.0, sr: int = 24000
+) -> None:
     n = int(round(duration_sec * sr))
     two_pi_f = 2.0 * math.pi * freq_hz / float(sr)
     pcm = array("h", (int(math.sin(two_pi_f * i) * 0.4 * 32767.0) for i in range(n)))
@@ -68,8 +70,18 @@ def test_partition_chapters_by_count():
 
 def test_volume_content_hash_invalidates_on_audio_or_metadata_change():
     base_chapters = [
-        {"chapter_id": "c1", "chapter_number": 1, "chapter_title": "Awakening", "source_audio_hash": "aaa111"},
-        {"chapter_id": "c2", "chapter_number": 2, "chapter_title": "The Vault", "source_audio_hash": "bbb222"},
+        {
+            "chapter_id": "c1",
+            "chapter_number": 1,
+            "chapter_title": "Awakening",
+            "source_audio_hash": "aaa111",
+        },
+        {
+            "chapter_id": "c2",
+            "chapter_number": 2,
+            "chapter_title": "The Vault",
+            "source_audio_hash": "bbb222",
+        },
     ]
     kwargs = dict(
         chapter_entries=base_chapters,

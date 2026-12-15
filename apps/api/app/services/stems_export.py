@@ -61,7 +61,7 @@ def build_audacity_lof(
         "# Import segment markers via File -> Import -> Labels... -> labels.txt",
     ]
     if include_master_comment:
-        lines.append('# Uncomment the line below to also load the reference master mix:')
+        lines.append("# Uncomment the line below to also load the reference master mix:")
         lines.append('# file "00_master.wav"')
     for stem in stems:
         lines.append(f'file "{stem.filename}"')
@@ -121,7 +121,9 @@ def build_stems_readme(
         "  - 01_narrator.wav ...  32-bit IEEE float mono WAV per speaker (full headroom, zero clipping).",
     ]
     if has_atmosphere:
-        lines.append("  - 90_atmosphere.wav    Separated ambient atmosphere bed for independent volume/EQ.")
+        lines.append(
+            "  - 90_atmosphere.wav    Separated ambient atmosphere bed for independent volume/EQ."
+        )
     lines.extend(
         [
             "  - project.lof          Audacity batch-import track list.",
@@ -306,7 +308,9 @@ class AudacityStemsExportService:
         try:
             alignments = json.loads(chapter.alignment_json)
         except json.JSONDecodeError as exc:
-            raise ValidationError(f"Corrupted alignment_json for chapter {chapter.chapter_number}: {exc}")
+            raise ValidationError(
+                f"Corrupted alignment_json for chapter {chapter.chapter_number}: {exc}"
+            )
 
         if not isinstance(alignments, list) or not alignments:
             raise ValidationError("Chapter alignment_json is empty.")
@@ -317,7 +321,7 @@ class AudacityStemsExportService:
         for entry in alignments:
             if not entry.get("speaker"):
                 seg_obj = seg_by_id.get(str(entry.get("segment_id") or ""))
-                entry["speaker"] = (seg_obj.speaker if seg_obj and seg_obj.speaker else "Narrator")
+                entry["speaker"] = seg_obj.speaker if seg_obj and seg_obj.speaker else "Narrator"
 
         # Download segment takes concurrently (bounded concurrency = 8)
         sem = asyncio.Semaphore(8)
@@ -330,21 +334,30 @@ class AudacityStemsExportService:
 
         fetched = await asyncio.gather(*(_load_one(e) for e in alignments))
         takes_by_seg_id: dict[str, array] = {}
-        chapter_sr = int(next((e["sample_rate"] for e in alignments if e.get("sample_rate")), 24000))
+        chapter_sr = int(
+            next((e["sample_rate"] for e in alignments if e.get("sample_rate")), 24000)
+        )
         missing_ids: list[str] = []
 
         # Load any active non-destructive edit revisions for this chapter's active takes
         edit_rows = (
-            await db.execute(
-                select(SegmentTakeEditRevisionModel)
-                .join(SegmentTakeModel, SegmentTakeEditRevisionModel.take_id == SegmentTakeModel.id)
-                .where(
-                    SegmentTakeEditRevisionModel.chapter_id == chapter_id,
-                    SegmentTakeEditRevisionModel.is_active == True,  # noqa: E712
-                    SegmentTakeModel.is_active == True,  # noqa: E712
+            (
+                await db.execute(
+                    select(SegmentTakeEditRevisionModel)
+                    .join(
+                        SegmentTakeModel,
+                        SegmentTakeEditRevisionModel.take_id == SegmentTakeModel.id,
+                    )
+                    .where(
+                        SegmentTakeEditRevisionModel.chapter_id == chapter_id,
+                        SegmentTakeEditRevisionModel.is_active == True,  # noqa: E712
+                        SegmentTakeModel.is_active == True,  # noqa: E712
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         active_edits_by_seg_id: dict[str, list[dict[str, Any]]] = {
             r.segment_id: list(r.ops_json or []) for r in edit_rows if r.ops_json
         }
@@ -371,7 +384,9 @@ class AudacityStemsExportService:
         master_wav_bytes: bytes | None = None
         if include_master and chapter.audio_url:
             try:
-                m_bytes, _fmt = await AudioPackagingService.fetch_chapter_raw_audio(chapter, project_id)
+                m_bytes, _fmt = await AudioPackagingService.fetch_chapter_raw_audio(
+                    chapter, project_id
+                )
                 master_wav_bytes = m_bytes
             except Exception as exc:
                 logger.warning("Could not fetch master WAV for stems export: %s", exc)

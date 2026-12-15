@@ -70,7 +70,9 @@ class NovelovaClient:
                 return self.token or ""
             error_detail = resp.text
             logger.error("Authentication failed (HTTP %d): %s", resp.status_code, error_detail)
-            raise RuntimeError(f"Authentication failed with status {resp.status_code}: {error_detail}")
+            raise RuntimeError(
+                f"Authentication failed with status {resp.status_code}: {error_detail}"
+            )
         except httpx.RequestError as exc:
             logger.error("Could not reach Novelova API at %s: %s", login_url, exc)
             raise ConnectionError(
@@ -112,7 +114,9 @@ class NovelovaClient:
             logger.info("Received 401 Unauthorized; attempting token refresh...")
             self.token = None
             await self.authenticate()
-            return await self._request(method, path, json_data=json_data, params=params, retry_auth=False)
+            return await self._request(
+                method, path, json_data=json_data, params=params, retry_auth=False
+            )
 
         if resp.status_code >= 400:
             error_data = None
@@ -120,7 +124,9 @@ class NovelovaClient:
                 error_data = resp.json()
             except Exception:
                 error_data = resp.text
-            raise RuntimeError(f"API Error (HTTP {resp.status_code}) on {method} {path}: {error_data}")
+            raise RuntimeError(
+                f"API Error (HTTP {resp.status_code}) on {method} {path}: {error_data}"
+            )
 
         data = resp.json()
         if isinstance(data, dict) and "data" in data:
@@ -170,7 +176,9 @@ class NovelovaClient:
         """Fetch all chapters belonging to a project."""
         return await self._request("GET", f"/projects/{project_id}/chapters")
 
-    async def create_chapter(self, project_id: str, title: str, text: str | None = None) -> dict[str, Any]:
+    async def create_chapter(
+        self, project_id: str, title: str, text: str | None = None
+    ) -> dict[str, Any]:
         """Create a new chapter within a project."""
         payload: dict[str, Any] = {"title": title}
         if text is not None:
@@ -181,28 +189,42 @@ class NovelovaClient:
         """Delete a chapter and its script segments from a project."""
         await self._request("DELETE", f"/projects/{project_id}/chapters/{chapter_id}")
 
-    async def split_segment(self, project_id: str, segment_id: str, split_index: int) -> list[dict[str, Any]]:
+    async def split_segment(
+        self, project_id: str, segment_id: str, split_index: int
+    ) -> list[dict[str, Any]]:
         """Split a script segment into two at character index."""
         payload = {"split_index": split_index}
-        return await self._request("POST", f"/projects/{project_id}/segments/{segment_id}/split", json_data=payload)
+        return await self._request(
+            "POST", f"/projects/{project_id}/segments/{segment_id}/split", json_data=payload
+        )
 
-    async def merge_segments(self, project_id: str, segment_id: str, neighbor_segment_id: str) -> dict[str, Any]:
+    async def merge_segments(
+        self, project_id: str, segment_id: str, neighbor_segment_id: str
+    ) -> dict[str, Any]:
         """Merge a segment with an adjacent segment."""
         payload = {"neighbor_segment_id": neighbor_segment_id}
-        return await self._request("POST", f"/projects/{project_id}/segments/{segment_id}/merge", json_data=payload)
+        return await self._request(
+            "POST", f"/projects/{project_id}/segments/{segment_id}/merge", json_data=payload
+        )
 
     async def get_chapter(self, project_id: str, chapter_id: str) -> dict[str, Any]:
         """Fetch detailed chapter record including script segments and status."""
         return await self._request("GET", f"/projects/{project_id}/chapters/{chapter_id}")
 
-    async def save_chapter_text(self, project_id: str, chapter_id: str, text: str) -> dict[str, Any]:
+    async def save_chapter_text(
+        self, project_id: str, chapter_id: str, text: str
+    ) -> dict[str, Any]:
         """Save or update raw text content for a chapter, triggering segmentation."""
         payload = {"text": text}
-        return await self._request("POST", f"/projects/{project_id}/chapters/{chapter_id}/text", json_data=payload)
+        return await self._request(
+            "POST", f"/projects/{project_id}/chapters/{chapter_id}/text", json_data=payload
+        )
 
     async def get_chapter_audio_stream(self, project_id: str, chapter_id: str) -> dict[str, Any]:
         """Retrieve chapter audio stream info, master URL, and segment alignments."""
-        return await self._request("GET", f"/projects/{project_id}/chapters/{chapter_id}/audio-stream")
+        return await self._request(
+            "GET", f"/projects/{project_id}/chapters/{chapter_id}/audio-stream"
+        )
 
     # -------------------------------------------------------------------------
     # Stage A Parsing
@@ -218,11 +240,17 @@ class NovelovaClient:
             "normalize_ligatures": True,
             "split_by_headings": True,
         }
-        return await self._request("POST", f"/projects/{project_id}/parse-manuscript", json_data=payload)
+        return await self._request(
+            "POST", f"/projects/{project_id}/parse-manuscript", json_data=payload
+        )
 
-    async def get_latest_parse_job(self, project_id: str, job_type: str = "parse") -> dict[str, Any]:
+    async def get_latest_parse_job(
+        self, project_id: str, job_type: str = "parse"
+    ) -> dict[str, Any]:
         """Fetch latest parse or format job status."""
-        return await self._request("GET", f"/projects/{project_id}/parse-jobs/latest", params={"job_type": job_type})
+        return await self._request(
+            "GET", f"/projects/{project_id}/parse-jobs/latest", params={"job_type": job_type}
+        )
 
     async def format_script(
         self,
@@ -231,7 +259,9 @@ class NovelovaClient:
     ) -> dict[str, Any]:
         """Format and re-segment existing chapters according to formatting rules."""
         payload = {"chapter_ids": chapter_ids}
-        return await self._request("POST", f"/projects/{project_id}/format-script", json_data=payload)
+        return await self._request(
+            "POST", f"/projects/{project_id}/format-script", json_data=payload
+        )
 
     # -------------------------------------------------------------------------
     # Stage B Dialogue Attribution & Linguistics
@@ -249,7 +279,9 @@ class NovelovaClient:
             "mode": mode,
             "use_offline_heuristics": use_offline_heuristics,
         }
-        return await self._request("POST", f"/projects/{project_id}/tagging-jobs", json_data=payload)
+        return await self._request(
+            "POST", f"/projects/{project_id}/tagging-jobs", json_data=payload
+        )
 
     async def get_latest_tagging_job(self, project_id: str) -> dict[str, Any]:
         """Get latest tagging job status and progress."""
@@ -276,7 +308,9 @@ class NovelovaClient:
             "phoneme": phoneme,
             "category": category,
         }
-        return await self._request("POST", f"/projects/{project_id}/pronunciation", json_data=payload)
+        return await self._request(
+            "POST", f"/projects/{project_id}/pronunciation", json_data=payload
+        )
 
     async def delete_pronunciation_rule(self, project_id: str, rule_id: str) -> None:
         """Delete a pronunciation override rule."""
@@ -290,7 +324,9 @@ class NovelovaClient:
     ) -> dict[str, Any]:
         """Search manuscript for all occurrences of a word or phrase with contextual preview."""
         payload = {"word": word, "replacement": replacement or ""}
-        return await self._request("POST", f"/projects/{project_id}/pronunciation/find", json_data=payload)
+        return await self._request(
+            "POST", f"/projects/{project_id}/pronunciation/find", json_data=payload
+        )
 
     # -------------------------------------------------------------------------
     # Characters & Voices
@@ -323,7 +359,9 @@ class NovelovaClient:
 
     async def set_defaults_by_gender(self, project_id: str) -> list[dict[str, Any]]:
         """Assign default voices to all characters based on their inferred gender."""
-        return await self._request("POST", f"/projects/{project_id}/characters/set-defaults-by-gender")
+        return await self._request(
+            "POST", f"/projects/{project_id}/characters/set-defaults-by-gender"
+        )
 
     async def reset_all_cast(self, project_id: str) -> list[dict[str, Any]]:
         """Reset all voice assignments for characters in a project."""
@@ -340,7 +378,9 @@ class NovelovaClient:
             "source_character_id": source_character_id,
             "target_character_id": target_character_id,
         }
-        return await self._request("POST", f"/projects/{project_id}/characters/merge", json_data=payload)
+        return await self._request(
+            "POST", f"/projects/{project_id}/characters/merge", json_data=payload
+        )
 
     async def preview_character_merge(
         self,
@@ -352,7 +392,9 @@ class NovelovaClient:
         params: dict[str, Any] = {"source_character_id": source_character_id}
         if target_character_id:
             params["target_character_id"] = target_character_id
-        return await self._request("GET", f"/projects/{project_id}/characters/merge-preview", params=params)
+        return await self._request(
+            "GET", f"/projects/{project_id}/characters/merge-preview", params=params
+        )
 
     async def get_alias_suggestions(self, project_id: str) -> list[dict[str, Any]]:
         """Get AI-detected character alias merge suggestions."""
@@ -415,7 +457,9 @@ class NovelovaClient:
 
     async def make_voice_default(self, project_id: str, voice_id: str) -> dict[str, Any]:
         """Set this voice as the default voice for its gender on a project."""
-        return await self._request("POST", f"/voices/{voice_id}/make-default", params={"project_id": project_id})
+        return await self._request(
+            "POST", f"/voices/{voice_id}/make-default", params={"project_id": project_id}
+        )
 
     async def delete_voice(self, voice_id: str) -> dict[str, Any]:
         """Delete custom voice and its associated storage assets."""
@@ -424,7 +468,9 @@ class NovelovaClient:
     # -------------------------------------------------------------------------
     # Soundstage & Foley / SFX
     # -------------------------------------------------------------------------
-    async def list_sfx(self, project_id: str | None = None, category: str | None = None) -> list[dict[str, Any]]:
+    async def list_sfx(
+        self, project_id: str | None = None, category: str | None = None
+    ) -> list[dict[str, Any]]:
         """List SFX library items (foley and atmosphere)."""
         params: dict[str, Any] = {}
         if project_id:
@@ -491,7 +537,9 @@ class NovelovaClient:
             "target_word": target_word,
             "volume": volume,
         }
-        return await self._request("POST", f"/projects/{project_id}/segments/{segment_id}/apply-foley", json_data=payload)
+        return await self._request(
+            "POST", f"/projects/{project_id}/segments/{segment_id}/apply-foley", json_data=payload
+        )
 
     async def batch_atmosphere(
         self,
@@ -506,7 +554,9 @@ class NovelovaClient:
             "segment_ids": segment_ids,
             "volume": volume,
         }
-        return await self._request("POST", f"/projects/{project_id}/segments/batch-atmosphere", json_data=payload)
+        return await self._request(
+            "POST", f"/projects/{project_id}/segments/batch-atmosphere", json_data=payload
+        )
 
     # -------------------------------------------------------------------------
     # Stage C Compute & Kaggle Synthesis
@@ -595,7 +645,8 @@ class NovelovaClient:
         target_chapters = chapters
         if ungenerated_only:
             target_chapters = [
-                c for c in chapters
+                c
+                for c in chapters
                 if c.get("status") != "complete" and c.get("audio_job_status") != "complete"
             ]
 
@@ -678,9 +729,13 @@ class NovelovaClient:
         if total_hours_used is not None:
             payload["total_hours_used"] = total_hours_used
         payload["verify_first"] = verify_first
-        return await self._request("PUT", f"/profile/kaggle/accounts/{account_id}", json_data=payload)
+        return await self._request(
+            "PUT", f"/profile/kaggle/accounts/{account_id}", json_data=payload
+        )
 
-    async def switch_primary_kaggle_account(self, account_id: str, is_active: bool = True) -> dict[str, Any]:
+    async def switch_primary_kaggle_account(
+        self, account_id: str, is_active: bool = True
+    ) -> dict[str, Any]:
         """Switch primary dispatcher account by setting its priority to 1 and ensuring active status."""
         return await self.update_kaggle_account(account_id, priority=1, is_active=is_active)
 
@@ -698,7 +753,9 @@ class NovelovaClient:
 
     async def initialize_kaggle_dataset(self, account_id: str) -> dict[str, Any]:
         """Initialize or register pre-mounted models dataset on account for instant boot."""
-        return await self._request("POST", f"/profile/kaggle/accounts/{account_id}/initialize-dataset")
+        return await self._request(
+            "POST", f"/profile/kaggle/accounts/{account_id}/initialize-dataset"
+        )
 
     async def cancel_batch_audio(self, project_id: str) -> dict[str, Any]:
         """Cancel in-flight batch synthesis lanes and release in-use Kaggle accounts."""

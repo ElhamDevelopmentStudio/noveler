@@ -18,7 +18,9 @@ from app.services.local_audio_cpp import (
 )
 
 
-def _mock_probe(binary_found: bool, qwen06_verdict: str = "fits_comfortably") -> HardwareProbeReport:
+def _mock_probe(
+    binary_found: bool, qwen06_verdict: str = "fits_comfortably"
+) -> HardwareProbeReport:
     return HardwareProbeReport(
         probe_source="audiocpp_cli" if binary_found else "macos_metal_sysctl",
         audiocpp_binary_found=binary_found,

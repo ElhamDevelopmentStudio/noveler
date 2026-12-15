@@ -53,7 +53,9 @@ async def download_tagged_dataset(
     """
     if background:
         count_label = (
-            f"{len(payload.project_ids)} project(s)" if payload.project_ids else "all tagged projects"
+            f"{len(payload.project_ids)} project(s)"
+            if payload.project_ids
+            else "all tagged projects"
         )
         job = await BackgroundJobService.enqueue(
             user_id=current_user.id,

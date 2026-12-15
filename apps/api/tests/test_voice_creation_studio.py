@@ -186,6 +186,8 @@ async def test_db_persistence_auto_drafting_and_zero_duplicate_bank_promotion():
                 await db.execute(delete(VoiceModel).where(VoiceModel.id.in_(created_voice_ids)))
             if created_job_ids:
                 await db.execute(
-                    delete(VoiceCreationJobModel).where(VoiceCreationJobModel.id.in_(created_job_ids))
+                    delete(VoiceCreationJobModel).where(
+                        VoiceCreationJobModel.id.in_(created_job_ids)
+                    )
                 )
             await db.commit()

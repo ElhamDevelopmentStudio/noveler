@@ -42,7 +42,10 @@ def _make_sample_epub(*, drm: bool = False) -> bytes:
             </package>""",
         )
         zf.writestr("OEBPS/cover.xhtml", "<html><body><img src='cover.jpg'/></body></html>")
-        zf.writestr("OEBPS/toc.xhtml", "<html><body><h1>Table of Contents</h1><p>Chapter 1</p></body></html>")
+        zf.writestr(
+            "OEBPS/toc.xhtml",
+            "<html><body><h1>Table of Contents</h1><p>Chapter 1</p></body></html>",
+        )
         zf.writestr(
             "OEBPS/ch1.xhtml",
             "<html><body><h1>Chapter 1: : Settlemen</h1>"
@@ -151,10 +154,10 @@ def test_zip_chapters_natural_sort_and_macosx_skip():
 @pytest.mark.asyncio
 async def test_preflight_preserves_ssml_and_litrpg_brackets_while_stripping_footnotes():
     raw = (
-        "Chapter 1: Awakening\n\n"
-        "The seal broke. [1] [pause 600ms] [Level Up!] You gained 5 agility. [2]\n"
-        "[laugh] That actually worked!"
-    ).encode("utf-8")
+        b"Chapter 1: Awakening\n\n"
+        b"The seal broke. [1] [pause 600ms] [Level Up!] You gained 5 agility. [2]\n"
+        b"[laugh] That actually worked!"
+    )
 
     report = await ManuscriptPreflightService.analyze_bytes(
         raw, "litrpg.txt", attachment_id="att-2", run_ai_diagnosis=False
@@ -232,8 +235,14 @@ def test_epub_url_encoded_and_relative_spine_hrefs_extract_all_chapters():
               </spine>
             </package>""",
         )
-        zf.writestr("OEBPS/Text/Chapter 1.xhtml", "<html><body><h1>Chapter 1: Alpha</h1><p>First chapter body.</p></body></html>")
-        zf.writestr("OEBPS/Text/Chapter 2.xhtml", "<html><body><h1>Chapter 2: Beta</h1><p>Second chapter body.</p></body></html>")
+        zf.writestr(
+            "OEBPS/Text/Chapter 1.xhtml",
+            "<html><body><h1>Chapter 1: Alpha</h1><p>First chapter body.</p></body></html>",
+        )
+        zf.writestr(
+            "OEBPS/Text/Chapter 2.xhtml",
+            "<html><body><h1>Chapter 2: Beta</h1><p>Second chapter body.</p></body></html>",
+        )
 
     progress_events: list[int] = []
     sections, fmt, _ = extract_structured_sections(
@@ -336,7 +345,7 @@ async def test_preflight_detects_and_strips_volume_prefixed_chapters():
         "The sky trembled as a brilliant light flashed.\n\n"
         "Volume 2, Chapter 3: The reason for remembering (1)\n\n"
         "Everyone looked up in stunned silence.\n"
-    ).encode("utf-8")
+    ).encode()
 
     report = await ManuscriptPreflightService.analyze_bytes(
         txt, "tcf_vol2.txt", attachment_id="att-vol2", run_ai_diagnosis=False

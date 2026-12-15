@@ -1,9 +1,12 @@
 import pytest
-from pydantic import ValidationError
-
 from app.core.tts_catalog import get_model_spec, list_supported_models
 from app.models.chapter import ScriptSegmentModel
-from app.schemas.chapter import EmotionProfileSchema, ScriptSegmentResponse, ScriptSegmentUpdateSchema
+from app.schemas.chapter import (
+    EmotionProfileSchema,
+    ScriptSegmentResponse,
+    ScriptSegmentUpdateSchema,
+)
+from pydantic import ValidationError
 
 
 def test_emotion_profile_schema_clamps_and_rounds():

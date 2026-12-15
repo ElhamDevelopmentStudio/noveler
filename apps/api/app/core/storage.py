@@ -144,7 +144,7 @@ def download_r2_object_bytes(
             except Exception:
                 if attempt == 3:
                     raise
-                time.sleep(0.5 * (2 ** attempt))
+                time.sleep(0.5 * (2**attempt))
         raise RuntimeError(f"Failed to fetch chunk {start}-{end}")
 
     chunks: dict[int, bytes] = {}
@@ -157,7 +157,12 @@ def download_r2_object_bytes(
             completed += 1
             if completed % max(1, len(ranges) // 5) == 0 or completed == len(ranges):
                 pct = int((completed / len(ranges)) * 100)
-                logger.info("R2 chunk download progress for %s: %d%% (%d/%d)", key, pct, completed, len(ranges))
+                logger.info(
+                    "R2 chunk download progress for %s: %d%% (%d/%d)",
+                    key,
+                    pct,
+                    completed,
+                    len(ranges),
+                )
 
     return b"".join(chunks[s] for s, _ in sorted(ranges))
-

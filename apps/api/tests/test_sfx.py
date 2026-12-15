@@ -216,8 +216,8 @@ def test_segment_sfx_and_atmosphere_integration(client: TestClient):
         headers=headers,
         json={
             "text": "The massive iron doors groaned open with a loud BOOOOM.\n"
-                    "Cold ocean wind whipped across the dark stone corridors.\n"
-                    "A holographic screen flickered before him."
+            "Cold ocean wind whipped across the dark stone corridors.\n"
+            "A holographic screen flickered before him."
         },
     )
     assert text_resp.status_code == 200
@@ -314,11 +314,11 @@ def test_segment_sfx_and_atmosphere_integration(client: TestClient):
 def test_audio_effects_dsp_filters():
     from app.services.audio_effects import (
         apply_voice_filter_wav,
-        clean_text_for_foley_replacement,
         build_atmosphere_spans,
-        overlay_atmosphere_to_master,
-        generate_synthesized_foley_wav,
+        clean_text_for_foley_replacement,
         generate_synthesized_atmosphere_wav,
+        generate_synthesized_foley_wav,
+        overlay_atmosphere_to_master,
     )
 
     # 1. Test Foley text cleaning
@@ -335,7 +335,15 @@ def test_audio_effects_dsp_filters():
 
     # 2. Test Voice Filter DSP
     dummy_wav = make_dummy_wav()
-    for filter_id in ("robotic", "radio", "reverb", "telepathic", "telephone", "megaphone", "whisper"):
+    for filter_id in (
+        "robotic",
+        "radio",
+        "reverb",
+        "telepathic",
+        "telephone",
+        "megaphone",
+        "whisper",
+    ):
         filtered = apply_voice_filter_wav(dummy_wav, filter_id, sample_rate=16000)
         assert len(filtered) > 44
         with wave.open(io.BytesIO(filtered), "rb") as wf:
@@ -343,17 +351,46 @@ def test_audio_effects_dsp_filters():
             assert wf.getsampwidth() == 2
 
     # 3. Test procedural Foley & Atmosphere synthesis
-    boom_wav = generate_synthesized_foley_wav("Heavy Cannon Blast", duration_ms=500, volume=0.8, sample_rate=16000)
+    boom_wav = generate_synthesized_foley_wav(
+        "Heavy Cannon Blast", duration_ms=500, volume=0.8, sample_rate=16000
+    )
     assert len(boom_wav) > 44
 
-    atmo_wav = generate_synthesized_atmosphere_wav("Ocean Waves & Wind", duration_ms=2000, volume=0.15, sample_rate=16000)
+    atmo_wav = generate_synthesized_atmosphere_wav(
+        "Ocean Waves & Wind", duration_ms=2000, volume=0.15, sample_rate=16000
+    )
     assert len(atmo_wav) > 44
 
     # 4. Test Atmosphere scene span grouping and overlay
     segments_timings = [
-        {"segment_id": "seg-1", "order_index": 1, "atmosphere_id": "ocean", "atmosphere_name": "Ocean", "volume": 0.2, "start_ms": 0, "end_ms": 1000, "duration_ms": 1000},
-        {"segment_id": "seg-2", "order_index": 2, "atmosphere_id": "ocean", "atmosphere_name": "Ocean", "volume": 0.2, "start_ms": 1300, "end_ms": 2500, "duration_ms": 1200},
-        {"segment_id": "seg-3", "order_index": 3, "atmosphere_id": None, "start_ms": 2800, "end_ms": 3500, "duration_ms": 700},
+        {
+            "segment_id": "seg-1",
+            "order_index": 1,
+            "atmosphere_id": "ocean",
+            "atmosphere_name": "Ocean",
+            "volume": 0.2,
+            "start_ms": 0,
+            "end_ms": 1000,
+            "duration_ms": 1000,
+        },
+        {
+            "segment_id": "seg-2",
+            "order_index": 2,
+            "atmosphere_id": "ocean",
+            "atmosphere_name": "Ocean",
+            "volume": 0.2,
+            "start_ms": 1300,
+            "end_ms": 2500,
+            "duration_ms": 1200,
+        },
+        {
+            "segment_id": "seg-3",
+            "order_index": 3,
+            "atmosphere_id": None,
+            "start_ms": 2800,
+            "end_ms": 3500,
+            "duration_ms": 700,
+        },
     ]
     spans = build_atmosphere_spans(segments_timings)
     assert len(spans) == 1
@@ -372,9 +409,15 @@ def test_segment_retake_with_foley_and_filter(client: TestClient):
     headers = get_auth_headers(client)
 
     # 1. Create novel project & chapter
-    proj = client.post(f"{settings.API_V1_STR}/projects", headers=headers, json={"title": "Studio Retake Novel"}).json()["data"]
+    proj = client.post(
+        f"{settings.API_V1_STR}/projects", headers=headers, json={"title": "Studio Retake Novel"}
+    ).json()["data"]
     p_id = proj["id"]
-    ch = client.post(f"{settings.API_V1_STR}/projects/{p_id}/chapters", headers=headers, json={"title": "Chapter One"}).json()["data"]
+    ch = client.post(
+        f"{settings.API_V1_STR}/projects/{p_id}/chapters",
+        headers=headers,
+        json={"title": "Chapter One"},
+    ).json()["data"]
     ch_id = ch["id"]
 
     client.post(
@@ -383,7 +426,9 @@ def test_segment_retake_with_foley_and_filter(client: TestClient):
         json={"text": "The machine whirred.\nSYSTEM: Warning detected."},
     )
 
-    full_ch = client.get(f"{settings.API_V1_STR}/projects/{p_id}/chapters/{ch_id}", headers=headers).json()["data"]
+    full_ch = client.get(
+        f"{settings.API_V1_STR}/projects/{p_id}/chapters/{ch_id}", headers=headers
+    ).json()["data"]
     segs = full_ch["segments"]
     assert len(segs) >= 1
     target_seg = segs[0]
@@ -394,13 +439,15 @@ def test_segment_retake_with_foley_and_filter(client: TestClient):
         headers=headers,
         json={
             "voice_filter_id": "robotic",
-            "sfx_cues": [{
-                "id": "cue-test-foley",
-                "sfx_id": "sfx-dummy",
-                "name": "Metal Clank",
-                "action": "after",
-                "volume": 0.8,
-            }],
+            "sfx_cues": [
+                {
+                    "id": "cue-test-foley",
+                    "sfx_id": "sfx-dummy",
+                    "name": "Metal Clank",
+                    "action": "after",
+                    "volume": 0.8,
+                }
+            ],
         },
     )
 
@@ -451,6 +498,7 @@ def test_inline_foley_split_and_alongside_offset():
 
 def test_sfx_design_tangoflux_job_and_apply_plan(client: TestClient):
     import asyncio
+
     from app.db.session import get_session_factory
     from app.services.sfx_design import SfxDesignService, build_sfx_design_kaggle_script
 
@@ -650,6 +698,7 @@ def test_user_hf_token_settings(client: TestClient):
 
 def test_async_sfx_auto_cue_job_lifecycle(client: TestClient, monkeypatch):
     import time
+
     from app.services.llm_client import StructuredLLMClient
     from app.services.sfx_cueing import LLMChapterSfxPlan, LLMFoleyCueItem, LLMProposedSfxAsset
 
@@ -702,9 +751,19 @@ def test_async_sfx_auto_cue_job_lifecycle(client: TestClient, monkeypatch):
             ],
             atmosphere_spans=[],
         )
-        return plan, {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30, "cached_tokens": 0, "reasoning_tokens": 0}
+        return plan, {
+            "prompt_tokens": 10,
+            "completion_tokens": 20,
+            "total_tokens": 30,
+            "cached_tokens": 0,
+            "reasoning_tokens": 0,
+        }
 
-    monkeypatch.setattr(StructuredLLMClient, "complete_json", classmethod(lambda cls, **kw: _fake_complete_json(**kw)))
+    monkeypatch.setattr(
+        StructuredLLMClient,
+        "complete_json",
+        classmethod(lambda cls, **kw: _fake_complete_json(**kw)),
+    )
 
     # 1. Enqueue async scan job (202 Accepted)
     start_resp = client.post(
@@ -733,10 +792,8 @@ def test_async_sfx_auto_cue_job_lifecycle(client: TestClient, monkeypatch):
     assert final_job["result_plan"]["plans"][0]["foley_cues"][0]["action"] == "replace"
 
     # 3. Verify project scan job history endpoint
-    hist_resp = client.get(f"{settings.API_V1_STR}/sfx/projects/{p_id}/auto-cue/jobs", headers=headers)
+    hist_resp = client.get(
+        f"{settings.API_V1_STR}/sfx/projects/{p_id}/auto-cue/jobs", headers=headers
+    )
     assert hist_resp.status_code == 200
     assert hist_resp.json()["data"]["total"] >= 1
-
-
-
-

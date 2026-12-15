@@ -25,7 +25,9 @@ ACTIVE_SFX_CUE_TASKS: dict[str, asyncio.Task] = {}
 
 
 class LLMProposedSfxAsset(BaseModel):
-    asset_key: str = Field(..., description="Short snake_case key e.g. 'wood_door_slam' or 'heavy_rain_bed'")
+    asset_key: str = Field(
+        ..., description="Short snake_case key e.g. 'wood_door_slam' or 'heavy_rain_bed'"
+    )
     name: str = Field(..., description="Human-readable asset name e.g. 'Heavy Wooden Door Slam'")
     category: Literal["foley", "atmosphere"] = "foley"
     prompt: str = Field(
@@ -204,7 +206,9 @@ class AutoSfxCueingService:
             chunk_ranges = list(range(0, len(segs), chunk_size))
             sem = asyncio.Semaphore(max(1, min(4, settings.TAGGING_CONCURRENCY)))
 
-            async def _scan_chunk(chunk_idx: int, start_offset: int) -> tuple[int, LLMChapterSfxPlan, dict[str, int]]:
+            async def _scan_chunk(
+                chunk_idx: int, start_offset: int
+            ) -> tuple[int, LLMChapterSfxPlan, dict[str, int]]:
                 chunk_segs = segs[start_offset : start_offset + chunk_size]
                 seg_payload = [
                     {
@@ -234,8 +238,7 @@ class AutoSfxCueingService:
                 return chunk_idx, plan_obj, usage
 
             chunk_tasks = [
-                asyncio.create_task(_scan_chunk(ci, off))
-                for ci, off in enumerate(chunk_ranges)
+                asyncio.create_task(_scan_chunk(ci, off)) for ci, off in enumerate(chunk_ranges)
             ]
             chunk_results: list[tuple[int, LLMChapterSfxPlan, dict[str, int]]] = []
             for coro in asyncio.as_completed(chunk_tasks):
@@ -306,7 +309,11 @@ class AutoSfxCueingService:
                         if not sfx and not proposed:
                             continue
 
-                        action = fc.action if fc.action in ("replace", "alongside", "after") else "replace"
+                        action = (
+                            fc.action
+                            if fc.action in ("replace", "alongside", "after")
+                            else "replace"
+                        )
                         cue_entry = {
                             "segment_id": seg.id,
                             "order_index": seg.order_index,
@@ -329,7 +336,8 @@ class AutoSfxCueingService:
                                     "sfx_id": sfx.id,
                                     "name": sfx.name,
                                     "category": sfx.category,
-                                    "audio_url": SFXService.get_presigned_url(sfx.audio_storage_key) or "",
+                                    "audio_url": SFXService.get_presigned_url(sfx.audio_storage_key)
+                                    or "",
                                     "default_volume": sfx.default_volume,
                                     "usage_count": 0,
                                 }
@@ -338,13 +346,16 @@ class AutoSfxCueingService:
                             proposed["usage_count"] += 1
 
                         if not dry_run and sfx:
-                            existing = [c for c in (seg.sfx_cues or []) if c.get("sfx_id") != sfx.id]
+                            existing = [
+                                c for c in (seg.sfx_cues or []) if c.get("sfx_id") != sfx.id
+                            ]
                             existing.append(
                                 {
                                     "id": str(uuid.uuid4()),
                                     "sfx_id": sfx.id,
                                     "sfx_name": sfx.name,
-                                    "audio_url": SFXService.get_presigned_url(sfx.audio_storage_key) or "",
+                                    "audio_url": SFXService.get_presigned_url(sfx.audio_storage_key)
+                                    or "",
                                     "target_text": cue_entry["target_text"],
                                     "action": action,
                                     "volume": float(fc.volume),
@@ -397,7 +408,8 @@ class AutoSfxCueingService:
                                     "sfx_id": sfx.id,
                                     "name": sfx.name,
                                     "category": sfx.category,
-                                    "audio_url": SFXService.get_presigned_url(sfx.audio_storage_key) or "",
+                                    "audio_url": SFXService.get_presigned_url(sfx.audio_storage_key)
+                                    or "",
                                     "default_volume": sfx.default_volume,
                                     "usage_count": 0,
                                 }

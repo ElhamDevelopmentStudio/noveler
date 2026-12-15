@@ -55,7 +55,9 @@ class ContinuityResolverService:
                 source_id = str(params.get("source_character_id") or "")
                 target_id = str(params.get("target_character_id") or "")
                 if not source_id or not target_id:
-                    raise ValidationError("merge_characters requires source_character_id and target_character_id")
+                    raise ValidationError(
+                        "merge_characters requires source_character_id and target_character_id"
+                    )
                 merged = await CharacterService.merge_characters(
                     project_id,
                     CharacterMergeSchema(
@@ -82,14 +84,18 @@ class ContinuityResolverService:
                 for sib in siblings:
                     sib.status = "resolved"
                     sib.resolved_at = now
-                    sib.resolution_note = f"Auto-resolved after merging character into '{merged.name}'."
+                    sib.resolution_note = (
+                        f"Auto-resolved after merging character into '{merged.name}'."
+                    )
                     affected_count += 1
 
             elif action_type == "update_character_gender":
                 character_id = str(params.get("character_id") or issue.character_id or "")
                 gender = str(params.get("gender") or "").strip().lower()
                 if not character_id or gender not in ("male", "female", "neutral", "narrator"):
-                    raise ValidationError("update_character_gender requires valid character_id and gender")
+                    raise ValidationError(
+                        "update_character_gender requires valid character_id and gender"
+                    )
                 updated_char = await CharacterService.update_character(
                     project_id,
                     character_id,
@@ -131,7 +137,9 @@ class ContinuityResolverService:
                 new_speaker = str(params.get("speaker") or "").strip()
                 new_char_id = params.get("character_id")
                 if not segment_id or not new_speaker:
-                    raise ValidationError("reassign_segment_speaker requires segment_id and speaker")
+                    raise ValidationError(
+                        "reassign_segment_speaker requires segment_id and speaker"
+                    )
 
                 seg = await db.get(ScriptSegmentModel, segment_id)
                 if not seg:

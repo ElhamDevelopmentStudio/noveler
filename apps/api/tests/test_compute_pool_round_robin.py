@@ -38,7 +38,7 @@ def test_unified_round_robin_10_chapters_across_8_lanes():
     lanes = build_unified_lanes(k_accs, c_accs)
 
     assert len(lanes) == 8
-    assert [(l.provider, l.label, l.slot_in_account + 1) for l in lanes] == [
+    assert [(lane.provider, lane.label, lane.slot_in_account + 1) for lane in lanes] == [
         ("kaggle", "kaggle_1", 1),
         ("kaggle", "kaggle_1", 2),
         ("kaggle", "kaggle_2", 1),
@@ -59,7 +59,11 @@ def test_unified_round_robin_10_chapters_across_8_lanes():
     chapter_to_lane = {}
     for a in assignments:
         for ch in a.chapters:
-            chapter_to_lane[ch.chapter_number] = (a.lane.provider, a.lane.label, a.lane.slot_in_account + 1)
+            chapter_to_lane[ch.chapter_number] = (
+                a.lane.provider,
+                a.lane.label,
+                a.lane.slot_in_account + 1,
+            )
 
     assert chapter_to_lane == {
         1: ("kaggle", "kaggle_1", 1),
@@ -77,11 +81,15 @@ def test_unified_round_robin_10_chapters_across_8_lanes():
 
 def test_unified_round_robin_100_chapters_strict_max_10_per_lane():
     """Verify 100 chapters interleave (1, 9, 17, ...) and respect explicit max_chapters_per_lane=10."""
-    lanes = build_unified_lanes([_fake_kaggle(1), _fake_kaggle(2)], [_fake_colab(1), _fake_colab(2)])
+    lanes = build_unified_lanes(
+        [_fake_kaggle(1), _fake_kaggle(2)], [_fake_colab(1), _fake_colab(2)]
+    )
     chapters = [SimpleNamespace(id=f"ch-{i}", chapter_number=i) for i in range(1, 101)]
 
     assert MAX_CHAPTERS_PER_LANE == 30
-    assignments, overflow = distribute_chapters_round_robin(chapters, lanes, max_chapters_per_lane=10)
+    assignments, overflow = distribute_chapters_round_robin(
+        chapters, lanes, max_chapters_per_lane=10
+    )
 
     assert len(assignments) == 8
     # Strict cap: NO lane ever receives more than 10 chapters
@@ -89,9 +97,31 @@ def test_unified_round_robin_100_chapters_strict_max_10_per_lane():
         assert len(a.chapters) == 10
 
     # Interleaved check: Lane 0 gets 1, 9, 17, 25, 33, 41, 49, 57, 65, 73
-    assert [c.chapter_number for c in assignments[0].chapters] == [1, 9, 17, 25, 33, 41, 49, 57, 65, 73]
+    assert [c.chapter_number for c in assignments[0].chapters] == [
+        1,
+        9,
+        17,
+        25,
+        33,
+        41,
+        49,
+        57,
+        65,
+        73,
+    ]
     # Lane 1 gets 2, 10, 18, 26, 34, 42, 50, 58, 66, 74
-    assert [c.chapter_number for c in assignments[1].chapters] == [2, 10, 18, 26, 34, 42, 50, 58, 66, 74]
+    assert [c.chapter_number for c in assignments[1].chapters] == [
+        2,
+        10,
+        18,
+        26,
+        34,
+        42,
+        50,
+        58,
+        66,
+        74,
+    ]
 
     # Overflow holds chapters 81..100 (20 chapters) for Wave 2
     assert [c.chapter_number for c in overflow] == list(range(81, 101))
@@ -233,12 +263,28 @@ async def test_mid_job_failover_priority_and_complete_exhaustion():
         excluded = exclude_keys or set()
         k_avail = [
             acc
-            for acc in (await db.execute(select(KaggleAccountModel).where(KaggleAccountModel.id.in_([k1.id, k2.id])).order_by(KaggleAccountModel.priority.asc()))).scalars().all()
+            for acc in (
+                await db.execute(
+                    select(KaggleAccountModel)
+                    .where(KaggleAccountModel.id.in_([k1.id, k2.id]))
+                    .order_by(KaggleAccountModel.priority.asc())
+                )
+            )
+            .scalars()
+            .all()
             if ("kaggle", acc.id) not in excluded and acc.status != "exhausted"
         ]
         c_avail = [
             acc
-            for acc in (await db.execute(select(ColabAccountModel).where(ColabAccountModel.id.in_([c1.id, c2.id])).order_by(ColabAccountModel.priority.asc()))).scalars().all()
+            for acc in (
+                await db.execute(
+                    select(ColabAccountModel)
+                    .where(ColabAccountModel.id.in_([c1.id, c2.id]))
+                    .order_by(ColabAccountModel.priority.asc())
+                )
+            )
+            .scalars()
+            .all()
             if ("colab", acc.id) not in excluded and acc.status != "exhausted"
         ]
         return k_avail, c_avail, [], 4
@@ -263,7 +309,9 @@ async def test_mid_job_failover_priority_and_complete_exhaustion():
 
     with (
         patch("app.services.compute_pool.probe_available_compute_accounts", side_effect=fake_probe),
-        patch("app.services.compute_pool.dispatch_single_lane", side_effect=fake_dispatch_single_lane),
+        patch(
+            "app.services.compute_pool.dispatch_single_lane", side_effect=fake_dispatch_single_lane
+        ),
     ):
         await run_batch_coordinator(state, poll_interval=0.01)
 

@@ -1,8 +1,10 @@
 from pathlib import Path
+
 import typer
+
 from novelova_cli.client import NovelovaClient, NovelovaCliError
 from novelova_cli.commands.projects import _resolve_project_id
-from novelova_cli.output import print_error, print_success, print_panel, output_result
+from novelova_cli.output import output_result, print_error, print_panel, print_success
 
 app = typer.Typer(help="Manuscript ingestion, URL scraping, and Stage A parsing")
 
@@ -10,10 +12,18 @@ app = typer.Typer(help="Manuscript ingestion, URL scraping, and Stage A parsing"
 @app.command("upload")
 def upload_manuscript(
     file_path: Path = typer.Argument(..., help="Path to manuscript file (.txt, .epub, .md)"),
-    project_id: str = typer.Option(None, "--project", "-p", help="Target project ID (omitted = active project)"),
-    parse: bool = typer.Option(True, "--parse/--no-parse", help="Automatically trigger Stage A parsing after upload"),
-    sentence_wise: bool = typer.Option(True, "--sentence-wise/--paragraph-wise", help="Split text sentence-wise"),
-    background: bool = typer.Option(False, "--background", "-b", help="Run parsing in background queue"),
+    project_id: str = typer.Option(
+        None, "--project", "-p", help="Target project ID (omitted = active project)"
+    ),
+    parse: bool = typer.Option(
+        True, "--parse/--no-parse", help="Automatically trigger Stage A parsing after upload"
+    ),
+    sentence_wise: bool = typer.Option(
+        True, "--sentence-wise/--paragraph-wise", help="Split text sentence-wise"
+    ),
+    background: bool = typer.Option(
+        False, "--background", "-b", help="Run parsing in background queue"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """Upload a manuscript file to a project and optionally parse into chapters."""
@@ -71,12 +81,18 @@ def upload_manuscript(
                 is_json=True,
             )
         else:
-            print_success(f"Manuscript '{file_path.name}' uploaded and attached to project '{resolved_id}'.")
+            print_success(
+                f"Manuscript '{file_path.name}' uploaded and attached to project '{resolved_id}'."
+            )
             if parse:
                 if background:
-                    print_success(f"Stage A parsing enqueued as background job for project '{resolved_id}'.")
+                    print_success(
+                        f"Stage A parsing enqueued as background job for project '{resolved_id}'."
+                    )
                 else:
-                    total_chaps = len(parse_res.get("chapters", [])) if isinstance(parse_res, dict) else 0
+                    total_chaps = (
+                        len(parse_res.get("chapters", [])) if isinstance(parse_res, dict) else 0
+                    )
                     print_success(f"Stage A parsing complete: {total_chaps} chapters segmented.")
     except NovelovaCliError as e:
         print_error(f"Failed to upload manuscript: {e.message}", is_json=json_output)
@@ -85,8 +101,12 @@ def upload_manuscript(
 
 @app.command("import-url")
 def import_url(
-    url: str = typer.Argument(..., help="Web novel chapter or novel URL (RoyalRoad, WebNovel, etc.)"),
-    project_id: str = typer.Option(None, "--project", "-p", help="Target project ID (omitted = active project)"),
+    url: str = typer.Argument(
+        ..., help="Web novel chapter or novel URL (RoyalRoad, WebNovel, etc.)"
+    ),
+    project_id: str = typer.Option(
+        None, "--project", "-p", help="Target project ID (omitted = active project)"
+    ),
     parse: bool = typer.Option(True, "--parse/--no-parse", help="Trigger parsing after import"),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
@@ -121,7 +141,9 @@ def import_url(
                 is_json=True,
             )
         else:
-            print_success(f"Successfully scraped content from '{url}' into project '{resolved_id}'.")
+            print_success(
+                f"Successfully scraped content from '{url}' into project '{resolved_id}'."
+            )
             if parse:
                 print_success("Stage A parsing complete.")
     except NovelovaCliError as e:
@@ -131,9 +153,15 @@ def import_url(
 
 @app.command("parse")
 def parse_manuscript(
-    project_id: str = typer.Option(None, "--project", "-p", help="Target project ID (omitted = active project)"),
-    sentence_wise: bool = typer.Option(True, "--sentence-wise/--paragraph-wise", help="Split text sentence-wise"),
-    background: bool = typer.Option(False, "--background", "-b", help="Run parsing in background queue"),
+    project_id: str = typer.Option(
+        None, "--project", "-p", help="Target project ID (omitted = active project)"
+    ),
+    sentence_wise: bool = typer.Option(
+        True, "--sentence-wise/--paragraph-wise", help="Split text sentence-wise"
+    ),
+    background: bool = typer.Option(
+        False, "--background", "-b", help="Run parsing in background queue"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """Trigger Stage A parsing on a project's attached manuscript."""
@@ -153,10 +181,14 @@ def parse_manuscript(
             output_result(res, is_json=True)
         else:
             if background:
-                print_success(f"Stage A parsing enqueued in background for project '{resolved_id}'.")
+                print_success(
+                    f"Stage A parsing enqueued in background for project '{resolved_id}'."
+                )
             else:
                 total_chaps = len(res.get("chapters", [])) if isinstance(res, dict) else 0
-                print_success(f"Stage A parsing complete for project '{resolved_id}': {total_chaps} chapters segmented.")
+                print_success(
+                    f"Stage A parsing complete for project '{resolved_id}': {total_chaps} chapters segmented."
+                )
     except NovelovaCliError as e:
         print_error(f"Failed to parse manuscript: {e.message}", is_json=json_output)
         raise typer.Exit(1)
@@ -164,7 +196,9 @@ def parse_manuscript(
 
 @app.command("content")
 def manuscript_content(
-    project_id: str = typer.Option(None, "--project", "-p", help="Target project ID (omitted = active project)"),
+    project_id: str = typer.Option(
+        None, "--project", "-p", help="Target project ID (omitted = active project)"
+    ),
     offset: int = typer.Option(0, "--offset", "-o", help="Character offset"),
     limit: int = typer.Option(5000, "--limit", "-l", help="Character limit to retrieve"),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),

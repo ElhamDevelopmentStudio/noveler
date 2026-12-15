@@ -1,9 +1,9 @@
 """Thread-safe Kaggle API authentication helper."""
 
-from contextlib import contextmanager
 import os
 import threading
-from typing import Iterator
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 _KAGGLE_AUTH_LOCK = threading.Lock()
 

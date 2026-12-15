@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.db.base import Base
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -75,7 +75,10 @@ class ContinuityIssueModel(Base):
         String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
     )
     run_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("continuity_audit_runs.id", ondelete="SET NULL"), nullable=True, index=True
+        String(36),
+        ForeignKey("continuity_audit_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
 

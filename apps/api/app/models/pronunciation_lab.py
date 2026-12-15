@@ -30,9 +30,7 @@ class PronunciationGlossaryModel(Base):
     """User-owned reusable pronunciation glossary that can be attached to multiple projects."""
 
     __tablename__ = "pronunciation_glossaries"
-    __table_args__ = (
-        Index("ix_pronunciation_glossaries_user_updated", "user_id", "updated_at"),
-    )
+    __table_args__ = (Index("ix_pronunciation_glossaries_user_updated", "user_id", "updated_at"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id: Mapped[str] = mapped_column(
@@ -68,9 +66,7 @@ class GlossaryEntryModel(Base):
     """Individual pronunciation entry inside a reusable glossary."""
 
     __tablename__ = "pronunciation_glossary_entries"
-    __table_args__ = (
-        Index("ix_glossary_entries_glossary_phrase", "glossary_id", "phrase"),
-    )
+    __table_args__ = (Index("ix_glossary_entries_glossary_phrase", "glossary_id", "phrase"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     glossary_id: Mapped[str] = mapped_column(

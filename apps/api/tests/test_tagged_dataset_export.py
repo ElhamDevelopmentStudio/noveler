@@ -7,7 +7,6 @@ from app.core.config import settings
 from app.db.session import get_session_factory
 from app.models.chapter import ChapterModel, ScriptSegmentModel
 from app.models.character import CharacterModel
-from app.models.project import ProjectModel
 from fastapi.testclient import TestClient
 
 

@@ -201,7 +201,7 @@ SYSTEM_WINDOW_RE = re.compile(
     r"System|Status|Notice|Alert|Skill|Quest|Warning|Notification|"
     r"Attribute|Level\s*Up|Item|Inventory|Reward"
     r")\s*[:\s\n][^\]】\n]*(?:\]|】)",
-    re.IGNORECASE
+    re.IGNORECASE,
 )
 ```
 
@@ -329,8 +329,12 @@ class ScriptSegmentModel(Base):
     # Existing columns: id, chapter_id, order_index, text, is_dialogue, speaker, etc.
 
     # New columns
-    delivery_type: Mapped[str] = mapped_column(String(30), default="narration") # dialogue, internal_thought, system_prompt, narration
-    continuation_type: Mapped[str] = mapped_column(String(30), default="none")  # none, starts_phrase, interstitial_beat, completes_phrase
+    delivery_type: Mapped[str] = mapped_column(
+        String(30), default="narration"
+    )  # dialogue, internal_thought, system_prompt, narration
+    continuation_type: Mapped[str] = mapped_column(
+        String(30), default="none"
+    )  # none, starts_phrase, interstitial_beat, completes_phrase
     parent_turn_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     dialogue_chain_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     raw_speaker_tag: Mapped[str | None] = mapped_column(String(100), nullable=True)

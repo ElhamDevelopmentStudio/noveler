@@ -1,4 +1,5 @@
 import sys
+
 import typer
 
 # Ensure UTF-8 output streams across all platforms (prevents Windows charmap UnicodeEncodeError)
@@ -16,13 +17,13 @@ if hasattr(sys.stderr, "reconfigure"):
 from novelova_cli import __version__
 from novelova_cli.commands import (
     auth,
-    projects,
-    manuscripts,
-    chapters,
     cast,
-    pronunciation,
-    kaggle,
+    chapters,
     colab,
+    kaggle,
+    manuscripts,
+    projects,
+    pronunciation,
     synthesize,
 )
 

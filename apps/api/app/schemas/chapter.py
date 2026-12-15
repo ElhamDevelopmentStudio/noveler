@@ -76,17 +76,28 @@ class ParseOptionsSchema(BaseModel):
         default=True, description="Convert numbers to spoken words for audio via inflect"
     )
     preserve_existing_tags: bool = Field(
-        default=True, description="Preserve already tagged dialogue speakers and characters across re-parse"
+        default=True,
+        description="Preserve already tagged dialogue speakers and characters across re-parse",
     )
 
 
 class FormatScriptSchema(BaseModel):
     remove_whitespace: bool = Field(default=True, description="Clean extra whitespace")
-    normalize_paragraphs: bool = Field(default=True, description="Normalize line and paragraph breaks")
-    fix_punctuation_spacing: bool = Field(default=True, description="Fix spacing around punctuation and em-dashes")
-    speak_unambiguous_numbers: bool = Field(default=True, description="Convert numbers to spoken words via inflect")
-    normalize_dialogue_quotes: bool = Field(default=True, description="Normalize non-standard quotes")
-    chapter_id: str | None = Field(default=None, description="Optional specific chapter ID to format (formats all if None)")
+    normalize_paragraphs: bool = Field(
+        default=True, description="Normalize line and paragraph breaks"
+    )
+    fix_punctuation_spacing: bool = Field(
+        default=True, description="Fix spacing around punctuation and em-dashes"
+    )
+    speak_unambiguous_numbers: bool = Field(
+        default=True, description="Convert numbers to spoken words via inflect"
+    )
+    normalize_dialogue_quotes: bool = Field(
+        default=True, description="Normalize non-standard quotes"
+    )
+    chapter_id: str | None = Field(
+        default=None, description="Optional specific chapter ID to format (formats all if None)"
+    )
 
 
 class FormatScriptResponse(BaseModel):
@@ -161,17 +172,27 @@ class BatchAtmosphereSchema(BaseModel):
 
 
 class ScriptSegmentSplitSchema(BaseModel):
-    split_index: int = Field(..., ge=1, description="Character index in text where segment is split into two")
+    split_index: int = Field(
+        ..., ge=1, description="Character index in text where segment is split into two"
+    )
 
 
 class ScriptSegmentMergeSchema(BaseModel):
-    direction: str = Field(default="next", description="'next' to merge with succeeding segment, or 'previous' to merge with preceding")
+    direction: str = Field(
+        default="next",
+        description="'next' to merge with succeeding segment, or 'previous' to merge with preceding",
+    )
 
 
 class ScriptSegmentBatchMergeSchema(BaseModel):
-    segment_ids: list[str] = Field(..., min_length=2, description="Contiguous segment IDs to merge into the first segment")
+    segment_ids: list[str] = Field(
+        ..., min_length=2, description="Contiguous segment IDs to merge into the first segment"
+    )
     target_speaker: str | None = Field(default=None, description="Optional override speaker name")
-    target_delivery_type: str | None = Field(default=None, description="Optional override delivery type ('system_prompt', 'narration', 'dialogue')")
+    target_delivery_type: str | None = Field(
+        default=None,
+        description="Optional override delivery type ('system_prompt', 'narration', 'dialogue')",
+    )
 
 
 class ChapterSummaryResponse(BaseModel):
@@ -275,8 +296,12 @@ class ChapterAudioStreamResponse(BaseModel):
 
 
 class ChapterPreflightAudioRequest(BaseModel):
-    preferred_tts_model: str | None = Field(default=None, description="Preferred TTS model engine ID")
-    kaggle_account_id: str | None = Field(default=None, description="Specific Kaggle account ID to test")
+    preferred_tts_model: str | None = Field(
+        default=None, description="Preferred TTS model engine ID"
+    )
+    kaggle_account_id: str | None = Field(
+        default=None, description="Specific Kaggle account ID to test"
+    )
 
 
 class ChapterPreflightAudioResponse(BaseModel):
@@ -292,11 +317,23 @@ class ChapterPreflightAudioResponse(BaseModel):
 
 
 class ChapterGenerateAudioSchema(BaseModel):
-    kaggle_account_id: str | None = Field(default=None, description="Specific Kaggle account ID to dispatch to")
-    colab_account_id: str | None = Field(default=None, description="Specific Google Colab account ID to dispatch to")
-    allow_dev_offline: bool = Field(default=False, description="Allow offline developer synthesis fallback if GPU quota is exhausted")
-    preferred_tts_model: str | None = Field(default=None, description="TTS model engine to synthesize with")
-    cache_to_dataset: bool = Field(default=True, description="Whether to mount/cache model in Kaggle dataset (True) or run ephemeral single-run download (False)")
+    kaggle_account_id: str | None = Field(
+        default=None, description="Specific Kaggle account ID to dispatch to"
+    )
+    colab_account_id: str | None = Field(
+        default=None, description="Specific Google Colab account ID to dispatch to"
+    )
+    allow_dev_offline: bool = Field(
+        default=False,
+        description="Allow offline developer synthesis fallback if GPU quota is exhausted",
+    )
+    preferred_tts_model: str | None = Field(
+        default=None, description="TTS model engine to synthesize with"
+    )
+    cache_to_dataset: bool = Field(
+        default=True,
+        description="Whether to mount/cache model in Kaggle dataset (True) or run ephemeral single-run download (False)",
+    )
     scope: Literal["all", "missing_and_stale"] = Field(
         default="all",
         description="'all' regenerates every segment; 'missing_and_stale' only generates missing and stale speech takes while preserving current approved takes",
@@ -429,8 +466,6 @@ class CancelBatchAudioResponse(BaseModel):
     message: str
 
 
-
-
 class ChapterCursorPageResponse(BaseModel):
     items: list[ChapterSummaryResponse]
     next_cursor: int | None = None
@@ -438,6 +473,7 @@ class ChapterCursorPageResponse(BaseModel):
     has_more: bool = False
     total_chapters: int = 0
     total_words: int = 0
+
 
 class ParseResponse(BaseModel):
     project_id: str
@@ -457,7 +493,9 @@ class ChapterUpdateSchema(BaseModel):
 
 
 class ChapterReorderSchema(BaseModel):
-    chapter_ids: list[str] = Field(..., min_length=1, description="List of chapter IDs in desired order")
+    chapter_ids: list[str] = Field(
+        ..., min_length=1, description="List of chapter IDs in desired order"
+    )
 
 
 class ChapterTextSaveSchema(BaseModel):
@@ -540,12 +578,27 @@ class SegmentTakeEditHistoryResponse(BaseModel):
 
 class SegmentRegenerateAudioSchema(BaseModel):
     speed: float | None = Field(default=1.0, ge=0.5, le=2.0, description="Speech rate multiplier")
-    stability: float | None = Field(default=0.5, ge=0.0, le=1.0, description="Voice pitch stability")
-    similarity: float | None = Field(default=0.75, ge=0.0, le=1.0, description="Clarity & similarity boost")
-    character_voice_id: str | None = Field(default=None, description="Target character voice identifier")
-    preferred_tts_model: str | None = Field(default=None, description="Preferred neural TTS model (e.g. kokoro-82m, chatterbox-turbo)")
-    seed: int | None = Field(default=None, ge=0, le=2147483647, description="Optional explicit RNG seed for reproducible take generation")
-    allow_dev_offline: bool = Field(default=False, description="Run local offline simulation if in development mode")
+    stability: float | None = Field(
+        default=0.5, ge=0.0, le=1.0, description="Voice pitch stability"
+    )
+    similarity: float | None = Field(
+        default=0.75, ge=0.0, le=1.0, description="Clarity & similarity boost"
+    )
+    character_voice_id: str | None = Field(
+        default=None, description="Target character voice identifier"
+    )
+    preferred_tts_model: str | None = Field(
+        default=None, description="Preferred neural TTS model (e.g. kokoro-82m, chatterbox-turbo)"
+    )
+    seed: int | None = Field(
+        default=None,
+        ge=0,
+        le=2147483647,
+        description="Optional explicit RNG seed for reproducible take generation",
+    )
+    allow_dev_offline: bool = Field(
+        default=False, description="Run local offline simulation if in development mode"
+    )
 
 
 class SegmentRegenerateAudioResponse(BaseModel):
@@ -560,7 +613,9 @@ class SegmentRegenerateAudioResponse(BaseModel):
 
 
 class ChapterPackagingGenerateRequest(BaseModel):
-    chapter_ids: list[str] = Field(..., min_length=1, description="Chapter IDs to generate packaging metadata for")
+    chapter_ids: list[str] = Field(
+        ..., min_length=1, description="Chapter IDs to generate packaging metadata for"
+    )
     style: str = Field(default="youtube_audiobook", description="Packaging style preset")
 
 
@@ -570,4 +625,3 @@ class ChapterPackagingGenerateResponse(BaseModel):
     items: list[dict] = Field(default_factory=list)
     usage: dict[str, int] = Field(default_factory=dict)
     message: str
-

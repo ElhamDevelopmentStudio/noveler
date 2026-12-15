@@ -17,8 +17,9 @@ import math
 import re
 import struct
 from array import array
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any
 
 
 @dataclass
@@ -175,7 +176,9 @@ def reconstruct_atmosphere_stem_float32(
         if span.get("end_sample") is not None:
             span_samples = max(1, int(span["end_sample"]) - start_s)
         else:
-            d_ms = max(500.0, float(span.get("end_ms", 0) or 0) - float(span.get("start_ms", 0) or 0))
+            d_ms = max(
+                500.0, float(span.get("end_ms", 0) or 0) - float(span.get("start_ms", 0) or 0)
+            )
             span_samples = max(1, int(sample_rate * (d_ms / 1000.0)))
 
         raw_f32 = pcm16_to_float32(raw)

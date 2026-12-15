@@ -4,12 +4,20 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class ApiTokenCreateRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=100, description="Descriptive label for the token")
+    name: str = Field(
+        ..., min_length=1, max_length=100, description="Descriptive label for the token"
+    )
     expires_in_days: int | None = Field(
-        default=None, ge=1, le=3650, description="Optional days until expiration. None = permanent token"
+        default=None,
+        ge=1,
+        le=3650,
+        description="Optional days until expiration. None = permanent token",
     )
     rate_limit_rpm: int | None = Field(
-        default=None, ge=1, le=10000, description="Optional requests per minute ceiling. None = unlimited"
+        default=None,
+        ge=1,
+        le=10000,
+        description="Optional requests per minute ceiling. None = unlimited",
     )
 
 
@@ -27,7 +35,9 @@ class ApiTokenResponse(BaseModel):
 
 
 class ApiTokenCreatedResponse(ApiTokenResponse):
-    token: str = Field(..., description="The complete raw secret token. Displayed only once upon creation.")
+    token: str = Field(
+        ..., description="The complete raw secret token. Displayed only once upon creation."
+    )
 
 
 class ApiTokenListResponse(BaseModel):

@@ -1,28 +1,31 @@
-import asyncio
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import tempfile
 import threading
 import time
+from pathlib import Path
 from typing import Any
+
 import httpx
 import typer
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
+
 from novelova_cli.client import NovelovaClient, NovelovaCliError
 from novelova_cli.commands.projects import _resolve_project_id
 from novelova_cli.output import (
+    output_result,
     print_error,
+    print_panel,
     print_success,
     print_table,
-    print_panel,
-    output_result,
 )
 
-app = typer.Typer(help="Multi-account distributed GPU audio synthesis, file pipeline, and downloads")
+app = typer.Typer(
+    help="Multi-account distributed GPU audio synthesis, file pipeline, and downloads"
+)
 
 
 def _colab_env_for_profile(profile: str) -> dict[str, str]:
@@ -65,7 +68,9 @@ def _run_colab_worker_thread(
         )
         if res.returncode != 0:
             if console:
-                console.print(f"[yellow]! Colab [{profile}] {gpu.upper()} unavailable, falling back to {fallback_gpu}...[/yellow]")
+                console.print(
+                    f"[yellow]! Colab [{profile}] {gpu.upper()} unavailable, falling back to {fallback_gpu}...[/yellow]"
+                )
             res = subprocess.run(
                 ["colab", "new", "--gpu", fallback_gpu, "-s", session_name],
                 env=env,
@@ -74,11 +79,15 @@ def _run_colab_worker_thread(
             )
         if res.returncode != 0:
             if console:
-                console.print(f"[bold red]✗ Colab [{profile}] failed to provision GPU: {(res.stderr or res.stdout)[:200]}[/bold red]")
+                console.print(
+                    f"[bold red]✗ Colab [{profile}] failed to provision GPU: {(res.stderr or res.stdout)[:200]}[/bold red]"
+                )
             return
         created = True
         if console:
-            console.print(f"[bold cyan]→ Colab [{profile}] session '{session_name}' READY — synthesizing...[/bold cyan]")
+            console.print(
+                f"[bold cyan]→ Colab [{profile}] session '{session_name}' READY — synthesizing...[/bold cyan]"
+            )
         exec_res = subprocess.run(
             ["colab", "exec", "-s", session_name, "--timeout", "0", "-f", str(script_path)],
             env=env,
@@ -86,13 +95,17 @@ def _run_colab_worker_thread(
             text=True,
         )
         if exec_res.returncode != 0 and console:
-            console.print(f"[yellow]! Colab [{profile}] '{session_name}' exited ({exec_res.returncode}): {(exec_res.stderr or exec_res.stdout)[-200:]}[/yellow]")
+            console.print(
+                f"[yellow]! Colab [{profile}] '{session_name}' exited ({exec_res.returncode}): {(exec_res.stderr or exec_res.stdout)[-200:]}[/yellow]"
+            )
     except Exception as exc:
         if console:
             console.print(f"[bold red]✗ Colab [{profile}] error: {exc}[/bold red]")
     finally:
         if created:
-            subprocess.run(["colab", "stop", "-s", session_name], env=env, capture_output=True, text=True)
+            subprocess.run(
+                ["colab", "stop", "-s", session_name], env=env, capture_output=True, text=True
+            )
             if console:
                 console.print(f"[dim]Colab [{profile}] session '{session_name}' stopped.[/dim]")
         try:
@@ -104,7 +117,9 @@ def _run_colab_worker_thread(
 
 @app.command("colab-login")
 def colab_login(
-    profile: str = typer.Argument("acct2", help="Named Colab Pro profile (e.g. 'acct2'; 'default' uses main colab login)"),
+    profile: str = typer.Argument(
+        "acct2", help="Named Colab Pro profile (e.g. 'acct2'; 'default' uses main colab login)"
+    ),
 ) -> None:
     """Authenticate an additional Google Colab Pro account under an isolated profile name."""
     env = _colab_env_for_profile(profile)
@@ -121,19 +136,36 @@ def colab_login(
     tok_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Locate the python executable inside google-colab-cli's tool venv
-    colab_exe = subprocess.run(["where" if os.name == "nt" else "which", "colab"], capture_output=True, text=True).stdout.strip().splitlines()
+    colab_exe = (
+        subprocess.run(
+            ["where" if os.name == "nt" else "which", "colab"], capture_output=True, text=True
+        )
+        .stdout.strip()
+        .splitlines()
+    )
     colab_python = None
     if colab_exe:
         cand = Path(colab_exe[0]).parent / ("python.exe" if os.name == "nt" else "python")
         if cand.exists():
             colab_python = str(cand)
         else:
-            cand2 = Path.home() / "AppData" / "Roaming" / "uv" / "tools" / "google-colab-cli" / "Scripts" / "python.exe"
+            cand2 = (
+                Path.home()
+                / "AppData"
+                / "Roaming"
+                / "uv"
+                / "tools"
+                / "google-colab-cli"
+                / "Scripts"
+                / "python.exe"
+            )
             if cand2.exists():
                 colab_python = str(cand2)
 
     if not colab_python:
-        print_error("Could not locate google-colab-cli Python runtime. Install with: uv tool install google-colab-cli")
+        print_error(
+            "Could not locate google-colab-cli Python runtime. Install with: uv tool install google-colab-cli"
+        )
         raise typer.Exit(1)
 
     auth_helper = (
@@ -154,7 +186,9 @@ def colab_login(
     # Verify live balance immediately!
     verify = subprocess.run(["colab", "usage"], env=env)
     if verify.returncode == 0:
-        print_success(f"Colab Pro profile '{clean}' authenticated & verified! Use with: --colab-profiles default,{clean}")
+        print_success(
+            f"Colab Pro profile '{clean}' authenticated & verified! Use with: --colab-profiles default,{clean}"
+        )
     else:
         print_error(f"Token saved, but 'colab usage' verification failed for '{clean}'.")
         raise typer.Exit(verify.returncode)
@@ -182,7 +216,9 @@ def parse_chapter_spec(spec: str) -> list[int]:
     return sorted(list(result))
 
 
-def verify_file_md5_and_size(file_path: Path, expected_size: int | None = None, expected_md5: str | None = None) -> bool:
+def verify_file_md5_and_size(
+    file_path: Path, expected_size: int | None = None, expected_md5: str | None = None
+) -> bool:
     """Verify that a local file matches expected byte size and MD5 hash without being overly restrictive."""
     if not file_path.exists():
         return False
@@ -204,18 +240,57 @@ def verify_file_md5_and_size(file_path: Path, expected_size: int | None = None, 
 @app.command("run")
 def synthesize(
     project_id: str = typer.Argument(None, help="Target project ID (omitted = active project)"),
-    chapters: str = typer.Option(None, "--chapters", "-c", help="Chapter numbers to synthesize (e.g. '1..100', '1,2,5-10')"),
-    model: str = typer.Option("qwen3-tts", "--model", "-m", help="TTS synthesis model (qwen3-tts, cosyvoice-3, indextts-2.5, chatterbox-turbo, kokoro-82m)"),
-    backend: str = typer.Option("kaggle", "--backend", help="GPU execution backend: 'kaggle', 'colab', or 'hybrid' (Kaggle + Colab Pro in parallel)"),
-    colab_gpu: str = typer.Option("T4", "--colab-gpu", help="Google Colab Pro GPU type (T4, L4, A100)"),
-    colab_profiles: str = typer.Option("default", "--colab-profiles", help="Comma-separated Colab Pro profiles (e.g. 'default,acct2')"),
-    persistent_model: bool = typer.Option(True, "--persistent-model/--ephemeral-model", help="Mount persistent model from Kaggle dataset"),
+    chapters: str = typer.Option(
+        None, "--chapters", "-c", help="Chapter numbers to synthesize (e.g. '1..100', '1,2,5-10')"
+    ),
+    model: str = typer.Option(
+        "qwen3-tts",
+        "--model",
+        "-m",
+        help="TTS synthesis model (qwen3-tts, cosyvoice-3, indextts-2.5, chatterbox-turbo, kokoro-82m)",
+    ),
+    backend: str = typer.Option(
+        "kaggle",
+        "--backend",
+        help="GPU execution backend: 'kaggle', 'colab', or 'hybrid' (Kaggle + Colab Pro in parallel)",
+    ),
+    colab_gpu: str = typer.Option(
+        "T4", "--colab-gpu", help="Google Colab Pro GPU type (T4, L4, A100)"
+    ),
+    colab_profiles: str = typer.Option(
+        "default",
+        "--colab-profiles",
+        help="Comma-separated Colab Pro profiles (e.g. 'default,acct2')",
+    ),
+    persistent_model: bool = typer.Option(
+        True,
+        "--persistent-model/--ephemeral-model",
+        help="Mount persistent model from Kaggle dataset",
+    ),
     lanes: int = typer.Option(8, "--lanes", "-l", help="Maximum concurrent GPU notebook lanes"),
-    batch_size: int = typer.Option(10, "--batch-size", "-b", help="Maximum chapters per single notebook batch (caps timeout risk)"),
-    cooldown: float = typer.Option(30.0, "--cooldown", help="Cooldown delay in seconds between dispatch rounds"),
-    download_realtime: bool = typer.Option(False, "--download-realtime", "-d", help="Automatically download audio to ~/Downloads/<Project Name>/ as each chapter completes"),
-    watch: bool = typer.Option(True, "--watch/--no-watch", help="Follow synthesis progress in real-time until all batches complete"),
-    poll_interval: float = typer.Option(15.0, "--interval", help="Status polling interval in seconds"),
+    batch_size: int = typer.Option(
+        10,
+        "--batch-size",
+        "-b",
+        help="Maximum chapters per single notebook batch (caps timeout risk)",
+    ),
+    cooldown: float = typer.Option(
+        30.0, "--cooldown", help="Cooldown delay in seconds between dispatch rounds"
+    ),
+    download_realtime: bool = typer.Option(
+        False,
+        "--download-realtime",
+        "-d",
+        help="Automatically download audio to ~/Downloads/<Project Name>/ as each chapter completes",
+    ),
+    watch: bool = typer.Option(
+        True,
+        "--watch/--no-watch",
+        help="Follow synthesis progress in real-time until all batches complete",
+    ),
+    poll_interval: float = typer.Option(
+        15.0, "--interval", help="Status polling interval in seconds"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """
@@ -225,7 +300,10 @@ def synthesize(
     client = NovelovaClient()
     backend_l = (backend or "kaggle").strip().lower()
     if backend_l not in ("kaggle", "colab", "hybrid"):
-        print_error(f"Invalid --backend '{backend}'. Choose 'kaggle', 'colab', or 'hybrid'.", is_json=json_output)
+        print_error(
+            f"Invalid --backend '{backend}'. Choose 'kaggle', 'colab', or 'hybrid'.",
+            is_json=json_output,
+        )
         raise typer.Exit(1)
 
     colab_profile_list = [p.strip() for p in (colab_profiles or "default").split(",") if p.strip()]
@@ -242,7 +320,10 @@ def synthesize(
         chapter_items = all_chaps if isinstance(all_chaps, list) else all_chaps.get("items", [])
 
         if not chapter_items:
-            print_error(f"No chapters found in project '{resolved_id}'. Parse manuscript first.", is_json=json_output)
+            print_error(
+                f"No chapters found in project '{resolved_id}'. Parse manuscript first.",
+                is_json=json_output,
+            )
             raise typer.Exit(1)
 
         # Filter target chapters
@@ -274,8 +355,14 @@ def synthesize(
         active_kaggle_accounts = 0
         if backend_l in ("kaggle", "hybrid"):
             kaggle_summary = client.get("/profile/kaggle/summary")
-            active_kaggle_accounts = kaggle_summary.get("available_accounts", 0) or kaggle_summary.get("active_accounts", 0)
-            kaggle_lanes = active_kaggle_accounts * 2 if active_kaggle_accounts > 0 else (1 if backend_l == "kaggle" else 0)
+            active_kaggle_accounts = kaggle_summary.get(
+                "available_accounts", 0
+            ) or kaggle_summary.get("active_accounts", 0)
+            kaggle_lanes = (
+                active_kaggle_accounts * 2
+                if active_kaggle_accounts > 0
+                else (1 if backend_l == "kaggle" else 0)
+            )
         if backend_l in ("colab", "hybrid"):
             colab_lanes = len(colab_profile_list)
 
@@ -293,7 +380,7 @@ def synthesize(
         actual_lanes = max(1, actual_kaggle_lanes + actual_colab_lanes)
         wave_size = max(1, batch_size * actual_lanes)
         waves: list[list[dict[str, Any]]] = [
-            target_chaps[i:i + wave_size] for i in range(0, len(target_chaps), wave_size)
+            target_chaps[i : i + wave_size] for i in range(0, len(target_chaps), wave_size)
         ]
 
         if not json_output:
@@ -324,7 +411,9 @@ def synthesize(
                 "model": model,
             }
             clean_meta = {k: v for k, v in meta_info.items() if v is not None}
-            (download_dir / "metadata.json").write_text(json.dumps(clean_meta, indent=2), encoding="utf-8")
+            (download_dir / "metadata.json").write_text(
+                json.dumps(clean_meta, indent=2), encoding="utf-8"
+            )
 
             cover_url = proj.get("cover_url")
             if cover_url:
@@ -359,8 +448,14 @@ def synthesize(
                         c_detail = client.get(f"/projects/{resolved_id}/chapters/{fc_id}")
                         raw_url = c_detail.get("audio_url")
                         if raw_url:
-                            full_raw_url = raw_url if raw_url.startswith("http") else f"{client.base_url.replace('/api/v1', '')}{raw_url}"
-                            with dl_client.stream("GET", full_raw_url, headers=download_headers) as stream:
+                            full_raw_url = (
+                                raw_url
+                                if raw_url.startswith("http")
+                                else f"{client.base_url.replace('/api/v1', '')}{raw_url}"
+                            )
+                            with dl_client.stream(
+                                "GET", full_raw_url, headers=download_headers
+                            ) as stream:
                                 with open(temp_path, "wb") as f_out:
                                     for chunk in stream.iter_bytes(chunk_size=65536):
                                         f_out.write(chunk)
@@ -368,13 +463,17 @@ def synthesize(
                 if verify_file_md5_and_size(temp_path):
                     temp_path.replace(dest_path)
                     if not json_output and console:
-                        console.print(f"[bold green]✓ Downloaded & Verified:[/bold green] {dest_filename}")
+                        console.print(
+                            f"[bold green]✓ Downloaded & Verified:[/bold green] {dest_filename}"
+                        )
                     return True
                 else:
                     if temp_path.exists():
                         temp_path.unlink()
                     if not json_output and console:
-                        console.print(f"[bold yellow]! Download verification failed for chapter {c_num}. Retrying...[/bold yellow]")
+                        console.print(
+                            f"[bold yellow]! Download verification failed for chapter {c_num}. Retrying...[/bold yellow]"
+                        )
                     return False
             except Exception as dl_err:
                 if temp_path.exists():
@@ -383,7 +482,9 @@ def synthesize(
                     except Exception:
                         pass
                 if not json_output and console:
-                    console.print(f"[bold yellow]! Download retry scheduled for chapter {c_num}: {dl_err}[/bold yellow]")
+                    console.print(
+                        f"[bold yellow]! Download retry scheduled for chapter {c_num}: {dl_err}[/bold yellow]"
+                    )
                 return False
 
         active_colab_threads: list[threading.Thread] = []
@@ -428,22 +529,42 @@ def synthesize(
                     except (NovelovaCliError, httpx.RequestError) as err:
                         err_msg = getattr(err, "message", str(err)).lower()
                         err_code = getattr(err, "status_code", 0)
-                        if any(k in err_msg for k in ("getaddrinfo", "timed out", "failed to connect", "connection", "502", "503", "504")) and attempt < max_retries - 1:
+                        if (
+                            any(
+                                k in err_msg
+                                for k in (
+                                    "getaddrinfo",
+                                    "timed out",
+                                    "failed to connect",
+                                    "connection",
+                                    "502",
+                                    "503",
+                                    "504",
+                                )
+                            )
+                            and attempt < max_retries - 1
+                        ):
                             if not json_output and console:
-                                console.print(f"[yellow]! Transient network error dispatching Kaggle wave (attempt {attempt+1}/20): {err}. Retrying in 15s...[/yellow]")
+                                console.print(
+                                    f"[yellow]! Transient network error dispatching Kaggle wave (attempt {attempt + 1}/20): {err}. Retrying in 15s...[/yellow]"
+                                )
                             time.sleep(15.0)
                             continue
                         if "concurrent" in err_msg or "session" in err_msg or err_code == 429:
                             if attempt < 3:
                                 retry_delay = cooldown * (attempt + 1)
                                 if not json_output:
-                                    print_error(f"Concurrent session limit detected. Backing off for {retry_delay:.0f}s before retry...")
+                                    print_error(
+                                        f"Concurrent session limit detected. Backing off for {retry_delay:.0f}s before retry..."
+                                    )
                                 time.sleep(retry_delay)
                                 continue
                         if actual_colab_lanes > 0 and "quota" in err_msg:
                             # Automatically spill Kaggle chapters into Colab Pro lanes if Kaggle quota ran out!
                             if not json_output:
-                                print_error(f"Kaggle quota exhausted — spilling {len(kaggle_ids)} chapters onto Colab Pro lanes.")
+                                print_error(
+                                    f"Kaggle quota exhausted — spilling {len(kaggle_ids)} chapters onto Colab Pro lanes."
+                                )
                             for idx_s, cid in enumerate(kaggle_ids):
                                 colab_buckets[idx_s % actual_colab_lanes].append(cid)
                             break
@@ -469,15 +590,33 @@ def synthesize(
                         break
                     except (NovelovaCliError, httpx.RequestError) as net_err:
                         msg_l = str(net_err).lower()
-                        if any(k in msg_l for k in ("getaddrinfo", "timed out", "failed to connect", "connection", "502", "503", "504")) and net_att < 19:
+                        if (
+                            any(
+                                k in msg_l
+                                for k in (
+                                    "getaddrinfo",
+                                    "timed out",
+                                    "failed to connect",
+                                    "connection",
+                                    "502",
+                                    "503",
+                                    "504",
+                                )
+                            )
+                            and net_att < 19
+                        ):
                             if not json_output and console:
-                                console.print(f"[yellow]! Transient network error preparing Colab wave (attempt {net_att+1}/20): {net_err}. Retrying in 15s...[/yellow]")
+                                console.print(
+                                    f"[yellow]! Transient network error preparing Colab wave (attempt {net_att + 1}/20): {net_err}. Retrying in 15s...[/yellow]"
+                                )
                             time.sleep(15.0)
                             continue
                         raise
                 job_id = prep["job_id"]
                 worker_script = prep["worker_script"]
-                res_summary["colab_jobs"].append({"job_id": job_id, "profile": prof_name, "chapters": len(bucket_ids)})
+                res_summary["colab_jobs"].append(
+                    {"job_id": job_id, "profile": prof_name, "chapters": len(bucket_ids)}
+                )
                 t = threading.Thread(
                     target=_run_colab_worker_thread,
                     args=(job_id, worker_script, prof_name, colab_gpu, console),
@@ -499,7 +638,9 @@ def synthesize(
         if already_active:
             launch_res = existing_status
             if not json_output:
-                print_success("Detected active synthesis lanes on server — attaching watcher & real-time downloader to in-flight wave.")
+                print_success(
+                    "Detected active synthesis lanes on server — attaching watcher & real-time downloader to in-flight wave."
+                )
         else:
             # Dispatch wave 1 immediately
             launch_res = _dispatch_wave([c["id"] for c in waves[0]])
@@ -509,9 +650,15 @@ def synthesize(
                 return
 
             if not json_output:
-                w0_first = waves[0][0].get("chapter_number") or (waves[0][0].get("order_index", 0) + 1)
-                w0_last = waves[0][-1].get("chapter_number") or (waves[0][-1].get("order_index", 0) + 1)
-                print_success(f"Wave 1/{len(waves)} initiated (Ch {w0_first}..{w0_last}, {len(waves[0])} chapters) across {actual_lanes} lanes.")
+                w0_first = waves[0][0].get("chapter_number") or (
+                    waves[0][0].get("order_index", 0) + 1
+                )
+                w0_last = waves[0][-1].get("chapter_number") or (
+                    waves[0][-1].get("order_index", 0) + 1
+                )
+                print_success(
+                    f"Wave 1/{len(waves)} initiated (Ch {w0_first}..{w0_last}, {len(waves[0])} chapters) across {actual_lanes} lanes."
+                )
 
         if not watch and not download_realtime:
             typer.echo(f"Check progress with: novelova synthesize status --project {resolved_id}")
@@ -532,8 +679,12 @@ def synthesize(
 
             for wave_idx, wave_chaps in enumerate(waves):
                 wave_ids = {c["id"] for c in wave_chaps}
-                w_first = wave_chaps[0].get("chapter_number") or (wave_chaps[0].get("order_index", 0) + 1)
-                w_last = wave_chaps[-1].get("chapter_number") or (wave_chaps[-1].get("order_index", 0) + 1)
+                w_first = wave_chaps[0].get("chapter_number") or (
+                    wave_chaps[0].get("order_index", 0) + 1
+                )
+                w_last = wave_chaps[-1].get("chapter_number") or (
+                    wave_chaps[-1].get("order_index", 0) + 1
+                )
 
                 if wave_idx > 0:
                     if cooldown > 0:
@@ -550,11 +701,17 @@ def synthesize(
                     try:
                         status_res = client.get(f"/projects/{resolved_id}/batch-audio-status")
                         colab_alive = any(t.is_alive() for t in active_colab_threads)
-                        is_active = bool(status_res and status_res.get("is_active", False)) or colab_alive
+                        is_active = (
+                            bool(status_res and status_res.get("is_active", False)) or colab_alive
+                        )
 
                         # Fetch fresh chapter states for this wave
                         fresh_chaps = client.get(f"/projects/{resolved_id}/chapters")
-                        fresh_items = fresh_chaps if isinstance(fresh_chaps, list) else fresh_chaps.get("items", [])
+                        fresh_items = (
+                            fresh_chaps
+                            if isinstance(fresh_chaps, list)
+                            else fresh_chaps.get("items", [])
+                        )
                         consecutive_poll_errors = 0
                     except (NovelovaCliError, httpx.RequestError, Exception) as poll_err:
                         consecutive_poll_errors += 1
@@ -569,7 +726,9 @@ def synthesize(
                         fc_id = fc.get("id")
                         if fc_id not in wave_ids:
                             continue
-                        is_ch_done = (fc.get("audio_job_status") == "complete") or (fc.get("status") == "complete" and bool(fc.get("audio_url")))
+                        is_ch_done = (fc.get("audio_job_status") == "complete") or (
+                            fc.get("status") == "complete" and bool(fc.get("audio_url"))
+                        )
                         if is_ch_done:
                             wave_done_count += 1
                             completed_target_ids.add(fc_id)
@@ -600,7 +759,11 @@ def synthesize(
                 if wave_done_count < len(wave_ids):
                     break
 
-            progress.update(task, completed=len(completed_target_ids), description="[bold green]Synthesis run finished![/bold green]")
+            progress.update(
+                task,
+                completed=len(completed_target_ids),
+                description="[bold green]Synthesis run finished![/bold green]",
+            )
 
         if download_realtime and not json_output:
             print_success(f"Downloaded {len(downloaded_chapter_ids)} chapters to: {download_dir}")
@@ -613,7 +776,9 @@ def synthesize(
 
 @app.command("status")
 def synthesis_status(
-    project_id: str = typer.Option(None, "--project", "-p", help="Target project ID (omitted = active project)"),
+    project_id: str = typer.Option(
+        None, "--project", "-p", help="Target project ID (omitted = active project)"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """Check multi-account GPU lane progress, active jobs, and completion rate."""
@@ -637,14 +802,16 @@ def synthesis_status(
         if lanes:
             columns = ["Lane #", "Account", "Status", "Progress", "Current Chapter"]
             rows = []
-            for i, l in enumerate(lanes):
-                rows.append([
-                    f"Lane {i + 1}",
-                    f"@{l.get('kaggle_username', 'unknown')}",
-                    l.get("status"),
-                    f"{l.get('progress_percentage', 0.0):.1f}%",
-                    l.get("current_chapter_title") or "—",
-                ])
+            for i, lane in enumerate(lanes):
+                rows.append(
+                    [
+                        f"Lane {i + 1}",
+                        f"@{lane.get('kaggle_username', 'unknown')}",
+                        lane.get("status"),
+                        f"{lane.get('progress_percentage', 0.0):.1f}%",
+                        lane.get("current_chapter_title") or "—",
+                    ]
+                )
             print_table("Active Multi-Account Lanes", columns, rows)
     except NovelovaCliError as e:
         print_error(f"Failed to check synthesis status: {e.message}", is_json=json_output)
@@ -653,7 +820,9 @@ def synthesis_status(
 
 @app.command("cancel")
 def cancel_synthesis(
-    project_id: str = typer.Option(None, "--project", "-p", help="Target project ID (omitted = active project)"),
+    project_id: str = typer.Option(
+        None, "--project", "-p", help="Target project ID (omitted = active project)"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """Cancel in-flight synthesis jobs across all lanes and release Kaggle accounts."""
@@ -664,7 +833,9 @@ def cancel_synthesis(
         if json_output:
             output_result(res, is_json=True)
         else:
-            print_success(f"Batch audio synthesis cancelled: {res.get('message', 'Lanes released.')}")
+            print_success(
+                f"Batch audio synthesis cancelled: {res.get('message', 'Lanes released.')}"
+            )
     except NovelovaCliError as e:
         print_error(f"Failed to cancel synthesis: {e.message}", is_json=json_output)
         raise typer.Exit(1)

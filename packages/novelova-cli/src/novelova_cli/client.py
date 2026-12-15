@@ -1,5 +1,7 @@
 from typing import Any
+
 import httpx
+
 from novelova_cli.config import get_api_url, get_effective_token, normalize_api_url
 
 
@@ -71,7 +73,11 @@ class NovelovaClient:
                 msg = (
                     err_body.get("detail")
                     or err_body.get("message")
-                    or (err_body.get("error", {}).get("message") if isinstance(err_body.get("error"), dict) else None)
+                    or (
+                        err_body.get("error", {}).get("message")
+                        if isinstance(err_body.get("error"), dict)
+                        else None
+                    )
                     or resp.text
                 )
             except Exception:
@@ -98,7 +104,15 @@ class NovelovaClient:
         params: dict[str, Any] | None = None,
         timeout: float = 60.0,
     ) -> Any:
-        return self.request("POST", path, params=params, json_data=json_data, files=files, data=data, timeout=timeout)
+        return self.request(
+            "POST",
+            path,
+            params=params,
+            json_data=json_data,
+            files=files,
+            data=data,
+            timeout=timeout,
+        )
 
     def put(
         self,

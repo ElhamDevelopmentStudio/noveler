@@ -1,6 +1,7 @@
-from datetime import UTC, datetime
 import json
 import os
+from datetime import UTC, datetime
+
 import httpx
 from app.core.http import get_http_client
 from app.core.security import decrypt_secret, encrypt_secret
@@ -66,7 +67,9 @@ async def check_kaggle_gpu_quota(username: str, key: str) -> dict:
                     headers={**headers, "Authorization": f"Bearer {clean_key}"},
                 )
     except httpx.TimeoutException:
-        raise AppError("Connection to Kaggle timed out. Please check your network.", "KAGGLE_TIMEOUT")
+        raise AppError(
+            "Connection to Kaggle timed out. Please check your network.", "KAGGLE_TIMEOUT"
+        )
     except httpx.RequestError as exc:
         raise AppError(f"Network error contacting Kaggle: {exc}", "KAGGLE_NETWORK_ERROR")
 
@@ -96,7 +99,9 @@ async def check_kaggle_gpu_quota(username: str, key: str) -> dict:
     hours_used = round(time_used_sec / 3600.0, 2)
     hours_reserved = round(time_reserved_sec / 3600.0, 2)
     hours_allowed = round(total_allowed_sec / 3600.0, 2)
-    hours_remaining = max(0.0, round((total_allowed_sec - (time_used_sec + time_reserved_sec)) / 3600.0, 2))
+    hours_remaining = max(
+        0.0, round((total_allowed_sec - (time_used_sec + time_reserved_sec)) / 3600.0, 2)
+    )
 
     is_exhausted = (time_used_sec + time_reserved_sec) >= total_allowed_sec
 
@@ -206,7 +211,9 @@ class KaggleAccountService:
             KaggleAccountModel.username == clean_user,
         )
         if (await db.execute(existing_query)).scalar_one_or_none():
-            raise ConflictError(f"Kaggle account '@{clean_user}' is already registered in your pool.")
+            raise ConflictError(
+                f"Kaggle account '@{clean_user}' is already registered in your pool."
+            )
 
         verification = None
         if verify_first:
@@ -224,7 +231,9 @@ class KaggleAccountService:
                 exhausted_at = datetime.now(UTC)
             if verification.get("quota_refresh_time"):
                 try:
-                    reset_at = datetime.fromisoformat(verification["quota_refresh_time"].replace("Z", "+00:00"))
+                    reset_at = datetime.fromisoformat(
+                        verification["quota_refresh_time"].replace("Z", "+00:00")
+                    )
                 except Exception:
                     pass
 
@@ -357,9 +366,7 @@ class KaggleAccountService:
             raise
 
     @staticmethod
-    async def check_dataset_status(
-        db: AsyncSession, user_id: str, account_id: str
-    ) -> dict:
+    async def check_dataset_status(db: AsyncSession, user_id: str, account_id: str) -> dict:
         """Check whether pre-mounted noveler-models dataset exists on the account."""
         account = await KaggleAccountService.get_by_id(db, user_id, account_id)
         try:
@@ -387,6 +394,7 @@ class KaggleAccountService:
 
         try:
             import asyncio
+
             from app.core.kaggle_auth import kaggle_authenticated_api
 
             def _sync_check_dataset():
@@ -405,7 +413,9 @@ class KaggleAccountService:
                 msg = f"Pre-mounted models dataset @{dataset_ref} verified on Kaggle."
             else:
                 account.dataset_status = "uninitialized"
-                msg = f"Pre-mounted models dataset 'noveler-models' not found on @{account.username}."
+                msg = (
+                    f"Pre-mounted models dataset 'noveler-models' not found on @{account.username}."
+                )
             await db.commit()
             return {
                 "account_id": account.id,
@@ -425,9 +435,7 @@ class KaggleAccountService:
             }
 
     @staticmethod
-    async def initialize_dataset(
-        db: AsyncSession, user_id: str, account_id: str
-    ) -> dict:
+    async def initialize_dataset(db: AsyncSession, user_id: str, account_id: str) -> dict:
         """Create or initialize noveler-models weights dataset on Kaggle."""
         account = await KaggleAccountService.get_by_id(db, user_id, account_id)
         try:
@@ -456,6 +464,7 @@ class KaggleAccountService:
         try:
             import asyncio
             import tempfile
+
             from app.core.kaggle_auth import kaggle_authenticated_api
 
             def _sync_init_dataset():

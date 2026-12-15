@@ -9,7 +9,9 @@ from pydantic import BaseModel, Field
 
 
 class PreflightAnalyzeRequest(BaseModel):
-    attachment_id: str = Field(..., min_length=1, description="Uploaded raw manuscript attachment ID")
+    attachment_id: str = Field(
+        ..., min_length=1, description="Uploaded raw manuscript attachment ID"
+    )
     run_ai_diagnosis: bool = Field(
         default=True,
         description="Run fast AI diagnosis on the compact structural snapshot (gracefully falls back offline)",
@@ -115,7 +117,9 @@ class PreflightReportResponse(BaseModel):
 
 
 class PreflightApplyRequest(BaseModel):
-    attachment_id: str = Field(..., min_length=1, description="Original raw manuscript attachment ID")
+    attachment_id: str = Field(
+        ..., min_length=1, description="Original raw manuscript attachment ID"
+    )
     plan: PreflightCleanupPlan
     output_filename: str | None = Field(default=None, max_length=255)
 

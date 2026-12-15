@@ -55,7 +55,9 @@ from novelova_core.logging import setup_logger
 logger = setup_logger("novelova.preflight")
 
 MAX_ZIP_FILES = 15_000
-MAX_ZIP_UNCOMPRESSED_BYTES = 500 * 1024 * 1024  # 500 MB text-content guard (ignores EPUB images/fonts)
+MAX_ZIP_UNCOMPRESSED_BYTES = (
+    500 * 1024 * 1024
+)  # 500 MB text-content guard (ignores EPUB images/fonts)
 WALL_OF_TEXT_PARA_CHARS = 1200
 WALL_OF_TEXT_CHAPTER_CHARS = 1500
 
@@ -65,6 +67,7 @@ CancelCheck = Callable[[], bool]
 
 class PreflightCancelledError(Exception):
     """Raised internally when a user cancels an in-flight preflight background job."""
+
 
 # Natural sorting helper ("Chapter 2" before "Chapter 10")
 _NAT_SORT_RE = re.compile(r"(\d+)")
@@ -87,9 +90,7 @@ _STRIP_VOLUME_PREFIX_RE = re.compile(
 
 # Chapter heading detection for plain TXT / MD / PDF / DOCX
 _CHAPTER_HEADING_RE = re.compile(
-    r"^\s*(?:"
-    + _VOLUME_PREFIX_SRC
-    + r")?"
+    r"^\s*(?:" + _VOLUME_PREFIX_SRC + r")?"
     r"(?:chapter|ch\.?|episode|ep\.?|prologue|epilogue|interlude|side\s+story|extra|afterword)"
     r"(?:\s+(?:\d+|[IVXLCDM]+))?"
     r"(?:\s*[:\-–—.]\s*.*|\s+.*)?$",
@@ -161,7 +162,9 @@ _KNOWN_BOILERPLATE_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
 # Inline numeric footnotes like [1], [2], [14] or superscript digits ¹²³
 # Strictly ignores SSML-lite ([pause ...], [slow], [spell]) and LitRPG brackets ([Level Up!])
 _INLINE_NUMERIC_FOOTNOTE_RE = re.compile(r"(?:\s*\[\d{1,3}\])|(?:[¹²³⁴⁵⁶⁷⁸⁹⁰]+)")
-_STRAY_URL_RE = re.compile(r"\b(?:https?://\S+|www\.[a-z0-9\-]+\.[a-z]{2,}\S*)", flags=re.IGNORECASE)
+_STRAY_URL_RE = re.compile(
+    r"\b(?:https?://\S+|www\.[a-z0-9\-]+\.[a-z]{2,}\S*)", flags=re.IGNORECASE
+)
 _SEPARATOR_LINE_RE = re.compile(r"^\s*[\*\-_=~•·◆◇■□★☆]{3,}\s*$")
 _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff\u00ad]")
 
@@ -175,7 +178,10 @@ _ABBR_DOT_RE = re.compile(
 _DOUBLE_COLON_RE = re.compile(r"^(Chapter\s*\d+)\s*[:'\" ]*:\s*(.+)$", flags=re.IGNORECASE)
 _END_PREFIX_RE = re.compile(r"\[END\]\s*[-–—:]\s*", flags=re.IGNORECASE)
 _TRUNCATED_SUFFIX_FIXES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\b([A-Za-z]{3,}men)$"), r"\1t"),  # Settlemen -> Settlement, Assignmen -> Assignment
+    (
+        re.compile(r"\b([A-Za-z]{3,}men)$"),
+        r"\1t",
+    ),  # Settlemen -> Settlement, Assignmen -> Assignment
     (re.compile(r"\b([A-Za-z]{2,}igh)$"), r"\1t"),  # Figh -> Fight
     (re.compile(r"\b([A-Za-z]{2,}igh)t?$", re.IGNORECASE), r"\1t"),
 )
@@ -183,8 +189,12 @@ _TRUNCATED_SUFFIX_FIXES: tuple[tuple[re.Pattern[str], str], ...] = (
 _HTML_TAG_STRIP_RE = re.compile(r"<[^>]+>")
 _HEAD_TAG_RE = re.compile(r"<head\b[^>]*>.*?</head>", flags=re.IGNORECASE | re.DOTALL)
 _SUP_TAG_RE = re.compile(r"<sup\b[^>]*>.*?</sup>", flags=re.IGNORECASE | re.DOTALL)
-_SCRIPT_STYLE_RE = re.compile(r"<(?:script|style|nav)\b[^>]*>.*?</(?:script|style|nav)>", flags=re.IGNORECASE | re.DOTALL)
-_BLOCK_SPLIT_RE = re.compile(r"</?(?:p|div|br|h[1-6]|li|blockquote|tr|section|article)\b[^>]*>", flags=re.IGNORECASE)
+_SCRIPT_STYLE_RE = re.compile(
+    r"<(?:script|style|nav)\b[^>]*>.*?</(?:script|style|nav)>", flags=re.IGNORECASE | re.DOTALL
+)
+_BLOCK_SPLIT_RE = re.compile(
+    r"</?(?:p|div|br|h[1-6]|li|blockquote|tr|section|article)\b[^>]*>", flags=re.IGNORECASE
+)
 _DIVIDER_TITLE_RE = re.compile(
     r"^(?:volume|vol\.?|book|part|act|arc)\s*(?:\d+|[IVXLCDM]+)?(?:\s*[:\-–—].*)?$",
     flags=re.IGNORECASE,
@@ -353,7 +363,9 @@ def extract_structured_sections(
         if cancel_check and cancel_check():
             raise PreflightCancelledError("Pre-flight job cancelled by user.")
         if progress_cb:
-            pct = progress_start + int(round(max(0.0, min(1.0, frac)) * (progress_end - progress_start)))
+            pct = progress_start + int(
+                round(max(0.0, min(1.0, frac)) * (progress_end - progress_start))
+            )
             progress_cb(pct, "extracting_sections", label, done, total)
 
     ext = Path(filename or "manuscript.txt").suffix.lower().lstrip(".")
@@ -371,10 +383,14 @@ def extract_structured_sections(
                 text_uncomp = sum(
                     i.file_size
                     for i in infos
-                    if i.filename.lower().endswith((".xhtml", ".html", ".htm", ".xml", ".opf", ".ncx", ".txt"))
+                    if i.filename.lower().endswith(
+                        (".xhtml", ".html", ".htm", ".xml", ".opf", ".ncx", ".txt")
+                    )
                 )
                 if text_uncomp > MAX_ZIP_UNCOMPRESSED_BYTES:
-                    raise ValidationError("EPUB uncompressed text content exceeds 500 MB safety limit.")
+                    raise ValidationError(
+                        "EPUB uncompressed text content exceeds 500 MB safety limit."
+                    )
 
                 # Check for DRM encryption on XHTML content
                 if "META-INF/encryption.xml" in name_set:
@@ -399,7 +415,11 @@ def extract_structured_sections(
                                 if iid and href:
                                     # Decode URL-encoded hrefs (e.g. Chapter%201.xhtml) and normalize ../ paths
                                     clean_href = urllib.parse.unquote(href.split("#", 1)[0])
-                                    joined = posixpath.join(opf_dir, clean_href) if opf_dir else clean_href
+                                    joined = (
+                                        posixpath.join(opf_dir, clean_href)
+                                        if opf_dir
+                                        else clean_href
+                                    )
                                     norm_path = posixpath.normpath(joined).lstrip("/")
                                     if norm_path in name_set:
                                         manifest[iid] = norm_path
@@ -442,7 +462,8 @@ def extract_structured_sections(
                             title=title,
                             paragraphs=paras,
                             source_hint=sp,
-                            chapter_number=_extract_chapter_number(title) or _extract_chapter_number(sp),
+                            chapter_number=_extract_chapter_number(title)
+                            or _extract_chapter_number(sp),
                         )
                     )
                 if not sections:
@@ -459,17 +480,22 @@ def extract_structured_sections(
             with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
                 infos = zf.infolist()
                 if len(infos) > MAX_ZIP_FILES:
-                    raise ValidationError("ZIP archive exceeds maximum safe file limit (15,000 files).")
+                    raise ValidationError(
+                        "ZIP archive exceeds maximum safe file limit (15,000 files)."
+                    )
                 chapter_entries = [
                     i
                     for i in infos
                     if not i.is_dir()
                     and "__MACOSX" not in i.filename
                     and not Path(i.filename).name.startswith(".")
-                    and Path(i.filename).suffix.lower() in (".txt", ".md", ".html", ".xhtml", ".htm")
+                    and Path(i.filename).suffix.lower()
+                    in (".txt", ".md", ".html", ".xhtml", ".htm")
                 ]
                 if sum(i.file_size for i in chapter_entries) > MAX_ZIP_UNCOMPRESSED_BYTES:
-                    raise ValidationError("ZIP uncompressed text content exceeds 500 MB safety limit.")
+                    raise ValidationError(
+                        "ZIP uncompressed text content exceeds 500 MB safety limit."
+                    )
 
                 chapter_entries.sort(key=lambda i: _natural_sort_key(i.filename))
                 if not chapter_entries:
@@ -583,7 +609,11 @@ def reflow_wall_of_text_paragraph(paragraph: str, target_para_chars: int = 460) 
     buf_len = 0
 
     def _is_dialogue_sentence(s: str) -> bool:
-        return s.startswith(('"', "“", "'", "‘")) or ('"' in s and s.count('"') >= 2) or ("“" in s and "”" in s)
+        return (
+            s.startswith(('"', "“", "'", "‘"))
+            or ('"' in s and s.count('"') >= 2)
+            or ("“" in s and "”" in s)
+        )
 
     for sent in sentences:
         starts_quote = sent.startswith(('"', "“"))
@@ -593,7 +623,10 @@ def reflow_wall_of_text_paragraph(paragraph: str, target_para_chars: int = 460) 
             buf_len = len(sent)
             continue
 
-        if buf and (buf_len + len(sent) > target_para_chars or (_is_dialogue_sentence(buf[-1]) and not starts_quote and buf_len > 140)):
+        if buf and (
+            buf_len + len(sent) > target_para_chars
+            or (_is_dialogue_sentence(buf[-1]) and not starts_quote and buf_len > 140)
+        ):
             out_paras.append(" ".join(buf))
             buf = [sent]
             buf_len = len(sent)
@@ -757,9 +790,7 @@ async def _run_ai_diagnosis_on_snapshot(
                     line_counts[norm] += 1
                     line_examples.setdefault(norm, p[:140])
     top_recurring = [
-        {"count": c, "sample": line_examples[k]}
-        for k, c in line_counts.most_common(12)
-        if c >= 3
+        {"count": c, "sample": line_examples[k]} for k, c in line_counts.most_common(12) if c >= 3
     ]
 
     snapshot = {
@@ -783,7 +814,11 @@ async def _run_ai_diagnosis_on_snapshot(
         "}"
     )
 
-    base_url = (getattr(settings, "DEEPSEEK_BASE_URL", None) or "https://api.deepseek.com").strip().rstrip("/")
+    base_url = (
+        (getattr(settings, "DEEPSEEK_BASE_URL", None) or "https://api.deepseek.com")
+        .strip()
+        .rstrip("/")
+    )
     if base_url.endswith("/chat/completions"):
         api_url = base_url
     elif base_url.endswith("/v1"):
@@ -825,7 +860,9 @@ async def _run_ai_diagnosis_on_snapshot(
             if isinstance(parsed, dict):
                 return (
                     "completed",
-                    str(parsed.get("summary") or "AI pre-flight inspection completed.").strip()[:280],
+                    str(parsed.get("summary") or "AI pre-flight inspection completed.").strip()[
+                        :280
+                    ],
                     None,
                     False,
                     parsed,
@@ -883,7 +920,9 @@ class ManuscriptPreflightService:
         total_words = sum(s.word_count for s in sections)
         warnings: list[str] = []
         if total_words < 100:
-            warnings.append("Manuscript has fewer than 100 words — verify the uploaded file is complete.")
+            warnings.append(
+                "Manuscript has fewer than 100 words — verify the uploaded file is complete."
+            )
 
         # 1. Front/Back matter & non-chapter detection
         skipped_sections: list[PreflightSkippedSectionItem] = []
@@ -892,8 +931,7 @@ class ManuscriptPreflightService:
         first_real_idx = 0
         for s in sections:
             is_ch = bool(
-                s.chapter_number is not None
-                or _CHAPTER_HEADING_RE.match(s.title.strip())
+                s.chapter_number is not None or _CHAPTER_HEADING_RE.match(s.title.strip())
             ) and not _FRONT_BACK_TITLE_RE.match(s.title.strip())
             if is_ch and s.word_count >= 40:
                 first_real_idx = s.index
@@ -911,7 +949,11 @@ class ManuscriptPreflightService:
             elif _FRONT_BACK_TITLE_RE.match(s.title.strip()):
                 reason = f"Front/back matter heading ('{s.title[:48]}')"
                 category = "front_matter" if s.index <= first_real_idx else "back_matter"
-            elif s.word_count <= 20 and s.chapter_number is None and _DIVIDER_TITLE_RE.match(s.title.strip()):
+            elif (
+                s.word_count <= 20
+                and s.chapter_number is None
+                and _DIVIDER_TITLE_RE.match(s.title.strip())
+            ):
                 reason = f"Volume / part divider page ('{s.title[:48]}')"
                 category = "empty"
             elif s.index < first_real_idx and s.word_count < 1200:
@@ -951,7 +993,11 @@ class ManuscriptPreflightService:
             if s.index in skipped_indices:
                 continue
             body_sig_src = re.sub(r"\s+", " ", " ".join(s.paragraphs[:3])).strip().lower()[:500]
-            body_hash = hashlib.sha256(body_sig_src.encode("utf-8")).hexdigest()[:16] if len(body_sig_src) >= 80 else None
+            body_hash = (
+                hashlib.sha256(body_sig_src.encode("utf-8")).hexdigest()[:16]
+                if len(body_sig_src) >= 80
+                else None
+            )
 
             if body_hash and body_hash in seen_by_hash:
                 prev = seen_by_hash[body_hash]
@@ -1002,7 +1048,9 @@ class ManuscriptPreflightService:
 
         # 3. Boilerplate, in-body heading duplicates, footnotes, URLs, wall-of-text & broken titles
         active_sections = [
-            s for s in sections if s.index not in skipped_indices and s.index not in drop_dup_indices
+            s
+            for s in sections
+            if s.index not in skipped_indices and s.index not in drop_dup_indices
         ]
 
         bp_known_hits: dict[str, list[str]] = defaultdict(list)
@@ -1127,7 +1175,6 @@ class ManuscriptPreflightService:
             if total_lines_scanned > 0 and (total_hits / float(total_lines_scanned)) > 0.20:
                 continue
             existing_patterns.add(norm_line)
-            sample = line_samples[norm_line][0]
             boilerplate_rules.append(
                 PreflightBoilerplateRule(
                     rule_id=f"bp_repeat_{idx_r}",
@@ -1160,9 +1207,13 @@ class ManuscriptPreflightService:
                     total_active,
                     total_active,
                 )
-            ai_status, ai_summary, ai_warning, ai_retryable, ai_payload = (
-                await _run_ai_diagnosis_on_snapshot(sections, skipped_indices, existing_patterns)
-            )
+            (
+                ai_status,
+                ai_summary,
+                ai_warning,
+                ai_retryable,
+                ai_payload,
+            ) = await _run_ai_diagnosis_on_snapshot(sections, skipped_indices, existing_patterns)
             if ai_status == "completed" and ai_payload:
                 # Merge AI extra_skip_indices safely
                 sec_by_idx = {s.index: s for s in sections}
@@ -1182,7 +1233,9 @@ class ManuscriptPreflightService:
                                 reason="AI flagged as non-chapter front/back matter",
                                 word_count=s.word_count,
                                 preview=s.preview,
-                                category="front_matter" if s_idx < len(sections) // 2 else "back_matter",
+                                category="front_matter"
+                                if s_idx < len(sections) // 2
+                                else "back_matter",
                                 enabled=True,
                             )
                         )
@@ -1236,7 +1289,9 @@ class ManuscriptPreflightService:
                                 if len(hits) < 3 and p not in hits:
                                     hits.append(p[:160])
                     # Safety rail: reject overly-broad AI regexes (>15% of all lines) or 0 hits
-                    if hit_cnt > 0 and (total_lines_scanned == 0 or (hit_cnt / float(total_lines_scanned)) <= 0.15):
+                    if hit_cnt > 0 and (
+                        total_lines_scanned == 0 or (hit_cnt / float(total_lines_scanned)) <= 0.15
+                    ):
                         existing_patterns.add(raw_rx)
                         boilerplate_rules.append(
                             PreflightBoilerplateRule(
@@ -1252,7 +1307,9 @@ class ManuscriptPreflightService:
                         )
 
         final_sections = [
-            s for s in sections if s.index not in skipped_indices and s.index not in drop_dup_indices
+            s
+            for s in sections
+            if s.index not in skipped_indices and s.index not in drop_dup_indices
         ]
         first_ch_title = final_sections[0].title[:120] if final_sections else None
         last_ch_title = final_sections[-1].title[:120] if final_sections else None

@@ -21,10 +21,10 @@ def test_100_line_benchmark_covers_all_10_categories_evenly():
     assert len(lines) == 100
     assert len(BENCHMARK_CATEGORIES) == 10
     for cat in BENCHMARK_CATEGORIES:
-        cat_lines = [l for l in lines if l.category == cat]
+        cat_lines = [ln for ln in lines if ln.category == cat]
         assert len(cat_lines) == 10
-        assert all(l.text.strip() and l.vocal_direction.strip() for l in cat_lines)
-    short_lines = [l for l in lines if l.is_short_utterance]
+        assert all(ln.text.strip() and ln.vocal_direction.strip() for ln in cat_lines)
+    short_lines = [ln for ln in lines if ln.is_short_utterance]
     assert len(short_lines) == 10
 
 

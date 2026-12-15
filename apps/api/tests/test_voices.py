@@ -42,7 +42,6 @@ def test_voice_crud_flow(client: TestClient):
     assert proj_resp.status_code == 201
     project_id = proj_resp.json()["data"]["id"]
 
-
     # 2. Create a global voice with audio and avatar
     wav_bytes = make_dummy_wav()
     png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
@@ -190,4 +189,3 @@ def test_voice_validation_errors(client: TestClient):
         files={"audio_file": ("sample.exe", io.BytesIO(b"evil"), "application/octet-stream")},
     )
     assert resp_bad_ext.status_code == 400
-

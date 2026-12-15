@@ -115,7 +115,11 @@ class CharacterDossierService:
         for row in selected:
             chapters_sampled.add(row.chapter_number)
             neighbor_stmt = (
-                select(ScriptSegmentModel.order_index, ScriptSegmentModel.text, ScriptSegmentModel.speaker)
+                select(
+                    ScriptSegmentModel.order_index,
+                    ScriptSegmentModel.text,
+                    ScriptSegmentModel.speaker,
+                )
                 .where(
                     ScriptSegmentModel.chapter_id == row.chapter_id,
                     ScriptSegmentModel.order_index >= row.order_index - 1,
@@ -124,11 +128,7 @@ class CharacterDossierService:
                 .order_by(ScriptSegmentModel.order_index.asc())
             )
             neighbors = (await db.execute(neighbor_stmt)).all()
-            context_lines = [
-                f"{n.speaker or 'Narrator'}: {n.text}"
-                for n in neighbors
-                if n.text
-            ]
+            context_lines = [f"{n.speaker or 'Narrator'}: {n.text}" for n in neighbors if n.text]
             excerpts.append(
                 {
                     "chapter_number": row.chapter_number,

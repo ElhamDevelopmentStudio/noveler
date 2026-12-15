@@ -1,6 +1,5 @@
 import asyncio
 import html
-from html.parser import HTMLParser
 import io
 import json
 import math
@@ -9,11 +8,10 @@ import time
 import zipfile
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 
-import httpx
 from app.core.http import get_http_client
 from app.db.session import get_session_factory
-
 from app.models.chapter import ChapterModel, ScriptSegmentModel
 from app.models.character import CharacterModel
 from app.models.continuity import (
@@ -56,7 +54,16 @@ class HTMLTextExtractor(HTMLParser):
         self.title_parts: list[str] = []
         self.in_title = False
         self.in_ignored = False
-        self.ignored_tags = {"script", "style", "nav", "footer", "header", "svg", "noscript", "aside"}
+        self.ignored_tags = {
+            "script",
+            "style",
+            "nav",
+            "footer",
+            "header",
+            "svg",
+            "noscript",
+            "aside",
+        }
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]):
         tag_lower = tag.lower()
@@ -64,7 +71,21 @@ class HTMLTextExtractor(HTMLParser):
             self.in_ignored = True
         elif tag_lower == "title":
             self.in_title = True
-        elif tag_lower in ("p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "div", "br", "tr", "article"):
+        elif tag_lower in (
+            "p",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "li",
+            "blockquote",
+            "div",
+            "br",
+            "tr",
+            "article",
+        ):
             self.result.append("\n")
 
     def handle_endtag(self, tag: str):
@@ -73,7 +94,19 @@ class HTMLTextExtractor(HTMLParser):
             self.in_ignored = False
         elif tag_lower == "title":
             self.in_title = False
-        elif tag_lower in ("p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "div", "article"):
+        elif tag_lower in (
+            "p",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "li",
+            "blockquote",
+            "div",
+            "article",
+        ):
             self.result.append("\n")
 
     def handle_data(self, data: str):
@@ -81,7 +114,6 @@ class HTMLTextExtractor(HTMLParser):
             self.title_parts.append(data)
         elif not self.in_ignored:
             self.result.append(data)
-
 
 
 def utc_now() -> datetime:
@@ -179,7 +211,9 @@ class ProjectService:
                         (
                             or_(
                                 ChapterModel.status == "in_production",
-                                ChapterModel.audio_job_status.in_(("queued", "running", "processing")),
+                                ChapterModel.audio_job_status.in_(
+                                    ("queued", "running", "processing")
+                                ),
                             ),
                             1,
                         ),
@@ -537,7 +571,9 @@ class ProjectService:
         if payload.status is not None:
             project.status = payload.status
         if "rating" in payload.model_fields_set:
-            project.rating = None if (payload.rating is None or payload.rating == 0) else payload.rating
+            project.rating = (
+                None if (payload.rating is None or payload.rating == 0) else payload.rating
+            )
         if payload.language is not None:
             project.language = payload.language
         if payload.genre is not None:
@@ -664,7 +700,9 @@ class ProjectService:
             # 1. Remove continuity rows first so chapter/segment deletes don't trigger SET NULL scans
             async with factory() as db:
                 await db.execute(
-                    delete(ContinuityIssueModel).where(ContinuityIssueModel.project_id == project_id)
+                    delete(ContinuityIssueModel).where(
+                        ContinuityIssueModel.project_id == project_id
+                    )
                 )
                 await db.execute(
                     delete(ContinuityFactModel).where(ContinuityFactModel.project_id == project_id)
@@ -800,7 +838,9 @@ class ProjectService:
 
         # If raw cache does not exist yet, extract once and write to disk cache
         if not raw_cache_path.exists():
-            content_bytes = await AttachmentService.get_attachment_bytes(project.manuscript_attachment)
+            content_bytes = await AttachmentService.get_attachment_bytes(
+                project.manuscript_attachment
+            )
             if not content_bytes or len(content_bytes) == 0:
                 raise ValidationError("The attached manuscript file is empty.")
 
@@ -813,7 +853,9 @@ class ProjectService:
                 raw_cache_path.parent.mkdir(parents=True, exist_ok=True)
                 raw_cache_path.write_bytes(raw_text.encode("utf-8"))
             except Exception as exc:
-                logger.warning("Could not persist raw text cache for project %s: %s", project.id, exc)
+                logger.warning(
+                    "Could not persist raw text cache for project %s: %s", project.id, exc
+                )
 
         file_size = raw_cache_path.stat().st_size
         safe_offset = max(0, min(offset, file_size))
@@ -1072,10 +1114,14 @@ class ProjectService:
                     full_script_jsonl_lines.append(rec_str)
 
                 zf.writestr(f"chapters/chapter-{ch_num:02d}.md", "\n".join(ch_md_lines))
-                zf.writestr(f"chapters/chapter-{ch_num:02d}.jsonl", "\n".join(ch_jsonl_lines) + "\n")
+                zf.writestr(
+                    f"chapters/chapter-{ch_num:02d}.jsonl", "\n".join(ch_jsonl_lines) + "\n"
+                )
 
             zf.writestr("full-script/complete-script.md", "\n".join(full_script_md_parts))
-            zf.writestr("full-script/complete-script.jsonl", "\n".join(full_script_jsonl_lines) + "\n")
+            zf.writestr(
+                "full-script/complete-script.jsonl", "\n".join(full_script_jsonl_lines) + "\n"
+            )
 
             # E. README.md
             readme_text = f"""# Novelova Project Context: {project.title}
@@ -1138,7 +1184,9 @@ In the Markdown script files (`.md`):
             # F. source/
             if project.manuscript_attachment:
                 try:
-                    src_bytes = await AttachmentService.get_attachment_bytes(project.manuscript_attachment)
+                    src_bytes = await AttachmentService.get_attachment_bytes(
+                        project.manuscript_attachment
+                    )
                     zf.writestr(f"source/{project.manuscript_attachment.filename}", src_bytes)
                 except Exception as exc:
                     logger.warning("Could not include original manuscript in export: %s", exc)
@@ -1160,10 +1208,14 @@ In the Markdown script files (`.md`):
 
         hostname = parsed.hostname.strip().lower()
         if hostname in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or hostname.endswith(".local"):
-            raise ValidationError("Fetching from local or internal network addresses is not permitted")
+            raise ValidationError(
+                "Fetching from local or internal network addresses is not permitted"
+            )
 
         try:
-            addr_infos = socket.getaddrinfo(hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
+            addr_infos = socket.getaddrinfo(
+                hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+            )
         except socket.gaierror as exc:
             raise ValidationError(f"Could not resolve hostname '{hostname}': {exc}")
 
@@ -1174,7 +1226,9 @@ In the Markdown script files (`.md`):
             except ValueError:
                 continue
             if not ip_obj.is_global:
-                raise ValidationError("Fetching from private, loopback, or link-local IP addresses is not permitted")
+                raise ValidationError(
+                    "Fetching from private, loopback, or link-local IP addresses is not permitted"
+                )
 
         headers = {
             "User-Agent": (
@@ -1212,5 +1266,3 @@ In the Markdown script files (`.md`):
             raise ValidationError("No readable text could be extracted from this URL.")
 
         return cleaned_text, raw_title
-
-

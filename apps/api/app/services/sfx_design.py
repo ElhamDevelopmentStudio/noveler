@@ -72,20 +72,20 @@ print("=====================================================")
 print("🔊 Novelova SFX Design Kaggle GPU Worker Starting...")
 print("Job ID: {job_id}")
 print("Model: {TANGOFLUX_MODEL_ID}")
-print("Cache Mode: {'Dataset Pre-mounted' if cache_to_dataset else 'Ephemeral Download'}")
+print("Cache Mode: {"Dataset Pre-mounted" if cache_to_dataset else "Ephemeral Download"}")
 print("=====================================================")
 
 MODEL_ID = "{TANGOFLUX_MODEL_ID}"
 JOB_ID = "{job_id}"
 PROJECT_ID = "{project_id}"
 USER_ID = "{user_id}"
-R2_ENDPOINT = "{r2_endpoint or ''}"
-R2_BUCKET = "{r2_bucket or 'novelova'}"
-R2_ACCESS_KEY = "{r2_access_key or ''}"
-R2_SECRET_KEY = "{r2_secret_key or ''}"
-HF_TOKEN = "{hf_token or ''}"
+R2_ENDPOINT = "{r2_endpoint or ""}"
+R2_BUCKET = "{r2_bucket or "novelova"}"
+R2_ACCESS_KEY = "{r2_access_key or ""}"
+R2_SECRET_KEY = "{r2_secret_key or ""}"
+HF_TOKEN = "{hf_token or ""}"
 CACHE_TO_DATASET = {str(cache_to_dataset)}
-KAGGLE_DATASET_REF = "{kaggle_dataset_ref or ''}"
+KAGGLE_DATASET_REF = "{kaggle_dataset_ref or ""}"
 
 if HF_TOKEN:
     os.environ["HF_TOKEN"] = HF_TOKEN
@@ -494,6 +494,7 @@ class SfxDesignService:
         )
 
         if not is_dummy:
+
             def _sync_push():
                 from app.core.kaggle_auth import kaggle_authenticated_api
 
@@ -525,7 +526,9 @@ class SfxDesignService:
                             "competition_sources": [],
                             "kernel_sources": [],
                         }
-                        with open(os.path.join(tmp_dir, "kernel-metadata.json"), "w", encoding="utf-8") as f:
+                        with open(
+                            os.path.join(tmp_dir, "kernel-metadata.json"), "w", encoding="utf-8"
+                        ) as f:
                             json.dump(meta, f)
                         api.kernels_push(tmp_dir)
 
@@ -555,9 +558,7 @@ class SfxDesignService:
         asset_map = dict(asset_key_to_sfx or {})
 
         # Preload all referenced existing sfx_ids
-        referenced_ids = {
-            c.sfx_id for c in payload.foley_cues if c.sfx_id
-        } | {
+        referenced_ids = {c.sfx_id for c in payload.foley_cues if c.sfx_id} | {
             s.sfx_id for s in payload.atmosphere_spans if s.sfx_id
         }
         sfx_by_id: dict[str, SFXModel] = {}
@@ -641,13 +642,12 @@ class SfxDesignService:
                 start_seg = segs_by_id.get(span.start_segment_id)
                 end_seg = segs_by_id.get(span.end_segment_id)
                 if start_seg and end_seg and start_seg.chapter_id == end_seg.chapter_id:
-                    span_stmt = (
-                        select(ScriptSegmentModel)
-                        .where(
-                            ScriptSegmentModel.chapter_id == start_seg.chapter_id,
-                            ScriptSegmentModel.order_index >= min(start_seg.order_index, end_seg.order_index),
-                            ScriptSegmentModel.order_index <= max(start_seg.order_index, end_seg.order_index),
-                        )
+                    span_stmt = select(ScriptSegmentModel).where(
+                        ScriptSegmentModel.chapter_id == start_seg.chapter_id,
+                        ScriptSegmentModel.order_index
+                        >= min(start_seg.order_index, end_seg.order_index),
+                        ScriptSegmentModel.order_index
+                        <= max(start_seg.order_index, end_seg.order_index),
                     )
                     for sp_seg in (await db.execute(span_stmt)).scalars().all():
                         segs_by_id[sp_seg.id] = sp_seg
@@ -683,9 +683,7 @@ class SfxDesignService:
         if not job:
             raise NotFoundError(f"SFX Design job '{job_id}' not found")
 
-        existing_by_key = {
-            r["asset_key"]: dict(r) for r in (job.results or []) if "asset_key" in r
-        }
+        existing_by_key = {r["asset_key"]: dict(r) for r in (job.results or []) if "asset_key" in r}
         updated_results: list[dict[str, Any]] = []
         completed_count = 0
         asset_key_to_sfx: dict[str, SFXModel] = {}

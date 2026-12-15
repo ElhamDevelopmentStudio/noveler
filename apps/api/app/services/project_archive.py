@@ -10,7 +10,6 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.storage import get_s3_client
-from app.models.attachment import AttachmentModel
 from app.models.chapter import ChapterModel, ScriptSegmentModel
 from app.models.character import CharacterModel
 from app.models.parse_job import ParseJobModel
@@ -22,7 +21,7 @@ from app.models.voice import VoiceModel
 from app.schemas.project import ProjectArchivePreviewResponse
 from app.services.attachment import AttachmentService
 from app.services.sfx import SFXService
-from app.services.voice import VoiceService, sanitize_filename
+from app.services.voice import VoiceService
 from novelova_core.exceptions import NotFoundError, ValidationError
 from novelova_core.logging import setup_logger
 from sqlalchemy import func, or_, select
@@ -125,7 +124,9 @@ class ProjectArchiveService:
         total_words = sum(c.word_count for c in project.chapters)
 
         # 1. Collect all voices: project-scoped voices, character assigned voices, and default project voices
-        assigned_voice_ids = {c.assigned_voice_id for c in project.characters if c.assigned_voice_id}
+        assigned_voice_ids = {
+            c.assigned_voice_id for c in project.characters if c.assigned_voice_id
+        }
         proj_settings = project.settings or {}
         for k in ("default_male_voice_id", "default_female_voice_id", "narrator_voice_id"):
             val = proj_settings.get(k)
@@ -322,7 +323,9 @@ class ProjectArchiveService:
                     "duration_seconds": s.duration_seconds,
                     "default_volume": s.default_volume,
                     "triggers": s.triggers or [],
-                    "archive_audio_path": sfx_audio_bytes_map[s.id][0] if s.id in sfx_audio_bytes_map else None,
+                    "archive_audio_path": sfx_audio_bytes_map[s.id][0]
+                    if s.id in sfx_audio_bytes_map
+                    else None,
                 }
                 for s in all_export_sfx
             ],
@@ -336,8 +339,12 @@ class ProjectArchiveService:
                     "avatar_storage_key": v.avatar_storage_key,
                     "reference_text": v.reference_text,
                     "duration_seconds": v.duration_seconds,
-                    "archive_audio_path": voice_audio_bytes_map[v.id][0] if v.id in voice_audio_bytes_map else None,
-                    "archive_avatar_path": voice_avatar_bytes_map[v.id][0] if v.id in voice_avatar_bytes_map else None,
+                    "archive_audio_path": voice_audio_bytes_map[v.id][0]
+                    if v.id in voice_audio_bytes_map
+                    else None,
+                    "archive_avatar_path": voice_avatar_bytes_map[v.id][0]
+                    if v.id in voice_avatar_bytes_map
+                    else None,
                 }
                 for v in all_export_voices
             ],
@@ -383,7 +390,9 @@ class ProjectArchiveService:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
-            zf.writestr("characters.json", json.dumps(characters_data, indent=2, ensure_ascii=False))
+            zf.writestr(
+                "characters.json", json.dumps(characters_data, indent=2, ensure_ascii=False)
+            )
             zf.writestr("chapters.json", json.dumps(chapters_data, indent=2, ensure_ascii=False))
             zf.writestr("rules.json", json.dumps(rules_data, indent=2, ensure_ascii=False))
             zf.writestr("history.json", json.dumps(history_data, indent=2, ensure_ascii=False))
@@ -534,9 +543,7 @@ class ProjectArchiveService:
             else []
         )
         rules_data: dict[str, Any] = (
-            json.loads(zf.read("rules.json").decode("utf-8"))
-            if "rules.json" in namelist
-            else {}
+            json.loads(zf.read("rules.json").decode("utf-8")) if "rules.json" in namelist else {}
         )
         history_data: dict[str, Any] = (
             json.loads(zf.read("history.json").decode("utf-8"))
@@ -631,16 +638,13 @@ class ProjectArchiveService:
                 ).scalar_one_or_none()
 
             if not existing_voice and v_name:
-                match_stmt = (
-                    select(VoiceModel)
-                    .where(
-                        func.lower(VoiceModel.name) == v_name.lower(),
-                        func.lower(VoiceModel.gender) == v_gender,
-                        or_(
-                            VoiceModel.user_id == user_id,
-                            VoiceModel.is_global.is_(True),
-                        ),
-                    )
+                match_stmt = select(VoiceModel).where(
+                    func.lower(VoiceModel.name) == v_name.lower(),
+                    func.lower(VoiceModel.gender) == v_gender,
+                    or_(
+                        VoiceModel.user_id == user_id,
+                        VoiceModel.is_global.is_(True),
+                    ),
                 )
                 existing_voice = (await db.execute(match_stmt)).scalars().first()
 
@@ -711,16 +715,13 @@ class ProjectArchiveService:
                 ).scalar_one_or_none()
 
             if not existing_sfx and s_name:
-                match_sfx_stmt = (
-                    select(SFXModel)
-                    .where(
-                        func.lower(SFXModel.name) == s_name.lower(),
-                        func.lower(SFXModel.category) == s_cat,
-                        or_(
-                            SFXModel.user_id == user_id,
-                            SFXModel.is_global.is_(True),
-                        ),
-                    )
+                match_sfx_stmt = select(SFXModel).where(
+                    func.lower(SFXModel.name) == s_name.lower(),
+                    func.lower(SFXModel.category) == s_cat,
+                    or_(
+                        SFXModel.user_id == user_id,
+                        SFXModel.is_global.is_(True),
+                    ),
                 )
                 existing_sfx = (await db.execute(match_sfx_stmt)).scalars().first()
 
@@ -747,7 +748,11 @@ class ProjectArchiveService:
                     s_mime = "audio/wav" if s_ext.lower() == ".wav" else "audio/mpeg"
                     SFXService._upload_file_bytes(s_bytes, new_sfx_key, s_mime)
 
-                vol = s.get("default_volume") if s.get("default_volume") is not None else s.get("volume", 1.0)
+                vol = (
+                    s.get("default_volume")
+                    if s.get("default_volume") is not None
+                    else s.get("volume", 1.0)
+                )
                 sfx_model = SFXModel(
                     id=new_sfx_id,
                     user_id=user_id,
@@ -769,7 +774,11 @@ class ProjectArchiveService:
         await db.flush()
 
         # Update project settings with remapped voice IDs
-        for default_key in ("default_male_voice_id", "default_female_voice_id", "narrator_voice_id"):
+        for default_key in (
+            "default_male_voice_id",
+            "default_female_voice_id",
+            "narrator_voice_id",
+        ):
             val = settings_dict.get(default_key)
             if val and str(val) in voice_id_map:
                 settings_dict[default_key] = voice_id_map[str(val)]
@@ -834,10 +843,16 @@ class ProjectArchiveService:
                 status=str(ch.get("status", "parsed")),
                 audio_url=ch.get("audio_url"),
                 alignment_json=ch.get("alignment_json"),
-                audio_job_status="none" if str(ch.get("audio_job_status", "none")) == "generating" else str(ch.get("audio_job_status", "none")),
-                audio_job_error=None if str(ch.get("audio_job_status", "none")) == "generating" else ch.get("audio_job_error"),
+                audio_job_status="none"
+                if str(ch.get("audio_job_status", "none")) == "generating"
+                else str(ch.get("audio_job_status", "none")),
+                audio_job_error=None
+                if str(ch.get("audio_job_status", "none")) == "generating"
+                else ch.get("audio_job_error"),
                 audio_account_used=ch.get("audio_account_used"),
-                audio_job_id=None if str(ch.get("audio_job_status", "none")) == "generating" else ch.get("audio_job_id"),
+                audio_job_id=None
+                if str(ch.get("audio_job_status", "none")) == "generating"
+                else ch.get("audio_job_id"),
             )
             db.add(chapter_model)
 
@@ -870,7 +885,9 @@ class ProjectArchiveService:
                         cue_name = cue.get("sfx_name")
                         if cue_sfx_id and str(cue_sfx_id) in sfx_id_map:
                             cue_copy["sfx_id"] = sfx_id_map[str(cue_sfx_id)]
-                            cue_copy["audio_url"] = f"{settings.API_V1_STR}/sfx/{cue_copy['sfx_id']}/stream"
+                            cue_copy["audio_url"] = (
+                                f"{settings.API_V1_STR}/sfx/{cue_copy['sfx_id']}/stream"
+                            )
                         elif cue_name and cue_name.lower() in sfx_name_map:
                             m_id, m_name = sfx_name_map[cue_name.lower()]
                             cue_copy["sfx_id"] = m_id

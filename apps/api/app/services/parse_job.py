@@ -1,12 +1,11 @@
 import asyncio
 from datetime import UTC, datetime
-from typing import Any
 
 from app.db.session import get_session_factory
 from app.models.parse_job import ParseJobModel
 from app.models.project import ProjectModel
-from app.schemas.chapter import ParseOptionsSchema, FormatScriptSchema
-from novelova_core.exceptions import NotFoundError, ValidationError
+from app.schemas.chapter import FormatScriptSchema, ParseOptionsSchema
+from novelova_core.exceptions import NotFoundError
 from novelova_core.logging import setup_logger
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,7 +67,9 @@ class ParseJobService:
         if existing and existing.status in ("pending", "running"):
             task = ACTIVE_PARSE_TASKS.get(project_id)
             if task and not task.done():
-                logger.info("Returning already active parse job %s for project %s", existing.id, project_id)
+                logger.info(
+                    "Returning already active parse job %s for project %s", existing.id, project_id
+                )
                 return existing
 
         job = ParseJobModel(
@@ -176,7 +177,9 @@ class ParseJobService:
                         status="completed",
                         project_id=project_id,
                     )
-            logger.info("Background parse job %s for project %s completed successfully", job_id, project_id)
+            logger.info(
+                "Background parse job %s for project %s completed successfully", job_id, project_id
+            )
 
         except Exception as exc:
             logger.error("Background parse job %s failed: %s", job_id, exc, exc_info=True)

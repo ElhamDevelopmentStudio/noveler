@@ -1,15 +1,13 @@
 import pytest
-from starlette.testclient import TestClient
 from app.core.config import settings
 from app.models.chapter import ChapterModel
-from app.models.project import ProjectModel
-from app.models.user import UserModel
 from app.services.gdrive_vault import GoogleDriveVaultService
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.testclient import TestClient
 
 # Generate dummy 100-byte WAV header/content
 DUMMY_AUDIO = b"RIFF" + (b"\x00" * 96)
+
 
 @pytest.mark.asyncio
 async def test_gdrive_vault_service_lifecycle():
@@ -74,6 +72,7 @@ def test_gdrive_audio_streaming_proxy_endpoint(client: TestClient):
 
     # Upload temporary probe file for the test
     import asyncio
+
     project_title = "PyTest Streaming Proxy Project"
     folder_id = asyncio.run(GoogleDriveVaultService.get_or_create_project_folder(project_title))
     upload_res = asyncio.run(
@@ -108,11 +107,14 @@ def test_gdrive_audio_streaming_proxy_endpoint(client: TestClient):
 
         # Manually link gdrive_file_id on the chapter in DB
         from app.db.session import get_session_factory
+
         factory = get_session_factory()
 
         async def link_gdrive():
             async with factory() as session:
-                ch = (await session.execute(select(ChapterModel).where(ChapterModel.id == c_id))).scalar_one()
+                ch = (
+                    await session.execute(select(ChapterModel).where(ChapterModel.id == c_id))
+                ).scalar_one()
                 ch.gdrive_file_id = file_id
                 ch.audio_url = f"{settings.API_V1_STR}/projects/{p_id}/chapters/{c_id}/stream"
                 await session.commit()
@@ -149,6 +151,7 @@ def test_gdrive_audio_streaming_proxy_endpoint(client: TestClient):
 async def test_token_bucket_rate_limiter():
     """Verify TokenBucketRateLimiter smoothly paces bursts of operations."""
     import time
+
     from app.services.gdrive_vault import TokenBucketRateLimiter
 
     limiter = TokenBucketRateLimiter(rate=10.0, capacity=2.0)
@@ -176,4 +179,3 @@ async def test_upload_and_verify_empty_rejection():
             filename="empty.wav",
             project_title="Test",
         )
-

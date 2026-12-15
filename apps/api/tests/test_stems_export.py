@@ -8,8 +8,6 @@ from pathlib import Path
 
 from app.services.stems_export import (
     AudacityStemsExportService,
-    build_audacity_labels_txt,
-    build_audacity_lof,
 )
 
 
@@ -63,7 +61,13 @@ def test_audacity_stems_zip_contains_master_stems_lof_labels_manifest_and_readme
         "seg_2": "Halt!",
     }
     atmo_spans = [
-        {"atmosphere_id": "rain", "atmosphere_name": "Rain", "volume": 0.2, "start_sample": sr, "end_sample": 2 * sr}
+        {
+            "atmosphere_id": "rain",
+            "atmosphere_name": "Rain",
+            "volume": 0.2,
+            "start_sample": sr,
+            "end_sample": 2 * sr,
+        }
     ]
 
     zip_path = tmp_path / "ch1_stems.zip"

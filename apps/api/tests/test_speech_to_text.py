@@ -86,7 +86,9 @@ def test_transcript_exporters_txt_srt_vtt():
     ]
     speaker_names = {"SPEAKER_00": "Host"}
 
-    txt = format_transcript_txt(segments, speaker_names, include_speakers=True, include_timestamps=True)
+    txt = format_transcript_txt(
+        segments, speaker_names, include_speakers=True, include_timestamps=True
+    )
     assert "[00:00] Host: Welcome to the studio." in txt
     assert "[00:04] Speaker 2: Glad to be here." in txt
 

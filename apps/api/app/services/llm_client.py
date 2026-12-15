@@ -256,7 +256,6 @@ class StructuredLLMClient:
                     timeout=timeout_seconds,
                 )
                 if True:
-
                     if resp.status_code == 401:
                         raise LLMClientError(
                             "LLM API authentication failed (HTTP 401): invalid or expired API key.",

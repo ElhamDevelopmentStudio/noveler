@@ -56,7 +56,9 @@ async def get_voice_design_models(
 ):
     """List available zero-reference Voice Design models with T4 specs and guidance modes."""
     models = list_voice_design_models()
-    return ApiResponse(data={"models": models, "total": len(models)}, message="Voice Design models retrieved")
+    return ApiResponse(
+        data={"models": models, "total": len(models)}, message="Voice Design models retrieved"
+    )
 
 
 @router.post("/voice-design/preview-text")
@@ -98,7 +100,9 @@ async def list_standalone_voice_design_jobs(
 ):
     """List recent standalone Voice Design jobs for the current user (survives page refresh)."""
     jobs = await StandaloneVoiceCreationService.list_jobs(current_user.id, db, limit=limit)
-    return ApiResponse(data={"jobs": jobs, "total": len(jobs)}, message="Voice Design jobs retrieved")
+    return ApiResponse(
+        data={"jobs": jobs, "total": len(jobs)}, message="Voice Design jobs retrieved"
+    )
 
 
 @router.get("/voice-design/standalone/{job_id}")
@@ -165,7 +169,9 @@ async def save_standalone_voice_design_variations(
     )
 
 
-@router.post("/voice-design", response_model=ApiResponse[VoiceDesignJobResponseSchema], status_code=202)
+@router.post(
+    "/voice-design", response_model=ApiResponse[VoiceDesignJobResponseSchema], status_code=202
+)
 async def create_voice_design_job(
     payload: VoiceDesignRequestSchema,
     current_user: UserModel = Depends(get_current_user),

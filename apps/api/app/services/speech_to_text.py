@@ -228,7 +228,9 @@ async def polish_transcript_with_llm(
             if raw:
                 cleaned = raw.strip()
                 if cleaned.startswith("```"):
-                    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.DOTALL).strip()
+                    cleaned = re.sub(
+                        r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.DOTALL
+                    ).strip()
                 parsed = json.loads(cleaned)
                 if isinstance(parsed, dict):
                     for idx, seg in enumerate(chunk):
@@ -252,7 +254,9 @@ async def polish_transcript_with_llm(
     return polished
 
 
-def _build_dev_offline_transcript(title: str, duration_seconds: float) -> tuple[list[dict[str, Any]], str]:
+def _build_dev_offline_transcript(
+    title: str, duration_seconds: float
+) -> tuple[list[dict[str, Any]], str]:
     """Generate a realistic 2-speaker word-timestamped transcript for offline preview & tests."""
     dur = max(6.0, float(duration_seconds or 12.0))
     script = [
@@ -309,7 +313,9 @@ def _synthesize_fallback_preview_wav(duration_sec: float = 8.0) -> bytes:
     sr = 16000
     n = int(round(max(1.0, min(12.0, duration_sec)) * sr))
     samples = [
-        0.15 * math.sin(2.0 * math.pi * 220.0 * (i / sr)) * (0.5 + 0.5 * math.sin(2.0 * math.pi * 0.5 * (i / sr)))
+        0.15
+        * math.sin(2.0 * math.pi * 220.0 * (i / sr))
+        * (0.5 + 0.5 * math.sin(2.0 * math.pi * 0.5 * (i / sr)))
         for i in range(n)
     ]
     pcm = array("h", (max(-32767, min(32767, int(round(s * 32767.0)))) for s in samples))
@@ -438,7 +444,9 @@ class SpeechToTextService:
                         ColabAccountModel.is_active == True,  # noqa: E712
                     )
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         )
         if not colab_accounts:
             raise ValidationError(
@@ -552,13 +560,17 @@ class SpeechToTextService:
             if r_status == "failed":
                 job.status = "failed"
                 job.stage = "Failed"
-                job.error_message = str(receipt.get("error") or "Transcription failed on Colab GPU.")
+                job.error_message = str(
+                    receipt.get("error") or "Transcription failed on Colab GPU."
+                )
                 await cls._unassign_job_colab(job, db)
                 await db.commit()
                 await db.refresh(job)
                 return
             if r_status == "complete":
-                transcript_key = str(receipt.get("transcript_key") or f"jobs/{job.id}/transcript.json")
+                transcript_key = str(
+                    receipt.get("transcript_key") or f"jobs/{job.id}/transcript.json"
+                )
                 try:
                     t_obj = await asyncio.to_thread(
                         s3.get_object,
@@ -601,7 +613,9 @@ class SpeechToTextService:
             await db.refresh(job)
 
     @classmethod
-    async def _get_job_row(cls, job_id: str, user_id: str, db: AsyncSession) -> TranscriptionJobModel:
+    async def _get_job_row(
+        cls, job_id: str, user_id: str, db: AsyncSession
+    ) -> TranscriptionJobModel:
         stmt = select(TranscriptionJobModel).where(
             TranscriptionJobModel.id == job_id,
             TranscriptionJobModel.user_id == user_id,
@@ -612,7 +626,9 @@ class SpeechToTextService:
         return job
 
     @classmethod
-    async def list_jobs(cls, user_id: str, db: AsyncSession, limit: int = 30) -> list[dict[str, Any]]:
+    async def list_jobs(
+        cls, user_id: str, db: AsyncSession, limit: int = 30
+    ) -> list[dict[str, Any]]:
         stmt = (
             select(TranscriptionJobModel)
             .where(TranscriptionJobModel.user_id == user_id)
@@ -667,7 +683,11 @@ class SpeechToTextService:
                     "start": round(float(seg.get("start", prev.get("start", 0.0))), 3),
                     "end": round(float(seg.get("end", prev.get("end", 0.0))), 3),
                     "text": text,
-                    "words": list(seg.get("words") if seg.get("words") is not None else prev.get("words") or []),
+                    "words": list(
+                        seg.get("words")
+                        if seg.get("words") is not None
+                        else prev.get("words") or []
+                    ),
                 }
                 if prev.get("text") != text:
                     merged["words"] = _realign_segment_words(merged, text)
@@ -720,7 +740,9 @@ class SpeechToTextService:
         await db.commit()
 
     @classmethod
-    async def get_audio_bytes(cls, job_id: str, user_id: str, db: AsyncSession) -> tuple[bytes, str]:
+    async def get_audio_bytes(
+        cls, job_id: str, user_id: str, db: AsyncSession
+    ) -> tuple[bytes, str]:
         job = await cls._get_job_row(job_id, user_id, db)
         ext = Path(job.source_storage_key).suffix.lower() or ".wav"
         media_type = CONTENT_TYPE_BY_EXT.get(ext, "audio/wav")

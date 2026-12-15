@@ -5,17 +5,17 @@ Revises: a8d2f9e1c4b7
 Create Date: 2026-11-28 14:16:00.000000
 
 """
-from typing import Sequence, Union
 
-from alembic import op
+from collections.abc import Sequence
+
 import sqlalchemy as sa
-
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "c4e7a9f2d8b1"
-down_revision: Union[str, Sequence[str], None] = "a8d2f9e1c4b7"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = "a8d2f9e1c4b7"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -49,7 +49,9 @@ def upgrade() -> None:
             sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
             sa.PrimaryKeyConstraint("id"),
         )
-        op.create_index(op.f("ix_sfx_cue_jobs_project_id"), "sfx_cue_jobs", ["project_id"], unique=False)
+        op.create_index(
+            op.f("ix_sfx_cue_jobs_project_id"), "sfx_cue_jobs", ["project_id"], unique=False
+        )
         op.create_index(op.f("ix_sfx_cue_jobs_status"), "sfx_cue_jobs", ["status"], unique=False)
         op.create_index(op.f("ix_sfx_cue_jobs_user_id"), "sfx_cue_jobs", ["user_id"], unique=False)
 

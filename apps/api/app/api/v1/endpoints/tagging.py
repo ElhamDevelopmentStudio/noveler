@@ -33,7 +33,9 @@ async def enqueue_tag_project(
     Immediately returns 202 Accepted with the job tracking metadata.
     """
     req_resume = payload.resume if payload is not None else resume
-    req_allow_offline = payload.allow_offline_heuristic if payload is not None else allow_offline_heuristic
+    req_allow_offline = (
+        payload.allow_offline_heuristic if payload is not None else allow_offline_heuristic
+    )
     req_force = payload.force if payload is not None else False
     req_chapter_ids = payload.chapter_ids if payload is not None else None
     req_start_chapter = payload.start_chapter if payload is not None else None

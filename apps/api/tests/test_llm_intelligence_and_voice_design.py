@@ -56,12 +56,32 @@ async def test_structured_llm_client_strips_fences_and_retries_on_validation_err
                 if calls == 1:
                     # Invalid score (>10) wrapped in markdown fences -> must trigger validation retry
                     return {
-                        "choices": [{"message": {"content": '```json\n{"name": "Deculein", "score": 99}\n```'}, "finish_reason": "stop"}],
-                        "usage": {"prompt_tokens": 50, "completion_tokens": 20, "prompt_tokens_details": {"cached_tokens": 10}},
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": '```json\n{"name": "Deculein", "score": 99}\n```'
+                                },
+                                "finish_reason": "stop",
+                            }
+                        ],
+                        "usage": {
+                            "prompt_tokens": 50,
+                            "completion_tokens": 20,
+                            "prompt_tokens_details": {"cached_tokens": 10},
+                        },
                     }
                 return {
-                    "choices": [{"message": {"content": '{"name": "Deculein", "score": 9}'}, "finish_reason": "stop"}],
-                    "usage": {"prompt_tokens": 80, "completion_tokens": 15, "prompt_tokens_details": {"cached_tokens": 40}},
+                    "choices": [
+                        {
+                            "message": {"content": '{"name": "Deculein", "score": 9}'},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 80,
+                        "completion_tokens": 15,
+                        "prompt_tokens_details": {"cached_tokens": 40},
+                    },
                 }
 
         return MockResp()
@@ -127,10 +147,26 @@ async def test_character_dossier_and_voice_design_flow_with_auto_assign(monkeypa
             dialogue_count=5,
         )
         db.add(char)
-        db.add_all([
-            ScriptSegmentModel(id=str(uuid.uuid4()), chapter_id=ch.id, order_index=1, text="Deculein spoke with icy composure.", is_dialogue=False),
-            ScriptSegmentModel(id=str(uuid.uuid4()), chapter_id=ch.id, order_index=2, text="“Prepare the carriage at once.”", is_dialogue=True, speaker="Deculein", character_id=char.id),
-        ])
+        db.add_all(
+            [
+                ScriptSegmentModel(
+                    id=str(uuid.uuid4()),
+                    chapter_id=ch.id,
+                    order_index=1,
+                    text="Deculein spoke with icy composure.",
+                    is_dialogue=False,
+                ),
+                ScriptSegmentModel(
+                    id=str(uuid.uuid4()),
+                    chapter_id=ch.id,
+                    order_index=2,
+                    text="“Prepare the carriage at once.”",
+                    is_dialogue=True,
+                    speaker="Deculein",
+                    character_id=char.id,
+                ),
+            ]
+        )
         await db.commit()
 
         # 1. Mock LLM dossier generation
@@ -143,28 +179,38 @@ async def test_character_dossier_and_voice_design_flow_with_auto_assign(monkeypa
 
                 def json(self_inner):
                     return {
-                        "choices": [{
-                            "message": {
-                                "content": json_lib.dumps({
-                                    "age_group": "late 20s",
-                                    "personality_traits": ["cold", "aristocratic", "calculating"],
-                                    "vocal_traits": {
-                                        "pitch": "deep baritone",
-                                        "timbre": "smooth and crisp",
-                                        "cadence": "measured and authoritative",
-                                        "accent_or_style": "formal noble",
-                                    },
-                                    "relationships": [{"character": "Yeriel", "relation": "rival"}],
-                                    "summary": "A composed nobleman masking a transmigrated strategist.",
-                                    "voice_design_prompt": "A cold, composed aristocratic man in his late twenties with a deep, smooth baritone and measured cadence.",
-                                    "sample_lines": [
-                                        "Prepare the carriage. I have no intention of keeping the Imperial court waiting.",
-                                        "Everything in this estate operates by precision, not sentiment.",
-                                    ],
-                                })
-                            },
-                            "finish_reason": "stop",
-                        }],
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json_lib.dumps(
+                                        {
+                                            "age_group": "late 20s",
+                                            "personality_traits": [
+                                                "cold",
+                                                "aristocratic",
+                                                "calculating",
+                                            ],
+                                            "vocal_traits": {
+                                                "pitch": "deep baritone",
+                                                "timbre": "smooth and crisp",
+                                                "cadence": "measured and authoritative",
+                                                "accent_or_style": "formal noble",
+                                            },
+                                            "relationships": [
+                                                {"character": "Yeriel", "relation": "rival"}
+                                            ],
+                                            "summary": "A composed nobleman masking a transmigrated strategist.",
+                                            "voice_design_prompt": "A cold, composed aristocratic man in his late twenties with a deep, smooth baritone and measured cadence.",
+                                            "sample_lines": [
+                                                "Prepare the carriage. I have no intention of keeping the Imperial court waiting.",
+                                                "Everything in this estate operates by precision, not sentiment.",
+                                            ],
+                                        }
+                                    )
+                                },
+                                "finish_reason": "stop",
+                            }
+                        ],
                         "usage": {"prompt_tokens": 120, "completion_tokens": 90},
                     }
 
@@ -254,14 +300,50 @@ async def test_auto_sfx_pronunciation_and_chapter_packaging_services(monkeypatch
         db.add(user)
         proj = ProjectModel(id=str(uuid.uuid4()), user_id=user.id, title="Arcane Estate")
         db.add(proj)
-        ch = ChapterModel(id=str(uuid.uuid4()), project_id=proj.id, chapter_number=1, title="Arrival", order_index=1)
+        ch = ChapterModel(
+            id=str(uuid.uuid4()),
+            project_id=proj.id,
+            chapter_number=1,
+            title="Arrival",
+            order_index=1,
+        )
         db.add(ch)
-        s1 = ScriptSegmentModel(id=str(uuid.uuid4()), chapter_id=ch.id, order_index=1, text="Rain hammered against the windows of Baek Yu-Seol's tower.", is_dialogue=False)
-        s2 = ScriptSegmentModel(id=str(uuid.uuid4()), chapter_id=ch.id, order_index=2, text="The heavy oak door slammed shut behind him.", is_dialogue=False)
+        s1 = ScriptSegmentModel(
+            id=str(uuid.uuid4()),
+            chapter_id=ch.id,
+            order_index=1,
+            text="Rain hammered against the windows of Baek Yu-Seol's tower.",
+            is_dialogue=False,
+        )
+        s2 = ScriptSegmentModel(
+            id=str(uuid.uuid4()),
+            chapter_id=ch.id,
+            order_index=2,
+            text="The heavy oak door slammed shut behind him.",
+            is_dialogue=False,
+        )
         db.add_all([s1, s2])
 
-        foley = SFXModel(id=str(uuid.uuid4()), user_id=user.id, project_id=proj.id, name="Door Slam", category="foley", is_global=False, audio_storage_key="sfx/door.wav", triggers=["slammed"])
-        atmo = SFXModel(id=str(uuid.uuid4()), user_id=user.id, project_id=proj.id, name="Heavy Rain", category="atmosphere", is_global=False, audio_storage_key="sfx/rain.wav", default_volume=0.25)
+        foley = SFXModel(
+            id=str(uuid.uuid4()),
+            user_id=user.id,
+            project_id=proj.id,
+            name="Door Slam",
+            category="foley",
+            is_global=False,
+            audio_storage_key="sfx/door.wav",
+            triggers=["slammed"],
+        )
+        atmo = SFXModel(
+            id=str(uuid.uuid4()),
+            user_id=user.id,
+            project_id=proj.id,
+            name="Heavy Rain",
+            category="atmosphere",
+            is_global=False,
+            audio_storage_key="sfx/rain.wav",
+            default_volume=0.25,
+        )
         db.add_all([foley, atmo])
         await db.commit()
 
@@ -269,20 +351,53 @@ async def test_auto_sfx_pronunciation_and_chapter_packaging_services(monkeypatch
         async def mock_sfx_post(self, url, json=None, headers=None, **kwargs):
             class MockResp:
                 status_code = 200
-                def raise_for_status(self): pass
+
+                def raise_for_status(self):
+                    pass
+
                 def json(self_inner):
                     return {
-                        "choices": [{"message": {"content": json_mod.dumps({
-                            "foley_cues": [
-                                {"segment_id": s2.id, "sfx_id": foley.id, "target_text": "slammed shut", "action": "alongside", "volume": 0.9, "reason": "Door slam"},
-                                {"segment_id": s2.id, "sfx_id": "hallucinated-id", "target_text": "ghost", "action": "alongside", "volume": 0.5, "reason": "Invalid"},
-                            ],
-                            "atmosphere_spans": [
-                                {"start_segment_id": s1.id, "end_segment_id": s2.id, "sfx_id": atmo.id, "volume": 0.25, "reason": "Rainstorm"}
-                            ],
-                        })}, "finish_reason": "stop"}],
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json_mod.dumps(
+                                        {
+                                            "foley_cues": [
+                                                {
+                                                    "segment_id": s2.id,
+                                                    "sfx_id": foley.id,
+                                                    "target_text": "slammed shut",
+                                                    "action": "alongside",
+                                                    "volume": 0.9,
+                                                    "reason": "Door slam",
+                                                },
+                                                {
+                                                    "segment_id": s2.id,
+                                                    "sfx_id": "hallucinated-id",
+                                                    "target_text": "ghost",
+                                                    "action": "alongside",
+                                                    "volume": 0.5,
+                                                    "reason": "Invalid",
+                                                },
+                                            ],
+                                            "atmosphere_spans": [
+                                                {
+                                                    "start_segment_id": s1.id,
+                                                    "end_segment_id": s2.id,
+                                                    "sfx_id": atmo.id,
+                                                    "volume": 0.25,
+                                                    "reason": "Rainstorm",
+                                                }
+                                            ],
+                                        }
+                                    )
+                                },
+                                "finish_reason": "stop",
+                            }
+                        ],
                         "usage": {"prompt_tokens": 100, "completion_tokens": 50},
                     }
+
             return MockResp()
 
         json_mod = json
@@ -307,16 +422,34 @@ async def test_auto_sfx_pronunciation_and_chapter_packaging_services(monkeypatch
         async def mock_pron_post(self, url, json=None, headers=None, **kwargs):
             class MockResp:
                 status_code = 200
-                def raise_for_status(self): pass
+
+                def raise_for_status(self):
+                    pass
+
                 def json(self_inner):
                     return {
-                        "choices": [{"message": {"content": json_mod.dumps({
-                            "suggestions": [
-                                {"phrase": "Baek Yu-Seol", "replacement": "Beck Yoo-Suhl", "match_case": True, "reason": "Korean name"}
-                            ]
-                        })}, "finish_reason": "stop"}],
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json_mod.dumps(
+                                        {
+                                            "suggestions": [
+                                                {
+                                                    "phrase": "Baek Yu-Seol",
+                                                    "replacement": "Beck Yoo-Suhl",
+                                                    "match_case": True,
+                                                    "reason": "Korean name",
+                                                }
+                                            ]
+                                        }
+                                    )
+                                },
+                                "finish_reason": "stop",
+                            }
+                        ],
                         "usage": {"prompt_tokens": 90, "completion_tokens": 30},
                     }
+
             return MockResp()
 
         monkeypatch.setattr(httpx.AsyncClient, "post", mock_pron_post)
@@ -324,7 +457,17 @@ async def test_auto_sfx_pronunciation_and_chapter_packaging_services(monkeypatch
             project_id=proj.id, db=db, save_as_drafts=True
         )
         assert pron_res["created_drafts_count"] == 1
-        rules = (await db.execute(select(PronunciationRuleModel).where(PronunciationRuleModel.project_id == proj.id))).scalars().all()
+        rules = (
+            (
+                await db.execute(
+                    select(PronunciationRuleModel).where(
+                        PronunciationRuleModel.project_id == proj.id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
         assert len(rules) == 1
         assert rules[0].is_active is False
         assert rules[0].occurrences_count == 1
@@ -333,18 +476,31 @@ async def test_auto_sfx_pronunciation_and_chapter_packaging_services(monkeypatch
         async def mock_pkg_post(self, url, json=None, headers=None, **kwargs):
             class MockResp:
                 status_code = 200
-                def raise_for_status(self): pass
+
+                def raise_for_status(self):
+                    pass
+
                 def json(self_inner):
                     return {
-                        "choices": [{"message": {"content": json_mod.dumps({
-                            "episode_title": "Chapter 1: Storm Over the Arcane Tower",
-                            "short_recap": "As rain lashes the tower, Baek Yu-Seol confronts a fateful arrival.",
-                            "youtube_description": "Episode 1 of Arcane Estate! #audiobook #fantasy",
-                            "content_warnings": [],
-                            "mood_tags": ["dark fantasy", "mystery"],
-                        })}, "finish_reason": "stop"}],
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json_mod.dumps(
+                                        {
+                                            "episode_title": "Chapter 1: Storm Over the Arcane Tower",
+                                            "short_recap": "As rain lashes the tower, Baek Yu-Seol confronts a fateful arrival.",
+                                            "youtube_description": "Episode 1 of Arcane Estate! #audiobook #fantasy",
+                                            "content_warnings": [],
+                                            "mood_tags": ["dark fantasy", "mystery"],
+                                        }
+                                    )
+                                },
+                                "finish_reason": "stop",
+                            }
+                        ],
                         "usage": {"prompt_tokens": 110, "completion_tokens": 60},
                     }
+
             return MockResp()
 
         monkeypatch.setattr(httpx.AsyncClient, "post", mock_pkg_post)

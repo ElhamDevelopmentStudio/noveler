@@ -21,8 +21,12 @@ router = APIRouter()
 
 @router.get("", response_model=ApiResponse[VoiceListResponse])
 async def list_voices(
-    project_id: str | None = Query(None, description="Project ID to include local project voices alongside global voices"),
-    status: str = Query("bank", description="Filter by voice status: 'bank' (default), 'draft', or 'all'"),
+    project_id: str | None = Query(
+        None, description="Project ID to include local project voices alongside global voices"
+    ),
+    status: str = Query(
+        "bank", description="Filter by voice status: 'bank' (default), 'draft', or 'all'"
+    ),
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[VoiceListResponse]:
@@ -51,10 +55,17 @@ async def create_voice(
     name: str = Form(..., description="Display name for the voice"),
     gender: str = Form("neutral", description="male, female, or neutral"),
     is_global: bool = Form(True, description="True if available across all projects"),
-    project_id: str | None = Form(None, description="Optional project ID if scoped to single project"),
+    project_id: str | None = Form(
+        None, description="Optional project ID if scoped to single project"
+    ),
     reference_text: str | None = Form(None, description="Optional transcript of the audio sample"),
-    description: str | None = Form(None, description="Optional voice description or VoiceDesign prompt"),
-    status: str = Form("bank", description="Destination: 'bank' (Voice Bank, default) or 'draft' (Voice Studio Draft)"),
+    description: str | None = Form(
+        None, description="Optional voice description or VoiceDesign prompt"
+    ),
+    status: str = Form(
+        "bank",
+        description="Destination: 'bank' (Voice Bank, default) or 'draft' (Voice Studio Draft)",
+    ),
     source_type: str = Form("upload", description="Origin: 'upload', 'clone', or 'design'"),
     audio_file: UploadFile = File(..., description="Reference audio file (.wav, .mp3, .m4a)"),
     avatar_file: UploadFile | None = File(None, description="Optional voice avatar image"),

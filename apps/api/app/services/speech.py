@@ -1,20 +1,21 @@
 import io
 import math
-import sys
 import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import wave
 from typing import Any
-from novelova_core.logging import setup_logger
+
 from app.services.audio_effects import (
     apply_voice_filter_wav,
     clean_text_for_foley_replacement,
     generate_synthesized_foley_wav,
     read_pcm16_samples,
 )
+from novelova_core.logging import setup_logger
 
 logger = setup_logger("novelova.speech")
 
@@ -44,7 +45,6 @@ def generate_segment_take_wav(
     clean_text = clean_text_for_foley_replacement(raw_text, sfx_cues) if sfx_cues else raw_text
     clean_text = clean_text.strip()
 
-    has_replace_cue = False
     replace_foley_bytes: list[bytes] = []
     after_foley_bytes: list[bytes] = []
 
@@ -57,17 +57,17 @@ def generate_segment_take_wav(
 
             f_bytes = sfx_map.get(sfx_id)
             if not f_bytes:
-                f_bytes = generate_synthesized_foley_wav(name, duration_ms=750, volume=vol, sample_rate=sample_rate)
+                f_bytes = generate_synthesized_foley_wav(
+                    name, duration_ms=750, volume=vol, sample_rate=sample_rate
+                )
 
             if action == "replace":
-                has_replace_cue = True
                 replace_foley_bytes.append(f_bytes)
             else:
                 after_foley_bytes.append(f_bytes)
 
     # 2. Synthesize spoken speech take if there is non-replaced text remaining
     speech_bytes: bytes | None = None
-    duration_ms = 0
 
     if clean_text:
         # A. Native macOS `say` TTS
@@ -95,18 +95,21 @@ def generate_segment_take_wav(
             try:
                 cmd = [
                     say_bin,
-                    "-v", voice,
-                    "-r", str(wpm),
-                    "-o", tmp_path,
+                    "-v",
+                    voice,
+                    "-r",
+                    str(wpm),
+                    "-o",
+                    tmp_path,
                     f"--data-format=LEI16@{sample_rate}",
                     clean_text,
                 ]
                 res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-                if res.returncode == 0 and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 44:
-                    with wave.open(tmp_path, "rb") as wf:
-                        frames = wf.getnframes()
-                        rate = wf.getframerate()
-                        duration_ms = int((frames / float(rate)) * 1000)
+                if (
+                    res.returncode == 0
+                    and os.path.exists(tmp_path)
+                    and os.path.getsize(tmp_path) > 44
+                ):
                     with open(tmp_path, "rb") as f:
                         speech_bytes = f.read()
             except Exception as exc:
@@ -127,17 +130,20 @@ def generate_segment_take_wav(
                 try:
                     cmd = [
                         espeak_bin,
-                        "-v", voice,
-                        "-s", str(speed_wpm),
-                        "-w", tmp_path,
+                        "-v",
+                        voice,
+                        "-s",
+                        str(speed_wpm),
+                        "-w",
+                        tmp_path,
                         clean_text,
                     ]
                     res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-                    if res.returncode == 0 and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 44:
-                        with wave.open(tmp_path, "rb") as wf:
-                            frames = wf.getnframes()
-                            rate = wf.getframerate()
-                            duration_ms = int((frames / float(rate)) * 1000)
+                    if (
+                        res.returncode == 0
+                        and os.path.exists(tmp_path)
+                        and os.path.getsize(tmp_path) > 44
+                    ):
                         with open(tmp_path, "rb") as f:
                             speech_bytes = f.read()
                 except Exception as exc:
@@ -151,6 +157,7 @@ def generate_segment_take_wav(
             tmp_path: str | None = None
             try:
                 import base64
+
                 with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp_file:
                     tmp_path = tmp_file.name
 
@@ -169,9 +176,12 @@ $synth.Dispose()
                     text=True,
                     timeout=15,
                 )
-                if res.returncode == 0 and tmp_path and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 44:
-                    with wave.open(tmp_path, "rb") as wf:
-                        duration_ms = int((wf.getnframes() / float(wf.getframerate())) * 1000)
+                if (
+                    res.returncode == 0
+                    and tmp_path
+                    and os.path.exists(tmp_path)
+                    and os.path.getsize(tmp_path) > 44
+                ):
                     with open(tmp_path, "rb") as f:
                         speech_bytes = f.read()
             except Exception as exc:
@@ -187,7 +197,6 @@ $synth.Dispose()
         if not speech_bytes:
             words = len(clean_text.split())
             base_duration = max(1.0, words * 0.38)
-            duration_ms = int(base_duration * 1000)
             total_samples = int(sample_rate * base_duration)
             buf = io.BytesIO()
             with wave.open(buf, "wb") as wf:
@@ -199,7 +208,14 @@ $synth.Dispose()
                 for i in range(total_samples):
                     t = i / float(sample_rate)
                     env = 0.5 + 0.5 * math.sin(2.0 * math.pi * 3.5 * t)
-                    val = int(8000 * env * (0.6 * math.sin(2.0 * math.pi * f0 * t) + 0.4 * math.sin(2.0 * math.pi * 2.0 * f0 * t)))
+                    val = int(
+                        8000
+                        * env
+                        * (
+                            0.6 * math.sin(2.0 * math.pi * f0 * t)
+                            + 0.4 * math.sin(2.0 * math.pi * 2.0 * f0 * t)
+                        )
+                    )
                     samples.append(max(-32768, min(32767, val)))
                 wf.writeframes(struct.pack(f"<{len(samples)}h", *samples))
             speech_bytes = buf.getvalue()

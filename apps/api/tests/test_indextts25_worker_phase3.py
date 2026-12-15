@@ -15,7 +15,10 @@ def test_sanitize_text_for_indextts25_strips_tags_expands_stutters_preserves_no_
 
     # Expands isolated single-letter stutter consonants without touching 'I' or 'A'
     assert sanitize_text_for_indextts25("H... how...") == "Huh... how..."
-    assert sanitize_text_for_indextts25("W-what are you doing? I-I can't!") == "Wuh-what are you doing? I-I can't!"
+    assert (
+        sanitize_text_for_indextts25("W-what are you doing? I-I can't!")
+        == "Wuh-what are you doing? I-I can't!"
+    )
     assert sanitize_text_for_indextts25("B-but s-stop!") == "Buh-but sss-stop!"
 
     # Preserves <word|CMU_PHONEMES> overrides intact
@@ -67,12 +70,12 @@ def test_build_kaggle_worker_script_for_indextts25_contains_fp16_and_stubs():
     )
     # Must be syntactically valid Python
     compile(script, "<kaggle_worker_indextts25>", "exec")
-    assert 'TextNormalizer.load = lambda self: None' in script
-    assert 'TextNormalizer.normalize = lambda self, text: text' in script
-    assert 'text_normalization=False' in script
-    assert 'indextts_model.gpt = indextts_model.gpt.half()' in script
-    assert 'indextts_model.s2mel = indextts_model.s2mel.half()' in script
-    assert 'indextts_model.bigvgan = indextts_model.bigvgan.float()' in script
+    assert "TextNormalizer.load = lambda self: None" in script
+    assert "TextNormalizer.normalize = lambda self, text: text" in script
+    assert "text_normalization=False" in script
+    assert "indextts_model.gpt = indextts_model.gpt.half()" in script
+    assert "indextts_model.s2mel = indextts_model.s2mel.half()" in script
+    assert "indextts_model.bigvgan = indextts_model.bigvgan.float()" in script
     assert 'sample_rate = 22050 if "indextts-2.5" == "indextts-2.5" else 24000' in script
 
 
@@ -95,23 +98,39 @@ def test_format_chapter_title_intro_and_narrator_scaling():
     assert int_to_english(2882) == "two thousand, eight hundred and eighty-two"
     assert int_to_english("21st") == "twenty-first"
     assert int_to_english("10,000") == "ten thousand"
-    assert sanitize_text_for_indextts25("On the 3rd day, 670 echoes remained.") == "On the third day, six hundred and seventy echoes remained."
+    assert (
+        sanitize_text_for_indextts25("On the 3rd day, 670 echoes remained.")
+        == "On the third day, six hundred and seventy echoes remained."
+    )
 
     # Avoids duplicating "Chapter 670" and spells out the chapter number
-    assert format_chapter_title_intro(670, "Chapter 670: With Kid Gloves") == "Chapter six hundred and seventy: With Kid Gloves"
-    assert format_chapter_title_intro(670, "Chapter 670 - With Kid Gloves") == "Chapter six hundred and seventy: With Kid Gloves"
-    assert format_chapter_title_intro(670, "With Kid Gloves") == "Chapter six hundred and seventy: With Kid Gloves"
+    assert (
+        format_chapter_title_intro(670, "Chapter 670: With Kid Gloves")
+        == "Chapter six hundred and seventy: With Kid Gloves"
+    )
+    assert (
+        format_chapter_title_intro(670, "Chapter 670 - With Kid Gloves")
+        == "Chapter six hundred and seventy: With Kid Gloves"
+    )
+    assert (
+        format_chapter_title_intro(670, "With Kid Gloves")
+        == "Chapter six hundred and seventy: With Kid Gloves"
+    )
     assert format_chapter_title_intro(670, "") == "Chapter six hundred and seventy."
 
     # Neutral narration uses pure reference prosody (emo_vector=None, emo_alpha=0.0) at 1.2x speed
-    neutral_narr = scale_narrator_emotion_profile(None, speaker="Narrator", delivery_type="narration")
+    neutral_narr = scale_narrator_emotion_profile(
+        None, speaker="Narrator", delivery_type="narration"
+    )
     assert neutral_narr["vector"] is None
     assert neutral_narr["emo_alpha"] == 0.0
     assert neutral_narr["narrator_speed"] == 1.2
 
     # Emotional narration gets gentle 0.55x coloring capped at emo_alpha <= 0.18 (never artificial calm boost)
     narr_ep = {"vector": [0.0, 0.4, 0.2, 0.2, 0.0, 0.0, 0.0, 0.4], "emo_alpha": 0.40}
-    scaled_narr = scale_narrator_emotion_profile(narr_ep, speaker="Narrator", delivery_type="narration")
+    scaled_narr = scale_narrator_emotion_profile(
+        narr_ep, speaker="Narrator", delivery_type="narration"
+    )
     assert scaled_narr["vector"][1] == 0.22
     assert scaled_narr["vector"][7] == 0.0
     assert scaled_narr["emo_alpha"] == 0.18

@@ -62,7 +62,9 @@ async def login(
     result = await db.execute(query)
     user = result.scalar_one_or_none()
 
-    if not user or not await asyncio.to_thread(verify_password, payload.password, user.password_hash):
+    if not user or not await asyncio.to_thread(
+        verify_password, payload.password, user.password_hash
+    ):
         raise AuthenticationError("Invalid email or password")
 
     token = create_access_token(subject=user.id)
@@ -123,7 +125,9 @@ async def update_me(
     if payload.password:
         if not payload.current_password:
             raise AuthenticationError("Current password is required to change password")
-        if not await asyncio.to_thread(verify_password, payload.current_password, current_user.password_hash):
+        if not await asyncio.to_thread(
+            verify_password, payload.current_password, current_user.password_hash
+        ):
             raise AuthenticationError("Incorrect current password")
         current_user.password_hash = await asyncio.to_thread(hash_password, payload.password)
 

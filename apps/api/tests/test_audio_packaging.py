@@ -39,7 +39,10 @@ def generate_test_wav_bytes(duration_sec: float = 0.5, sample_rate: int = 24000)
 
 
 def test_sanitize_filename_component():
-    assert sanitize_filename_component("The Villain Wants: to Live / Die?") == "The Villain Wants to Live Die"
+    assert (
+        sanitize_filename_component("The Villain Wants: to Live / Die?")
+        == "The Villain Wants to Live Die"
+    )
     assert sanitize_filename_component("  Multiple   Spaces  ") == "Multiple Spaces"
     assert sanitize_filename_component("") == "Untitled"
 
@@ -122,7 +125,9 @@ def test_package_endpoints_workflow(client: TestClient):
     assert len(preview_data["chapters"]) >= 1
 
     # 4. If chapter has no audio yet, package-mp3 returns 400 validation error
-    res_dl = client.get(f"/api/v1/projects/{project_id}/chapters/{ch_id}/package-mp3", headers=headers)
+    res_dl = client.get(
+        f"/api/v1/projects/{project_id}/chapters/{ch_id}/package-mp3", headers=headers
+    )
     assert res_dl.status_code == 400
     assert "not been synthesized" in res_dl.json()["error"]["message"]
 
@@ -130,6 +135,7 @@ def test_package_endpoints_workflow(client: TestClient):
     wav_content = generate_test_wav_bytes(duration_sec=0.4)
     # Save test wav file locally in uploads
     from app.services.attachment import AttachmentService
+
     local_dir = AttachmentService.get_local_storage_dir() / "projects" / project_id / "audio"
     local_dir.mkdir(parents=True, exist_ok=True)
     test_wav_file = local_dir / "ch_1_master.wav"
@@ -143,10 +149,15 @@ def test_package_endpoints_workflow(client: TestClient):
     )
     # If patch allows or if we patch via DB
     # Let's test single chapter package-mp3 download
-    res_mp3 = client.get(f"/api/v1/projects/{project_id}/chapters/{ch_id}/package-mp3", headers=headers)
+    res_mp3 = client.get(
+        f"/api/v1/projects/{project_id}/chapters/{ch_id}/package-mp3", headers=headers
+    )
     if res_mp3.status_code == 200:
         assert res_mp3.headers["content-type"] == "audio/mpeg"
-        assert 'filename="Packaging Test Novel Chapter 1.mp3"' in res_mp3.headers["content-disposition"]
+        assert (
+            'filename="Packaging Test Novel Chapter 1.mp3"'
+            in res_mp3.headers["content-disposition"]
+        )
         assert len(res_mp3.content) > 0
 
         # Test batch zip packaging
@@ -161,7 +172,7 @@ def test_package_endpoints_workflow(client: TestClient):
 
         # Inspect zip contents
         import zipfile
+
         with zipfile.ZipFile(io.BytesIO(res_zip.content)) as zf:
             namelist = zf.namelist()
             assert "Packaging Test Novel/Packaging Test Novel Chapter 1.mp3" in namelist
-

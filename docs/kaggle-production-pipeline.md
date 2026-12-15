@@ -250,6 +250,7 @@ To avoid hard vendor lock-in to Kaggle, Noveler abstracts Stage C behind a unifi
 from abc import ABC, abstractmethod
 from typing import Any
 
+
 class AudioComputeProvider(ABC):
     @abstractmethod
     async def dispatch_batch(self, job_id: str, manifest_url: str) -> str:

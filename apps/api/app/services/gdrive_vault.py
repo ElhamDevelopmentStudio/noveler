@@ -15,6 +15,7 @@ try:
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
+
     GDRIVE_LIBS_AVAILABLE = True
 except ImportError:
     GDRIVE_LIBS_AVAILABLE = False
@@ -85,7 +86,10 @@ class GoogleDriveVaultService:
             )
             svc = build("drive", "v3", credentials=creds, cache_discovery=False)
             cls._thread_local.service = svc
-            logger.info("Initialized thread-local Google Drive Vault API client for root folder: %s", settings.GDRIVE_ROOT_FOLDER_ID)
+            logger.info(
+                "Initialized thread-local Google Drive Vault API client for root folder: %s",
+                settings.GDRIVE_ROOT_FOLDER_ID,
+            )
 
         return svc
 
@@ -181,10 +185,14 @@ class GoogleDriveVaultService:
     def _sync_get_file_metadata(cls, file_id: str) -> dict[str, Any]:
         """Retrieve file size, name, and mime type from Google Drive."""
         service = cls._get_service()
-        metadata = service.files().get(
-            fileId=file_id,
-            fields="id, name, size, mimeType, md5Checksum",
-        ).execute()
+        metadata = (
+            service.files()
+            .get(
+                fileId=file_id,
+                fields="id, name, size, mimeType, md5Checksum",
+            )
+            .execute()
+        )
         if "size" in metadata:
             metadata["size"] = int(metadata["size"])
         return metadata
@@ -208,7 +216,11 @@ class GoogleDriveVaultService:
         while not done:
             status, done = downloader.next_chunk()
             if status:
-                logger.info("Google Drive download progress for %s: %d%%", file_id, int(status.progress() * 100))
+                logger.info(
+                    "Google Drive download progress for %s: %d%%",
+                    file_id,
+                    int(status.progress() * 100),
+                )
         return fh.getvalue()
 
     @classmethod
@@ -273,7 +285,9 @@ class GoogleDriveVaultService:
                     )
                     file_id = created.get("id")
                     if not file_id:
-                        raise RuntimeError(f"Google Drive did not return a valid file ID for {filename}")
+                        raise RuntimeError(
+                            f"Google Drive did not return a valid file ID for {filename}"
+                        )
 
                     # Verify exact byte size
                     actual_size = int(created.get("size") or 0)
@@ -286,7 +300,9 @@ class GoogleDriveVaultService:
                             actual_size,
                         )
                         await cls.delete_file(file_id)
-                        raise ValueError(f"Uploaded file size {actual_size} != expected {expected_size}")
+                        raise ValueError(
+                            f"Uploaded file size {actual_size} != expected {expected_size}"
+                        )
 
                     # Verify MD5 checksum if provided by Google Drive
                     actual_md5 = (created.get("md5Checksum") or "").lower()
@@ -299,7 +315,9 @@ class GoogleDriveVaultService:
                             actual_md5,
                         )
                         await cls.delete_file(file_id)
-                        raise ValueError(f"Uploaded file MD5 {actual_md5} != expected {expected_md5}")
+                        raise ValueError(
+                            f"Uploaded file MD5 {actual_md5} != expected {expected_md5}"
+                        )
 
                     logger.info(
                         "Google Drive upload verified for '%s' (ID: %s, size: %d bytes, MD5: %s)",
@@ -326,7 +344,9 @@ class GoogleDriveVaultService:
                         logger.info("Retrying Google Drive upload in %d seconds...", backoff)
                         await asyncio.sleep(backoff)
 
-        raise RuntimeError(f"Google Drive upload and verification failed after {max_retries} attempts: {last_error}")
+        raise RuntimeError(
+            f"Google Drive upload and verification failed after {max_retries} attempts: {last_error}"
+        )
 
     @classmethod
     async def upload_chapter_audio(

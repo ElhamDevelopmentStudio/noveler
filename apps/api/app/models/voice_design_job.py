@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.db.base import Base
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -34,7 +34,9 @@ class VoiceDesignJobModel(Base):
     current_step: Mapped[str | None] = mapped_column(String(500), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     target_character_ids: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
-    character_configs: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    character_configs: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
     results: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(

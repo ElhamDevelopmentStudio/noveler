@@ -29,7 +29,9 @@ MAX_CHAPTERS_PER_LANE = 30
 MAX_CHAPTERS_PER_KAGGLE_LANE = 30
 KAGGLE_STATUS_POLL_INTERVAL_SECONDS = 60.0
 KAGGLE_QUEUE_TIMEOUT_SECONDS = 1200.0  # Retained for backward compatibility with callers/tests
-MAX_KAGGLE_QUEUE_REPUSHES = 0  # Kaggle public API cannot cancel queued batch sessions; never re-push zombies
+MAX_KAGGLE_QUEUE_REPUSHES = (
+    0  # Kaggle public API cannot cancel queued batch sessions; never re-push zombies
+)
 
 _QUOTA_ERROR_KEYWORDS = (
     "quota",
@@ -197,10 +199,13 @@ def distribute_chapters_round_robin(
 
     num_lanes = min(len(lanes), len(chapters))
     active_lanes = lanes[:num_lanes]
-    k_cap = max_chapters_per_kaggle_lane if max_chapters_per_kaggle_lane is not None else max_chapters_per_lane
+    k_cap = (
+        max_chapters_per_kaggle_lane
+        if max_chapters_per_kaggle_lane is not None
+        else max_chapters_per_lane
+    )
     lane_caps = [
-        k_cap if l.provider == "kaggle" else max_chapters_per_lane
-        for l in active_lanes
+        k_cap if lane.provider == "kaggle" else max_chapters_per_lane for lane in active_lanes
     ]
     buckets: list[list[Any]] = [[] for _ in range(num_lanes)]
     overflow_chapters: list[Any] = []
@@ -274,9 +279,7 @@ async def probe_available_compute_accounts(
             continue
         raw_key = decrypt_secret(acc.encrypted_key)
         is_dummy = (
-            raw_key.startswith("KGAT_testdummy")
-            or "dummy" in raw_key.lower()
-            or allow_dev_offline
+            raw_key.startswith("KGAT_testdummy") or "dummy" in raw_key.lower() or allow_dev_offline
         )
         if is_dummy:
             available_kaggle.append(acc)
@@ -288,7 +291,9 @@ async def probe_available_compute_accounts(
                 if acc.estimated_reset_at
                 else ""
             )
-            exhaustion_reasons.append(f"Kaggle @{acc.username}: {acc.total_hours_used}h/30h used{reset_hint}")
+            exhaustion_reasons.append(
+                f"Kaggle @{acc.username}: {acc.total_hours_used}h/30h used{reset_hint}"
+            )
             continue
 
         try:
@@ -351,7 +356,9 @@ async def probe_available_compute_accounts(
                     await db.commit()
                     exhaustion_reasons.append(f"Colab '{acc.label}': {probe.get('message')}")
                 else:
-                    logger.warning("Colab probe warning for '%s': %s", acc.label, probe.get("message"))
+                    logger.warning(
+                        "Colab probe warning for '%s': %s", acc.label, probe.get("message")
+                    )
                 continue
 
             balance = float(probe.get("compute_units_balance") or 0.0)
@@ -706,14 +713,13 @@ async def run_batch_coordinator(
                             and track.lane.provider == "kaggle"
                             and track.kernel_ref
                         ):
-                            should_check_status = (
-                                stall_elapsed_s >= stall_limit_s
-                                or (
-                                    completed_in_lane == 0
-                                    and (
-                                        track.last_queue_check_at is None
-                                        or (now - track.last_queue_check_at).total_seconds()
-                                        >= min(KAGGLE_STATUS_POLL_INTERVAL_SECONDS, queue_timeout_seconds)
+                            should_check_status = stall_elapsed_s >= stall_limit_s or (
+                                completed_in_lane == 0
+                                and (
+                                    track.last_queue_check_at is None
+                                    or (now - track.last_queue_check_at).total_seconds()
+                                    >= min(
+                                        KAGGLE_STATUS_POLL_INTERVAL_SECONDS, queue_timeout_seconds
                                     )
                                 )
                             )
@@ -721,7 +727,9 @@ async def run_batch_coordinator(
                                 track.last_queue_check_at = now
                                 k_acc = await db.get(KaggleAccountModel, track.lane.account_id)
                                 if k_acc:
-                                    kaggle_status = await check_kaggle_kernel_status(k_acc, track.kernel_ref)
+                                    kaggle_status = await check_kaggle_kernel_status(
+                                        k_acc, track.kernel_ref
+                                    )
                                     if kaggle_status in (
                                         "error",
                                         "cancelled",
@@ -729,7 +737,9 @@ async def run_batch_coordinator(
                                         "complete",
                                         "not_found",
                                     ):
-                                        unfinished_ids = [r[0] for r in ch_rows if r[1] != "complete"]
+                                        unfinished_ids = [
+                                            r[0] for r in ch_rows if r[1] != "complete"
+                                        ]
                                         logger.warning(
                                             "Kaggle lane job %s (%s) terminated with status '%s' (%d unfinished) — failing over to next available lane.",
                                             job_id[:8],
@@ -765,7 +775,9 @@ async def run_batch_coordinator(
                             if track.lane.provider == "colab" and track.colab_endpoint:
                                 colab_acc = await db.get(ColabAccountModel, track.lane.account_id)
                                 if colab_acc:
-                                    await ColabWorkerService.unassign_runtime(colab_acc, track.colab_endpoint)
+                                    await ColabWorkerService.unassign_runtime(
+                                        colab_acc, track.colab_endpoint
+                                    )
                             finished_job_ids.append(job_id)
                             requeue_chapter_ids.extend(unfinished_ids)
                             continue
@@ -778,10 +790,14 @@ async def run_batch_coordinator(
                     if track.lane.provider == "colab" and track.colab_endpoint:
                         colab_acc = await db.get(ColabAccountModel, track.lane.account_id)
                         if colab_acc:
-                            await ColabWorkerService.unassign_runtime(colab_acc, track.colab_endpoint)
+                            await ColabWorkerService.unassign_runtime(
+                                colab_acc, track.colab_endpoint
+                            )
 
                     unfinished = [r[0] for r in ch_rows if r[1] != "complete"]
-                    quota_hit = any(is_quota_exhaustion_error(r[2]) for r in ch_rows if r[1] == "failed")
+                    quota_hit = any(
+                        is_quota_exhaustion_error(r[2]) for r in ch_rows if r[1] == "failed"
+                    )
 
                     if unfinished and quota_hit:
                         logger.warning(
@@ -790,8 +806,12 @@ async def run_batch_coordinator(
                             track.lane.label,
                             len(unfinished),
                         )
-                        state.exhausted_account_keys.add((track.lane.provider, track.lane.account_id))
-                        await _mark_account_exhausted(db, track.lane.provider, track.lane.account_id)
+                        state.exhausted_account_keys.add(
+                            (track.lane.provider, track.lane.account_id)
+                        )
+                        await _mark_account_exhausted(
+                            db, track.lane.provider, track.lane.account_id
+                        )
                         requeue_chapter_ids.extend(unfinished)
 
                 for old_jid, new_track in repushed_lanes:
@@ -833,10 +853,10 @@ async def run_batch_coordinator(
 
                     project = await db.get(ProjectModel, state.project_id)
                     user_obj = (
-                        await db.get(UserModel, state.user_id)
-                        if state.user_id
-                        else None
-                    ) or UserModel(id=state.user_id or "system", email="", password_hash="", handle="")
+                        await db.get(UserModel, state.user_id) if state.user_id else None
+                    ) or UserModel(
+                        id=state.user_id or "system", email="", password_hash="", handle=""
+                    )
 
                     chapters = list(
                         (

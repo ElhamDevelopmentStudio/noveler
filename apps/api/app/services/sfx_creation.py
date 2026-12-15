@@ -67,7 +67,16 @@ def infer_auto_sfx_duration(prompt: str, looping: bool, max_duration: float = 30
         return min(max_duration, 10.0)
     if any(
         k in low
-        for k in ("footsteps", "walking", "running", "gallop", "engine", "clock", "heartbeat", "typing")
+        for k in (
+            "footsteps",
+            "walking",
+            "running",
+            "gallop",
+            "engine",
+            "clock",
+            "heartbeat",
+            "typing",
+        )
     ):
         return min(max_duration, 6.0)
     if any(
@@ -277,7 +286,9 @@ class StandaloneSfxCreationService:
                     job.id, job.prompt, job.duration_seconds, job.looping, var
                 )
             except Exception as exc:
-                logger.warning("Could not read WAV for auto-drafting SFX job %s var %s: %s", job.id, idx, exc)
+                logger.warning(
+                    "Could not read WAV for auto-drafting SFX job %s var %s: %s", job.id, idx, exc
+                )
                 all_drafted = False
                 continue
 
@@ -462,7 +473,9 @@ class StandaloneSfxCreationService:
     ) -> dict[str, Any]:
         clean_prompt = (prompt or "").strip()
         if len(clean_prompt) < 3:
-            raise ValidationError("Describe the sound effect you want to generate (at least 3 characters).")
+            raise ValidationError(
+                "Describe the sound effect you want to generate (at least 3 characters)."
+            )
 
         adapter = get_sfx_design_adapter(model_id)
         resolved_dur = (
@@ -537,7 +550,9 @@ class StandaloneSfxCreationService:
                         ColabAccountModel.is_active == True,  # noqa: E712
                     )
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         )
         if not colab_accounts:
             raise ValidationError(
@@ -621,7 +636,9 @@ class StandaloneSfxCreationService:
         return job
 
     @classmethod
-    async def list_jobs(cls, user_id: str, db: AsyncSession, limit: int = 15) -> list[dict[str, Any]]:
+    async def list_jobs(
+        cls, user_id: str, db: AsyncSession, limit: int = 15
+    ) -> list[dict[str, Any]]:
         stmt = (
             select(SfxCreationJobModel)
             .where(SfxCreationJobModel.user_id == user_id)
@@ -657,7 +674,9 @@ class StandaloneSfxCreationService:
             if colab_ep and not sp.get("_colab_unassigned") and job.colab_account_id:
                 account = (
                     await db.execute(
-                        select(ColabAccountModel).where(ColabAccountModel.id == job.colab_account_id)
+                        select(ColabAccountModel).where(
+                            ColabAccountModel.id == job.colab_account_id
+                        )
                     )
                 ).scalar_one_or_none()
                 if account:

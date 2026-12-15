@@ -2,9 +2,6 @@ import asyncio
 import json
 import os
 import time
-from typing import Any
-import httpx
-from sqlalchemy import select
 
 from app.db.session import get_session_factory, init_db
 from app.models.chapter import ScriptSegmentModel
@@ -12,6 +9,7 @@ from app.models.character import CharacterModel
 from app.models.project import ProjectModel
 from app.services.tagger import StageBTaggingService
 from evaluate_reference_set import REFERENCE_SET
+from sqlalchemy import select
 
 # DeepSeek Chat pricing ($ / 1M tokens)
 PRICING_PROMPT_MISS = 0.27
@@ -40,7 +38,11 @@ async def run_live_benchmark():
     factory = get_session_factory()
 
     # Load baseline Chapter 5 raw run if present
-    base_ch5_path = "apps/api/eval_raw_baseline.json" if os.path.exists("apps/api/eval_raw_baseline.json") else "eval_raw_baseline.json"
+    base_ch5_path = (
+        "apps/api/eval_raw_baseline.json"
+        if os.path.exists("apps/api/eval_raw_baseline.json")
+        else "eval_raw_baseline.json"
+    )
     eval_base_ch5 = {}
     if os.path.exists(base_ch5_path):
         with open(base_ch5_path) as f:
@@ -52,8 +54,8 @@ async def run_live_benchmark():
         project = await db.get(ProjectModel, PROJECT_ID)
         char_stmt = select(CharacterModel).where(
             CharacterModel.project_id == PROJECT_ID,
-            CharacterModel.is_general == False,
-            CharacterModel.is_system == False,
+            CharacterModel.is_general.is_(False),
+            CharacterModel.is_system.is_(False),
         )
         chars = (await db.execute(char_stmt)).scalars().all()
         known_characters = [
@@ -68,16 +70,13 @@ async def run_live_benchmark():
         ]
 
         # Load historical baseline DB records
-        seg_stmt = (
-            select(
-                ScriptSegmentModel.id,
-                ScriptSegmentModel.chapter_id,
-                ScriptSegmentModel.order_index,
-                CharacterModel.name,
-                CharacterModel.gender,
-            )
-            .join(CharacterModel, ScriptSegmentModel.character_id == CharacterModel.id, isouter=True)
-        )
+        seg_stmt = select(
+            ScriptSegmentModel.id,
+            ScriptSegmentModel.chapter_id,
+            ScriptSegmentModel.order_index,
+            CharacterModel.name,
+            CharacterModel.gender,
+        ).join(CharacterModel, ScriptSegmentModel.character_id == CharacterModel.id, isouter=True)
         db_history_map = {}
         for row in (await db.execute(seg_stmt)).all():
             sid, cid, oidx, cname, cgnd = row
@@ -100,7 +99,6 @@ async def run_live_benchmark():
     total_miss_tokens = 0
     total_comp_tokens = 0
 
-    chapter_results = {}
     updated_decisions_by_chap_order = {}
 
     for cnum in [2, 3, 4, 5]:
@@ -127,7 +125,9 @@ async def run_live_benchmark():
             max_dialogue_targets=30,
             overlap=8,
         )
-        print(f"  Segments: {len(segments)} -> Partitioned into {len(windows)} dynamic scene-bounded windows")
+        print(
+            f"  Segments: {len(segments)} -> Partitioned into {len(windows)} dynamic scene-bounded windows"
+        )
 
         chap_decisions = []
         chap_processed_ids = set()
@@ -137,7 +137,9 @@ async def run_live_benchmark():
             start_idx = win_info["start_idx"]
             end_idx = win_info["end_idx"]
             is_new_scene = win_info["is_new_scene"]
-            target_ids = {s.id for s in window if s.id not in chap_processed_ids} if start_idx > 0 else None
+            target_ids = (
+                {s.id for s in window if s.id not in chap_processed_ids} if start_idx > 0 else None
+            )
 
             # Reset conversational context if crossing a scene boundary
             prior_context = [] if is_new_scene else chap_decisions
@@ -169,9 +171,13 @@ async def run_live_benchmark():
                 total_hit_tokens += hit
                 total_miss_tokens += miss
 
-                print(f"  Win {w_idx+1}/{len(windows)} (segs {start_idx:3}-{end_idx:3}, new_scene={is_new_scene}): prompt={p:4} (hit={hit:4}, miss={miss:4}), comp={c:4}, lat={call_lat:.2f}s")
+                print(
+                    f"  Win {w_idx + 1}/{len(windows)} (segs {start_idx:3}-{end_idx:3}, new_scene={is_new_scene}): prompt={p:4} (hit={hit:4}, miss={miss:4}), comp={c:4}, lat={call_lat:.2f}s"
+                )
             else:
-                print(f"  Win {w_idx+1}/{len(windows)} (segs {start_idx:3}-{end_idx:3}, new_scene={is_new_scene}): OFFLINE / BYPASSED")
+                print(
+                    f"  Win {w_idx + 1}/{len(windows)} (segs {start_idx:3}-{end_idx:3}, new_scene={is_new_scene}): OFFLINE / BYPASSED"
+                )
 
             existing_ids = {d["segment_id"] for d in chap_decisions if "segment_id" in d}
             chap_decisions.extend([d for d in decs if d.get("segment_id") not in existing_ids])
@@ -231,8 +237,8 @@ async def run_live_benchmark():
         opt_gnd = opt_rec.get("gender", "neutral")
 
         # Evaluate Baseline
-        is_base_spk_correct = (base_spk.lower() == exp_spk.lower())
-        is_base_gnd_correct = (base_gnd.lower() == exp_gnd.lower())
+        is_base_spk_correct = base_spk.lower() == exp_spk.lower()
+        is_base_gnd_correct = base_gnd.lower() == exp_gnd.lower()
         if is_base_spk_correct:
             base_correct_count += 1
         else:
@@ -244,8 +250,8 @@ async def run_live_benchmark():
             base_gender_err_count += 1
 
         # Evaluate Updated Implementation
-        is_opt_spk_correct = (opt_spk.lower() == exp_spk.lower())
-        is_opt_gnd_correct = (opt_gnd.lower() == exp_gnd.lower())
+        is_opt_spk_correct = opt_spk.lower() == exp_spk.lower()
+        is_opt_gnd_correct = opt_gnd.lower() == exp_gnd.lower()
         if is_opt_spk_correct:
             opt_correct_count += 1
         else:
@@ -256,21 +262,23 @@ async def run_live_benchmark():
         if not is_opt_gnd_correct:
             opt_gender_err_count += 1
 
-        audit_records.append({
-            "chapter": cnum,
-            "order": order,
-            "category": ref["cat"],
-            "text": ref["text"],
-            "expected_speaker": exp_spk,
-            "expected_gender": exp_gnd,
-            "baseline_speaker": base_spk,
-            "baseline_gender": base_gnd,
-            "baseline_correct": is_base_spk_correct,
-            "updated_speaker": opt_spk,
-            "updated_gender": opt_gnd,
-            "updated_correct": is_opt_spk_correct,
-            "notes": ref["notes"],
-        })
+        audit_records.append(
+            {
+                "chapter": cnum,
+                "order": order,
+                "category": ref["cat"],
+                "text": ref["text"],
+                "expected_speaker": exp_spk,
+                "expected_gender": exp_gnd,
+                "baseline_speaker": base_spk,
+                "baseline_gender": base_gnd,
+                "baseline_correct": is_base_spk_correct,
+                "updated_speaker": opt_spk,
+                "updated_gender": opt_gnd,
+                "updated_correct": is_opt_spk_correct,
+                "notes": ref["notes"],
+            }
+        )
 
     total_ref = len(REFERENCE_SET)
     base_acc = (base_correct_count / total_ref) * 100
@@ -279,42 +287,58 @@ async def run_live_benchmark():
     print(f"BENCHMARK SUMMARY (N = {total_ref} representative segments):")
     print(f"  Baseline Accuracy:      {base_correct_count}/{total_ref} ({base_acc:.1f}%)")
     print(f"  Updated Accuracy:       {opt_correct_count}/{total_ref} ({opt_acc:.1f}%)")
-    print(f"  Wrong-Character Count:  Baseline = {base_wrong_char_count} -> Updated = {opt_wrong_char_count}")
-    print(f"  Gender Errors:          Baseline = {base_gender_err_count} -> Updated = {opt_gender_err_count}")
-    print(f"  Unresolved / Generic:   Baseline = {base_unresolved_count} -> Updated = {opt_unresolved_count}")
-    print(f"\nRESOURCE USAGE (All 4 Chapters - 932 Segments Total):")
+    print(
+        f"  Wrong-Character Count:  Baseline = {base_wrong_char_count} -> Updated = {opt_wrong_char_count}"
+    )
+    print(
+        f"  Gender Errors:          Baseline = {base_gender_err_count} -> Updated = {opt_gender_err_count}"
+    )
+    print(
+        f"  Unresolved / Generic:   Baseline = {base_unresolved_count} -> Updated = {opt_unresolved_count}"
+    )
+    print("\nRESOURCE USAGE (All 4 Chapters - 932 Segments Total):")
     print(f"  API Calls:              {total_calls}")
     print(f"  Prompt Cache Hit Tok:   {total_hit_tokens}")
     print(f"  Prompt Cache Miss Tok:  {total_miss_tokens}")
     print(f"  Completion Tokens:      {total_comp_tokens}")
-    print(f"  Measured Latency:       {overall_duration:.2f}s (avg {overall_duration/max(1, total_calls):.2f}s/call)")
+    print(
+        f"  Measured Latency:       {overall_duration:.2f}s (avg {overall_duration / max(1, total_calls):.2f}s/call)"
+    )
     print(f"  Measured Cost (USD):    ${total_cost:.5f}")
 
-    out_file = "apps/api/eval_benchmark_live_results.json" if os.path.exists("apps/api") else "eval_benchmark_live_results.json"
+    out_file = (
+        "apps/api/eval_benchmark_live_results.json"
+        if os.path.exists("apps/api")
+        else "eval_benchmark_live_results.json"
+    )
     with open(out_file, "w") as f:
-        json.dump({
-            "metrics": {
-                "total_reference_segments": total_ref,
-                "baseline_accuracy_pct": round(base_acc, 2),
-                "baseline_correct": base_correct_count,
-                "baseline_wrong_character_assignments": base_wrong_char_count,
-                "baseline_gender_errors": base_gender_err_count,
-                "baseline_unresolved_cases": base_unresolved_count,
-                "updated_accuracy_pct": round(opt_acc, 2),
-                "updated_correct": opt_correct_count,
-                "updated_wrong_character_assignments": opt_wrong_char_count,
-                "updated_gender_errors": opt_gender_err_count,
-                "updated_unresolved_cases": opt_unresolved_count,
-                "total_api_calls": total_calls,
-                "total_prompt_tokens": total_hit_tokens + total_miss_tokens,
-                "prompt_cache_hit_tokens": total_hit_tokens,
-                "prompt_cache_miss_tokens": total_miss_tokens,
-                "completion_tokens": total_comp_tokens,
-                "latency_seconds": round(overall_duration, 2),
-                "cost_usd": round(total_cost, 6),
+        json.dump(
+            {
+                "metrics": {
+                    "total_reference_segments": total_ref,
+                    "baseline_accuracy_pct": round(base_acc, 2),
+                    "baseline_correct": base_correct_count,
+                    "baseline_wrong_character_assignments": base_wrong_char_count,
+                    "baseline_gender_errors": base_gender_err_count,
+                    "baseline_unresolved_cases": base_unresolved_count,
+                    "updated_accuracy_pct": round(opt_acc, 2),
+                    "updated_correct": opt_correct_count,
+                    "updated_wrong_character_assignments": opt_wrong_char_count,
+                    "updated_gender_errors": opt_gender_err_count,
+                    "updated_unresolved_cases": opt_unresolved_count,
+                    "total_api_calls": total_calls,
+                    "total_prompt_tokens": total_hit_tokens + total_miss_tokens,
+                    "prompt_cache_hit_tokens": total_hit_tokens,
+                    "prompt_cache_miss_tokens": total_miss_tokens,
+                    "completion_tokens": total_comp_tokens,
+                    "latency_seconds": round(overall_duration, 2),
+                    "cost_usd": round(total_cost, 6),
+                },
+                "records": audit_records,
             },
-            "records": audit_records,
-        }, f, indent=2)
+            f,
+            indent=2,
+        )
 
     print(f"\nSaved live benchmark audit report to {out_file}")
 

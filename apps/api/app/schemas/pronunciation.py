@@ -57,7 +57,9 @@ class PronunciationRuleListResponse(BaseModel):
 
 
 class PronunciationExtractRequestSchema(BaseModel):
-    chapter_ids: list[str] | None = Field(default=None, description="Optional specific chapters to scan")
+    chapter_ids: list[str] | None = Field(
+        default=None, description="Optional specific chapters to scan"
+    )
     sample_chapters: int = Field(default=8, ge=1, le=30)
     save_as_drafts: bool = Field(
         default=True,

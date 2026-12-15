@@ -251,18 +251,24 @@ async def generate_chapter_quality_report(
     takes_by_seg: dict[str, SegmentTakeModel] = {}
     if seg_ids:
         take_rows = (
-            await db.execute(
-                select(SegmentTakeModel).where(
-                    SegmentTakeModel.segment_id.in_(seg_ids),
-                    SegmentTakeModel.is_active == True,  # noqa: E712
+            (
+                await db.execute(
+                    select(SegmentTakeModel).where(
+                        SegmentTakeModel.segment_id.in_(seg_ids),
+                        SegmentTakeModel.is_active == True,  # noqa: E712
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         takes_by_seg = {t.segment_id: t for t in take_rows}
 
     char_rows = (
-        await db.execute(select(CharacterModel).where(CharacterModel.project_id == project_id))
-    ).scalars().all()
+        (await db.execute(select(CharacterModel).where(CharacterModel.project_id == project_id)))
+        .scalars()
+        .all()
+    )
     char_by_id = {c.id: c for c in char_rows}
 
     issues: list[ChapterQualityIssue] = []
@@ -271,7 +277,10 @@ async def generate_chapter_quality_report(
     for idx, seg in enumerate(segs):
         line_num = idx + 1
         active_take = takes_by_seg.get(seg.id)
-        has_audio = bool(seg.audio_url or (active_take and (active_take.audio_url or active_take.audio_storage_key)))
+        has_audio = bool(
+            seg.audio_url
+            or (active_take and (active_take.audio_url or active_take.audio_storage_key))
+        )
         if has_audio:
             synthesized_count += 1
         else:
@@ -289,7 +298,9 @@ async def generate_chapter_quality_report(
 
         # Check duration outlier (words-per-second sanity) for multi-word lines
         words = _normalize_words(seg.text)
-        dur_ms = (active_take.duration_ms if active_take and active_take.duration_ms else None) or seg.duration_ms
+        dur_ms = (
+            active_take.duration_ms if active_take and active_take.duration_ms else None
+        ) or seg.duration_ms
         if has_audio and dur_ms and dur_ms > 0 and len(words) >= 5:
             wps = len(words) / (dur_ms / 1000.0)
             if wps > 4.8:

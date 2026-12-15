@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from app.db.base import Base
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, JSON, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 if TYPE_CHECKING:
@@ -26,7 +26,9 @@ class SFXModel(Base):
         String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    category: Mapped[str] = mapped_column(String(50), nullable=False, default="foley")  # "foley" | "atmosphere"
+    category: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="foley"
+    )  # "foley" | "atmosphere"
     is_global: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     audio_storage_key: Mapped[str] = mapped_column(String(500), nullable=False)
     duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -35,9 +37,7 @@ class SFXModel(Base):
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="bank", index=True
     )  # "bank" | "draft"
-    is_favorite: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, index=True
-    )
+    is_favorite: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
     is_looping: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     source_type: Mapped[str] = mapped_column(
         String(32), nullable=False, default="upload"

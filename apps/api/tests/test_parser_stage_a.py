@@ -138,9 +138,7 @@ def test_system_prompt_and_litrpg_window_detection():
 
 def test_split_dialogue_around_narrative_beats():
     options = ParseOptionsSchema(separate_sentence_wise=True)
-    text = (
-        '"If you take another step," she warned, drawing her blade, "I will strike."'
-    )
+    text = '"If you take another step," she warned, drawing her blade, "I will strike."'
     segments = ManuscriptParserService.segment_text(text, options)
 
     assert len(segments) == 3
@@ -259,23 +257,35 @@ def test_inline_single_quoted_terms_and_proper_nouns_remain_narration():
 
     assert len(segments) == 4
     # Sentence 1: Ceremony names preserved inside intact narration
-    assert segments[0].text == "The ‘Familiar Contract Ceremony’ was one, and the ‘Staff Inheritance Ceremony’ was another."
+    assert (
+        segments[0].text
+        == "The ‘Familiar Contract Ceremony’ was one, and the ‘Staff Inheritance Ceremony’ was another."
+    )
     assert segments[0].is_dialogue is False
     assert segments[0].delivery_type == "narration"
     assert segments[0].speaker == "Narrator"
 
     # Sentence 2: Single ceremony name preserved inside intact narration
-    assert segments[1].text == "The ‘Staff Inheritance Ceremony’ was especially extraordinary since Stella Academy was a prestigious school."
+    assert (
+        segments[1].text
+        == "The ‘Staff Inheritance Ceremony’ was especially extraordinary since Stella Academy was a prestigious school."
+    )
     assert segments[1].is_dialogue is False
     assert segments[1].delivery_type == "narration"
 
     # Sentence 3: Wand choice names with ellipsis preserved inside intact narration
-    assert segments[2].text == "Knowing that, she could choose ‘Arcanum’... or she could choose ‘Tumultus’..."
+    assert (
+        segments[2].text
+        == "Knowing that, she could choose ‘Arcanum’... or she could choose ‘Tumultus’..."
+    )
     assert segments[2].is_dialogue is False
     assert segments[2].delivery_type == "narration"
 
     # Sentence 4: Proper term in mid-sentence
-    assert segments[3].text == "the ‘protagonist’ of this world with endless possibilities, she could resonate with any wand."
+    assert (
+        segments[3].text
+        == "the ‘protagonist’ of this world with endless possibilities, she could resonate with any wand."
+    )
     assert segments[3].is_dialogue is False
     assert segments[3].delivery_type == "narration"
 
@@ -317,7 +327,10 @@ def test_short_bracket_skills_and_translator_notes():
     assert segments[4].delivery_type == "narration"
 
     # Full sentence telepathic speech must remain dialogue
-    assert segments[5].text == "[I accept your tribute and permit you to stay in my territory for seven nights.]"
+    assert (
+        segments[5].text
+        == "[I accept your tribute and permit you to stay in my territory for seven nights.]"
+    )
     assert segments[5].is_dialogue is True
     assert segments[5].delivery_type == "dialogue"
 
@@ -396,7 +409,11 @@ def test_extract_epub_bytes_preserves_headings_and_clean_titles():
     raw_text = ManuscriptParserService.extract_from_epub_bytes(epub_bytes)
 
     # Verify <head> is stripped and paragraphs are separated by newlines
-    assert "Chapter 1: The Beginning\n\n“It is quiet here,”" in raw_text or "Chapter 1: The Beginning\n\n\n“It is quiet here,”" in raw_text or "Chapter 1: The Beginning\n" in raw_text
+    assert (
+        "Chapter 1: The Beginning\n\n“It is quiet here,”" in raw_text
+        or "Chapter 1: The Beginning\n\n\n“It is quiet here,”" in raw_text
+        or "Chapter 1: The Beginning\n" in raw_text
+    )
 
     options = ParseOptionsSchema(detect_chapter_headings=True)
     chapters = ManuscriptParserService.parse_raw_text_into_chapters(raw_text, options)
@@ -510,13 +527,7 @@ def test_dash_dialogue_segmentation():
 
 def test_scene_breaks_not_system_prompts():
     options = ParseOptionsSchema(separate_sentence_wise=True)
-    raw = (
-        "* * *\n\n"
-        "*****\n\n"
-        "\u2022\u2022\u2022\u2022\u2022\u2022\n\n"
-        "\u00b7 \u00b7 \u00b7\n\n"
-        "---"
-    )
+    raw = "* * *\n\n*****\n\n\u2022\u2022\u2022\u2022\u2022\u2022\n\n\u00b7 \u00b7 \u00b7\n\n---"
     segments = ManuscriptParserService.segment_text(raw, options)
 
     for seg in segments:
@@ -570,9 +581,7 @@ def test_side_story_chapter_heading_detection():
 
 def test_inline_scene_break_separation():
     options = ParseOptionsSchema(separate_sentence_wise=True)
-    raw = (
-        "That was actually a good turn of events. * * * “Did you just say you are thankful to me? I find that hard to believe.”"
-    )
+    raw = "That was actually a good turn of events. * * * “Did you just say you are thankful to me? I find that hard to believe.”"
     segments = ManuscriptParserService.segment_text(raw, options)
     assert len(segments) >= 3
     assert segments[0].text == "That was actually a good turn of events."
@@ -683,7 +692,10 @@ def test_litrpg_tts_symbol_normalization_preserves_prose_and_model_codes():
     assert "Level zero" in out
     assert "three to four" in out
     assert "one point one per second" in out
-    assert "three Strength, three Dexterity, five Endurance, four Intelligence, one Mystery, two Charm, one Luck" in out
+    assert (
+        "three Strength, three Dexterity, five Endurance, four Intelligence, one Mystery, two Charm, one Luck"
+        in out
+    )
     assert "ten percent" in out
     assert "plus one thousand, five hundred percent" in out
     assert "two point zero percent" in out
@@ -702,6 +714,7 @@ def test_nested_system_figurehead_strip_and_200char_splitting():
       4. Stage B tagger keeps stripped segments (even with `-` bullets or inner `[...]`) as `system_prompt`.
     """
     from types import SimpleNamespace
+
     from app.services.tagger import StageBTaggingService
 
     raw = (
@@ -719,7 +732,7 @@ def test_nested_system_figurehead_strip_and_200char_splitting():
         "Grade: F (Mortal)\n"
         "[Piece of trash with a combat strength of 5!]\n\n"
         "Abilities:\n"
-        "- \"Focus\": +10% crafting speed.\n"
+        '- "Focus": +10% crafting speed.\n'
         "- Low Level Willpower: +3 Resistance\n\n"
         "Equipment: None\n"
         "]\n\n"
@@ -796,10 +809,6 @@ def test_split_tts_chunks_splits_multiline_system_blocks_without_periods():
     chunks = splitter(long_stat, max_chars=120)
     assert len(chunks) >= 3
     assert all(len(c) <= 120 for c in chunks)
-
-
-
-
 
 
 def test_parse_volume_prefixed_chapter_headings_and_strip_prefix():

@@ -216,7 +216,9 @@ async def refresh_colab_access_token(creds: dict[str, Any]) -> str:
         )
     if resp.status_code != 200:
         detail = resp.text[:250]
-        raise ValidationError(f"Failed to refresh Google OAuth token ({resp.status_code}): {detail}")
+        raise ValidationError(
+            f"Failed to refresh Google OAuth token ({resp.status_code}): {detail}"
+        )
     payload = resp.json()
     access_token = payload.get("access_token")
     if not access_token:

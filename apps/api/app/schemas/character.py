@@ -116,6 +116,3 @@ class CharacterLinesResponse(BaseModel):
     assigned_voice_name: str | None = None
     voice_filter_id: str | None = None
     lines: list[CharacterLineSchema]
-
-
-

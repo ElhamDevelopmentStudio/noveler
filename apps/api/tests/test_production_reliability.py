@@ -132,7 +132,9 @@ def test_mix_signature_invalidates_only_final_master_on_atmosphere_or_pause_chan
     mix_sig_1, mix_snap_1 = compute_chapter_mix_signature(segments=[seg1], pacing_cfg=None)
 
     # Change background atmosphere volume & pause — speech take is untouched!
-    seg1_edited = SimpleNamespace(**{**seg1.__dict__, "atmosphere_volume": 0.45, "pause_after_ms": 200})
+    seg1_edited = SimpleNamespace(
+        **{**seg1.__dict__, "atmosphere_volume": 0.45, "pause_after_ms": 200}
+    )
     mix_sig_2, mix_snap_2 = compute_chapter_mix_signature(segments=[seg1_edited], pacing_cfg=None)
 
     assert mix_sig_1 != mix_sig_2
@@ -175,10 +177,14 @@ async def test_chapter_detail_verify_takes_and_missing_stale_scope(client) -> No
 
         # Ensure a dummy Kaggle account exists for dev-offline scoped generation test
         acc = (
-            await db_session.execute(
-                select(KaggleAccountModel).where(KaggleAccountModel.user_id == user.id)
+            (
+                await db_session.execute(
+                    select(KaggleAccountModel).where(KaggleAccountModel.user_id == user.id)
+                )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         if not acc:
             acc = KaggleAccountModel(
                 user_id=user.id,
@@ -308,7 +314,10 @@ async def test_chapter_detail_verify_takes_and_missing_stale_scope(client) -> No
     assert detail_after_atmo["segments"][0]["take_freshness"] == "current"
     assert detail_after_atmo["production_status"]["foley_and_mixing"]["state"] == "out_of_date"
     assert detail_after_atmo["production_status"]["final_master"]["state"] == "needs_rebuild"
-    assert "Background atmosphere changed" in detail_after_atmo["production_status"]["final_master"]["reasons"]
+    assert (
+        "Background atmosphere changed"
+        in detail_after_atmo["production_status"]["final_master"]["reasons"]
+    )
 
     # 4. Generate with scope='missing_and_stale' -> ONLY seg_missing is queued, seg_legacy stays 'complete'
     gen_resp = client.post(

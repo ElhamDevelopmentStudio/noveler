@@ -9,7 +9,6 @@ from app.services.parser import ManuscriptParserService
 from app.services.tagger import StageBTaggingService
 from novelova_core.linguistics import is_invalid_character_name
 
-
 # ---------------------------------------------------------------------------
 # 1. Stage A: Comma-grouped number normalization
 # ---------------------------------------------------------------------------
@@ -49,7 +48,9 @@ def test_deity_pronouns_not_sliced_from_narration():
     )
     segs = ManuscriptParserService.segment_text(text, opts)
     assert all(not s.is_dialogue for s in segs), [(s.delivery_type, s.text) for s in segs]
-    assert all(s.delivery_type == "narration" for s in segs), [(s.delivery_type, s.text) for s in segs]
+    assert all(s.delivery_type == "narration" for s in segs), [
+        (s.delivery_type, s.text) for s in segs
+    ]
     assert any("“His” limpid, light-colored eyes" in s.text for s in segs)
     assert any("As soon as “He” said that," in s.text for s in segs)
     assert any("“They” patiently waited" in s.text for s in segs)
@@ -66,7 +67,9 @@ def test_mid_sentence_scare_quotes_not_sliced_into_dialogue_or_thought():
     )
     segs = ManuscriptParserService.segment_text(text, opts)
     assert all(not s.is_dialogue for s in segs), [(s.delivery_type, s.text) for s in segs]
-    assert all(s.delivery_type == "narration" for s in segs), [(s.delivery_type, s.text) for s in segs]
+    assert all(s.delivery_type == "narration" for s in segs), [
+        (s.delivery_type, s.text) for s in segs
+    ]
     assert any("“acting method!”" in s.text for s in segs)
     assert any("“divination.”" in s.text for s in segs)
     assert any("“materials.”" in s.text for s in segs)
@@ -190,7 +193,10 @@ def test_canonical_speaker_deduplicates_first_and_full_names_without_merging_sib
 
     # Polluted legacy aliases must NEVER match
     assert StageBTaggingService.resolve_canonical_speaker("said", known)[0] == "General Male"
-    assert StageBTaggingService.resolve_canonical_speaker("Dunn nodded faintly", known)[0] == "General Male"
+    assert (
+        StageBTaggingService.resolve_canonical_speaker("Dunn nodded faintly", known)[0]
+        == "General Male"
+    )
 
 
 def test_select_alias_reference_bible_strips_polluted_aliases_and_caps_size():
@@ -229,11 +235,46 @@ def test_select_alias_reference_bible_strips_polluted_aliases_and_caps_size():
 @pytest.mark.asyncio
 async def test_llm_missed_targets_use_neighboring_narration_and_narrator_is_not_thought():
     segs = [
-        ScriptSegmentModel(id="s1", chapter_id="c1", order_index=0, text="“It’s a revolver,”", is_dialogue=True, delivery_type="dialogue"),
-        ScriptSegmentModel(id="s2", chapter_id="c1", order_index=1, text="answered Klein honestly.", is_dialogue=False, delivery_type="narration"),
-        ScriptSegmentModel(id="s3", chapter_id="c1", order_index=2, text="Old Neil stood up and said,", is_dialogue=False, delivery_type="narration"),
-        ScriptSegmentModel(id="s4", chapter_id="c1", order_index=3, text="“There’s no need to record it.”", is_dialogue=True, delivery_type="dialogue"),
-        ScriptSegmentModel(id="s5", chapter_id="c1", order_index=4, text="“Everyone will die, including me.”", is_dialogue=True, delivery_type="dialogue"),
+        ScriptSegmentModel(
+            id="s1",
+            chapter_id="c1",
+            order_index=0,
+            text="“It’s a revolver,”",
+            is_dialogue=True,
+            delivery_type="dialogue",
+        ),
+        ScriptSegmentModel(
+            id="s2",
+            chapter_id="c1",
+            order_index=1,
+            text="answered Klein honestly.",
+            is_dialogue=False,
+            delivery_type="narration",
+        ),
+        ScriptSegmentModel(
+            id="s3",
+            chapter_id="c1",
+            order_index=2,
+            text="Old Neil stood up and said,",
+            is_dialogue=False,
+            delivery_type="narration",
+        ),
+        ScriptSegmentModel(
+            id="s4",
+            chapter_id="c1",
+            order_index=3,
+            text="“There’s no need to record it.”",
+            is_dialogue=True,
+            delivery_type="dialogue",
+        ),
+        ScriptSegmentModel(
+            id="s5",
+            chapter_id="c1",
+            order_index=4,
+            text="“Everyone will die, including me.”",
+            is_dialogue=True,
+            delivery_type="dialogue",
+        ),
     ]
 
     # Simulate LLM returning only s5 as Narrator (not thought) with a polluted raw_speaker_tag,

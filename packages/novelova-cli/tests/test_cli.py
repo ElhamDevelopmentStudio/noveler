@@ -1,10 +1,9 @@
 import json
 from pathlib import Path
-from typer.testing import CliRunner
-import pytest
-from novelova_cli.main import app
+
 from novelova_cli.commands.synthesize import parse_chapter_spec, verify_file_md5_and_size
-from novelova_cli.config import CliConfig, save_config, load_config
+from novelova_cli.main import app
+from typer.testing import CliRunner
 
 runner = CliRunner()
 
@@ -35,6 +34,7 @@ def test_verify_file_md5_and_size(tmp_path: Path):
 
     # Correct size and md5
     import hashlib
+
     expected_md5 = hashlib.md5(b"novelova_test_audio_stream_data_12345").hexdigest()
     expected_size = len(b"novelova_test_audio_stream_data_12345")
 

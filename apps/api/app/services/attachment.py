@@ -476,6 +476,7 @@ class AttachmentService:
         s3 = get_s3_client()
         if s3:
             try:
+
                 def _fetch_s3() -> bytes:
                     resp = s3.get_object(Bucket=settings.R2_BUCKET, Key=attachment.key)
                     return resp["Body"].read()
@@ -530,6 +531,7 @@ class AttachmentService:
     ) -> str:
         """Generate a presigned GET URL with fast in-memory caching or local content URL for an attachment."""
         from app.core.storage import get_cached_presigned_url
+
         if settings.is_r2_configured:
             cached_url = get_cached_presigned_url(attachment.key, expires_in=expires_in)
             if cached_url:

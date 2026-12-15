@@ -56,8 +56,12 @@ Flaw: [Clear Conscience].
 
     # All segments in this block are system prompts
     for seg in segments:
-        assert seg.is_dialogue is False, f"Expected is_dialogue=False, got {seg.is_dialogue} for: {seg.text}"
-        assert seg.delivery_type == "system_prompt", f"Expected system_prompt, got {seg.delivery_type} for: {seg.text}"
+        assert seg.is_dialogue is False, (
+            f"Expected is_dialogue=False, got {seg.is_dialogue} for: {seg.text}"
+        )
+        assert seg.delivery_type == "system_prompt", (
+            f"Expected system_prompt, got {seg.delivery_type} for: {seg.text}"
+        )
         assert seg.speaker == "System / Interface"
 
 
@@ -115,7 +119,7 @@ Sunny cleared his throat.
     dec_map = {d["segment_id"]: d for d in decisions}
 
     # Thought must be attributed to Narrator with is_dialogue=False
-    th_dec = dec_map[f"seg-{len(segments)-1}"]
+    th_dec = dec_map[f"seg-{len(segments) - 1}"]
     assert th_dec["delivery_type"] == "internal_thought"
     assert th_dec["is_dialogue"] is False
     assert th_dec["is_internal_thought"] is True

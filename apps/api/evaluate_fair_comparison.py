@@ -4,16 +4,15 @@ import os
 import re
 import time
 from typing import Any
-import httpx
-from sqlalchemy import select
 
+import httpx
+from app.core.config import settings
 from app.db.session import get_session_factory, init_db
 from app.models.chapter import ScriptSegmentModel
 from app.models.project import ProjectModel
 from app.services.tagger import StageBTaggingService
-from novelova_core.linguistics import is_invalid_character_name, infer_name_gender
-
-from app.core.config import settings
+from novelova_core.linguistics import infer_name_gender
+from sqlalchemy import select
 
 # Reference to DeepSeek config from environment
 DEEPSEEK_API_KEY = settings.DEEPSEEK_API_KEY or os.getenv("DEEPSEEK_API_KEY", "")
@@ -75,18 +74,28 @@ JSON schema:
 }
 """
 
+
 def legacy_extract_speaker_tag(text: str) -> str | None:
     """Old speech tag regex without quotation stripping."""
     if not text:
         return None
     # Pre-optimization regex that directly matched on text without stripping quotes:
-    verb_after = re.search(r'([A-Z][a-zA-Z\s\.\-]{1,35})\s+(?:said|shouted|asked|yelled|whispered|screamed|mumbled|roared|bellowed|groaned|exclaimed)\b', text, re.IGNORECASE)
+    verb_after = re.search(
+        r"([A-Z][a-zA-Z\s\.\-]{1,35})\s+(?:said|shouted|asked|yelled|whispered|screamed|mumbled|roared|bellowed|groaned|exclaimed)\b",
+        text,
+        re.IGNORECASE,
+    )
     if verb_after:
         return verb_after.group(1).strip()
-    verb_before = re.search(r'\b(?:said|shouted|asked|yelled|whispered|screamed|mumbled|roared|bellowed|groaned|exclaimed)\s+([A-Z][a-zA-Z\s\.\-]{1,35})', text, re.IGNORECASE)
+    verb_before = re.search(
+        r"\b(?:said|shouted|asked|yelled|whispered|screamed|mumbled|roared|bellowed|groaned|exclaimed)\s+([A-Z][a-zA-Z\s\.\-]{1,35})",
+        text,
+        re.IGNORECASE,
+    )
     if verb_before:
         return verb_before.group(1).strip()
     return None
+
 
 async def run_old_baseline_window(
     client: httpx.AsyncClient,
@@ -150,18 +159,21 @@ async def run_old_baseline_window(
         can_gnd = infer_name_gender(speaker)
         if can_gnd:
             gender = can_gnd  # Overwrote female characters to male!
-        clean_decisions.append({
-            "segment_id": d.get("segment_id"),
-            "speaker": speaker,
-            "gender": gender,
-            "delivery_type": d.get("delivery_type", "narration"),
-            "is_dialogue": d.get("is_dialogue", False),
-            "is_internal_thought": d.get("is_internal_thought", False),
-            "paralinguistic_tag": d.get("paralinguistic_tag"),
-            "confidence": d.get("confidence", 0.9),
-        })
+        clean_decisions.append(
+            {
+                "segment_id": d.get("segment_id"),
+                "speaker": speaker,
+                "gender": gender,
+                "delivery_type": d.get("delivery_type", "narration"),
+                "is_dialogue": d.get("is_dialogue", False),
+                "is_internal_thought": d.get("is_internal_thought", False),
+                "paralinguistic_tag": d.get("paralinguistic_tag"),
+                "confidence": d.get("confidence", 0.9),
+            }
+        )
 
     return clean_decisions, usage
+
 
 async def run_evaluation():
     await init_db()
@@ -178,13 +190,20 @@ async def run_evaluation():
         )
         segments = list((await db.execute(stmt)).scalars().all())
 
-    print(f"================================================================================")
-    print(f"CONTROLLED EVALUATION: Manuscript Chapter 4 (DB ID: {chap_id[:8]}, {len(segments)} segments)")
+    print("================================================================================")
+    print(
+        f"CONTROLLED EVALUATION: Manuscript Chapter 4 (DB ID: {chap_id[:8]}, {len(segments)} segments)"
+    )
     print(f"Model: {DEEPSEEK_MODEL} | Pricing: Miss $0.27/M, Hit $0.07/M, Out $1.10/M")
-    print(f"================================================================================\n")
+    print("================================================================================\n")
 
     known_chars = [
-        {"canonical_name": "Julien D. Evenus", "aliases": ["julien"], "gender": "male", "role": "protagonist"},
+        {
+            "canonical_name": "Julien D. Evenus",
+            "aliases": ["julien"],
+            "gender": "male",
+            "role": "protagonist",
+        },
         {"canonical_name": "Herman Chambers", "aliases": [], "gender": "male"},
         {"canonical_name": "Delilah V. Rosemberg", "aliases": [], "gender": "female"},
         {"canonical_name": "Cathrine Riley Graham", "aliases": [], "gender": "female"},
@@ -208,7 +227,9 @@ async def run_evaluation():
             # Old speech tag extraction (without quotation stripping)
             for s in window:
                 old_tag = legacy_extract_speaker_tag(s.text)
-                if old_tag and not any(k["canonical_name"].lower() == old_tag.lower() for k in known_chars):
+                if old_tag and not any(
+                    k["canonical_name"].lower() == old_tag.lower() for k in known_chars
+                ):
                     # In the old code, this was added to known_characters without validation!
                     known_chars.append({"canonical_name": old_tag, "gender": "male", "aliases": []})
 
@@ -230,23 +251,29 @@ async def run_evaluation():
             old_total_hit += hit
             old_total_miss += miss
 
-            old_call_records.append({
-                "window_index": w_idx + 1,
-                "range": f"{start_idx}-{min(len(segments), start_idx + len(window))}",
-                "prompt_tokens": p,
-                "cache_hit_tokens": hit,
-                "cache_miss_tokens": miss,
-                "completion_tokens": c,
-                "latency_seconds": lat,
-            })
-            print(f"  Old Win {w_idx+1:2} (segs {start_idx:3}-{min(len(segments), start_idx+len(window)):3}): prompt={p:4} (hit={hit:4}, miss={miss:4}), comp={c:4}, lat={lat:.2f}s")
+            old_call_records.append(
+                {
+                    "window_index": w_idx + 1,
+                    "range": f"{start_idx}-{min(len(segments), start_idx + len(window))}",
+                    "prompt_tokens": p,
+                    "cache_hit_tokens": hit,
+                    "cache_miss_tokens": miss,
+                    "completion_tokens": c,
+                    "latency_seconds": lat,
+                }
+            )
+            print(
+                f"  Old Win {w_idx + 1:2} (segs {start_idx:3}-{min(len(segments), start_idx + len(window)):3}): prompt={p:4} (hit={hit:4}, miss={miss:4}), comp={c:4}, lat={lat:.2f}s"
+            )
             old_decisions.extend(decs)
 
     old_duration = time.monotonic() - old_start_t
     old_cost = (old_total_miss * 0.27 + old_total_hit * 0.07 + old_total_comp * 1.10) / 1_000_000
 
-    print(f"\n[OLD IMPLEMENTATION TOTALS]")
-    print(f"  Calls: {len(old_call_records)} | Latency: {old_duration:.2f}s | Cost: ${old_cost:.6f}")
+    print("\n[OLD IMPLEMENTATION TOTALS]")
+    print(
+        f"  Calls: {len(old_call_records)} | Latency: {old_duration:.2f}s | Cost: ${old_cost:.6f}"
+    )
     print(f"  Prompt Tokens: {old_total_prompt} (Hit: {old_total_hit}, Miss: {old_total_miss})")
     print(f"  Completion Tokens: {old_total_comp}")
 
@@ -264,7 +291,12 @@ async def run_evaluation():
     processed_ids = set()
 
     clean_known_chars = [
-        {"canonical_name": "Julien D. Evenus", "aliases": ["julien"], "gender": "male", "role": "protagonist"},
+        {
+            "canonical_name": "Julien D. Evenus",
+            "aliases": ["julien"],
+            "gender": "male",
+            "role": "protagonist",
+        },
         {"canonical_name": "Herman Chambers", "aliases": [], "gender": "male"},
         {"canonical_name": "Delilah V. Rosemberg", "aliases": [], "gender": "female"},
         {"canonical_name": "Cathrine Riley Graham", "aliases": [], "gender": "female"},
@@ -306,18 +338,24 @@ async def run_evaluation():
             opt_total_hit += hit
             opt_total_miss += miss
 
-            opt_call_records.append({
-                "window_index": w_idx + 1,
-                "range": f"{start_idx}-{min(len(segments), start_idx + len(window))}",
-                "prompt_tokens": p,
-                "cache_hit_tokens": hit,
-                "cache_miss_tokens": miss,
-                "completion_tokens": c,
-                "latency_seconds": round(call_lat, 3),
-            })
-            print(f"  Opt Win {w_idx+1:2} (segs {start_idx:3}-{min(len(segments), start_idx+len(window)):3}): prompt={p:4} (hit={hit:4}, miss={miss:4}), comp={c:4}, lat={call_lat:.2f}s")
+            opt_call_records.append(
+                {
+                    "window_index": w_idx + 1,
+                    "range": f"{start_idx}-{min(len(segments), start_idx + len(window))}",
+                    "prompt_tokens": p,
+                    "cache_hit_tokens": hit,
+                    "cache_miss_tokens": miss,
+                    "completion_tokens": c,
+                    "latency_seconds": round(call_lat, 3),
+                }
+            )
+            print(
+                f"  Opt Win {w_idx + 1:2} (segs {start_idx:3}-{min(len(segments), start_idx + len(window)):3}): prompt={p:4} (hit={hit:4}, miss={miss:4}), comp={c:4}, lat={call_lat:.2f}s"
+            )
         else:
-            print(f"  Opt Win {w_idx+1:2} (segs {start_idx:3}-{min(len(segments), start_idx+len(window)):3}): BYPASSED (0 dialogue targets)")
+            print(
+                f"  Opt Win {w_idx + 1:2} (segs {start_idx:3}-{min(len(segments), start_idx + len(window)):3}): BYPASSED (0 dialogue targets)"
+            )
 
         existing_ids = {d["segment_id"] for d in opt_decisions if "segment_id" in d}
         opt_decisions.extend([d for d in decs if d.get("segment_id") not in existing_ids])
@@ -325,45 +363,56 @@ async def run_evaluation():
     opt_duration = time.monotonic() - opt_start_t
     opt_cost = (opt_total_miss * 0.27 + opt_total_hit * 0.07 + opt_total_comp * 1.10) / 1_000_000
 
-    print(f"\n[OPTIMIZED IMPLEMENTATION TOTALS]")
-    print(f"  Calls: {len(opt_call_records)} | Latency: {opt_duration:.2f}s | Cost: ${opt_cost:.6f}")
+    print("\n[OPTIMIZED IMPLEMENTATION TOTALS]")
+    print(
+        f"  Calls: {len(opt_call_records)} | Latency: {opt_duration:.2f}s | Cost: ${opt_cost:.6f}"
+    )
     print(f"  Prompt Tokens: {opt_total_prompt} (Hit: {opt_total_hit}, Miss: {opt_total_miss})")
     print(f"  Completion Tokens: {opt_total_comp}")
 
     # Persist raw run metadata for audit
     with open("eval_raw_baseline.json", "w") as f:
-        json.dump({
-            "chapter_id": chap_id,
-            "chapter_title": "Chapter 4",
-            "segments_count": len(segments),
-            "calls": len(old_call_records),
-            "duration_seconds": round(old_duration, 2),
-            "prompt_tokens": old_total_prompt,
-            "cache_hit_tokens": old_total_hit,
-            "cache_miss_tokens": old_total_miss,
-            "completion_tokens": old_total_comp,
-            "cost_usd": round(old_cost, 6),
-            "per_call_details": old_call_records,
-            "decisions": old_decisions,
-        }, f, indent=2)
+        json.dump(
+            {
+                "chapter_id": chap_id,
+                "chapter_title": "Chapter 4",
+                "segments_count": len(segments),
+                "calls": len(old_call_records),
+                "duration_seconds": round(old_duration, 2),
+                "prompt_tokens": old_total_prompt,
+                "cache_hit_tokens": old_total_hit,
+                "cache_miss_tokens": old_total_miss,
+                "completion_tokens": old_total_comp,
+                "cost_usd": round(old_cost, 6),
+                "per_call_details": old_call_records,
+                "decisions": old_decisions,
+            },
+            f,
+            indent=2,
+        )
 
     with open("eval_raw_optimized.json", "w") as f:
-        json.dump({
-            "chapter_id": chap_id,
-            "chapter_title": "Chapter 4",
-            "segments_count": len(segments),
-            "calls": len(opt_call_records),
-            "duration_seconds": round(opt_duration, 2),
-            "prompt_tokens": opt_total_prompt,
-            "cache_hit_tokens": opt_total_hit,
-            "cache_miss_tokens": opt_total_miss,
-            "completion_tokens": opt_total_comp,
-            "cost_usd": round(opt_cost, 6),
-            "per_call_details": opt_call_records,
-            "decisions": opt_decisions,
-        }, f, indent=2)
+        json.dump(
+            {
+                "chapter_id": chap_id,
+                "chapter_title": "Chapter 4",
+                "segments_count": len(segments),
+                "calls": len(opt_call_records),
+                "duration_seconds": round(opt_duration, 2),
+                "prompt_tokens": opt_total_prompt,
+                "cache_hit_tokens": opt_total_hit,
+                "cache_miss_tokens": opt_total_miss,
+                "completion_tokens": opt_total_comp,
+                "cost_usd": round(opt_cost, 6),
+                "per_call_details": opt_call_records,
+                "decisions": opt_decisions,
+            },
+            f,
+            indent=2,
+        )
 
     print("\nSaved raw execution traces to eval_raw_baseline.json and eval_raw_optimized.json")
+
 
 if __name__ == "__main__":
     asyncio.run(run_evaluation())

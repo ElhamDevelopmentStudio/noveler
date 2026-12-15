@@ -66,18 +66,18 @@ print("=====================================================")
 print("🎙️ Novelova VoiceDesign Kaggle GPU Worker Starting...")
 print("Job ID: {job_id}")
 print("Model: {QWEN_VOICE_DESIGN_MODEL_ID}")
-print("Cache Mode: {'Dataset Pre-mounted' if cache_to_dataset else 'Ephemeral Download'}")
+print("Cache Mode: {"Dataset Pre-mounted" if cache_to_dataset else "Ephemeral Download"}")
 print("=====================================================")
 
 MODEL_ID = "{QWEN_VOICE_DESIGN_MODEL_ID}"
 JOB_ID = "{job_id}"
 PROJECT_ID = "{project_id}"
-R2_ENDPOINT = "{r2_endpoint or ''}"
-R2_BUCKET = "{r2_bucket or 'novelova'}"
-R2_ACCESS_KEY = "{r2_access_key or ''}"
-R2_SECRET_KEY = "{r2_secret_key or ''}"
+R2_ENDPOINT = "{r2_endpoint or ""}"
+R2_BUCKET = "{r2_bucket or "novelova"}"
+R2_ACCESS_KEY = "{r2_access_key or ""}"
+R2_SECRET_KEY = "{r2_secret_key or ""}"
 CACHE_TO_DATASET = {str(cache_to_dataset)}
-KAGGLE_DATASET_REF = "{kaggle_dataset_ref or ''}"
+KAGGLE_DATASET_REF = "{kaggle_dataset_ref or ""}"
 
 # 1. Install dependencies (prefer offline wheels if pre-mounted)
 wheel_dirs = [
@@ -428,7 +428,9 @@ class VoiceDesignService:
         if payload.items:
             requested_items = list(payload.items)
         elif payload.character_ids:
-            requested_items = [VoiceDesignCharacterInput(character_id=cid) for cid in payload.character_ids]
+            requested_items = [
+                VoiceDesignCharacterInput(character_id=cid) for cid in payload.character_ids
+            ]
 
         if not requested_items:
             raise ValidationError("At least one character must be selected for VoiceDesign.")
@@ -447,7 +449,9 @@ class VoiceDesignService:
         if payload.auto_build_missing_dossiers and settings.DEEPSEEK_API_KEY:
             for item in requested_items:
                 char = chars_by_id[item.character_id]
-                if not item.voice_design_prompt and not (char.dossier or {}).get("voice_design_prompt"):
+                if not item.voice_design_prompt and not (char.dossier or {}).get(
+                    "voice_design_prompt"
+                ):
                     try:
                         await CharacterDossierService.build_character_dossier(
                             project_id=payload.project_id,
@@ -485,7 +489,7 @@ class VoiceDesignService:
             default_prompt, default_lines = cls._build_default_prompt_and_lines(char)
             final_prompt = (item.voice_design_prompt or "").strip() or default_prompt
             final_lines = (
-                [l.strip() for l in item.sample_lines if l.strip()]
+                [ln.strip() for ln in item.sample_lines if ln.strip()]
                 if item.sample_lines
                 else default_lines
             )
@@ -671,6 +675,7 @@ class VoiceDesignService:
         )
 
         if not is_dummy:
+
             def _sync_push():
                 from app.core.kaggle_auth import kaggle_authenticated_api
 
@@ -703,7 +708,9 @@ class VoiceDesignService:
                             "competition_sources": [],
                             "kernel_sources": [],
                         }
-                        with open(os.path.join(tmp_dir, "kernel-metadata.json"), "w", encoding="utf-8") as f:
+                        with open(
+                            os.path.join(tmp_dir, "kernel-metadata.json"), "w", encoding="utf-8"
+                        ) as f:
                             json.dump(meta, f)
                         api.kernels_push(tmp_dir)
 
@@ -730,7 +737,9 @@ class VoiceDesignService:
         if not job:
             raise NotFoundError(f"VoiceDesign job '{job_id}' not found")
 
-        existing_by_char = {r["character_id"]: dict(r) for r in (job.results or []) if "character_id" in r}
+        existing_by_char = {
+            r["character_id"]: dict(r) for r in (job.results or []) if "character_id" in r
+        }
         updated_results: list[dict[str, Any]] = []
         completed_count = 0
 
@@ -751,7 +760,9 @@ class VoiceDesignService:
                         id=str(uuid.uuid4()),
                         user_id=job.user_id,
                         project_id=None if job.is_global else job.project_id,
-                        name=item.get("voice_name") or item.get("character_name") or "Designed Voice",
+                        name=item.get("voice_name")
+                        or item.get("character_name")
+                        or "Designed Voice",
                         gender=(item.get("gender") or "neutral").lower(),
                         is_global=job.is_global,
                         audio_storage_key=item["audio_storage_key"],
@@ -775,7 +786,8 @@ class VoiceDesignService:
                 updated_results.append(
                     {
                         "character_id": char_id,
-                        "character_name": item.get("character_name") or prev.get("character_name", ""),
+                        "character_name": item.get("character_name")
+                        or prev.get("character_name", ""),
                         "status": "completed",
                         "voice_id": voice_id,
                         "voice_name": item.get("voice_name") or item.get("character_name"),
@@ -789,7 +801,8 @@ class VoiceDesignService:
                 updated_results.append(
                     {
                         "character_id": char_id,
-                        "character_name": item.get("character_name") or prev.get("character_name", ""),
+                        "character_name": item.get("character_name")
+                        or prev.get("character_name", ""),
                         "status": "failed",
                         "voice_design_prompt": item.get("voice_design_prompt"),
                         "auto_assigned": False,
@@ -879,7 +892,9 @@ class VoiceDesignService:
                             acc.status = "available"
                             await db.commit()
             except Exception as exc:
-                logger.warning("Could not release %s account %s: %s", compute_provider, account_id, exc)
+                logger.warning(
+                    "Could not release %s account %s: %s", compute_provider, account_id, exc
+                )
 
     @classmethod
     async def get_job(cls, job_id: str, user_id: str, db: AsyncSession) -> VoiceDesignJobModel:

@@ -13,7 +13,12 @@ from app.models.chapter import ChapterModel, ScriptSegmentModel
 from app.models.project import ProjectModel
 from app.models.tagging_job import TaggingJobModel
 from app.services.character import CharacterService
-from app.services.parser import GAME_STAT_LINE_RE, QUOTE_SPAN_RE, SYSTEM_PROMPT_RE, ManuscriptParserService
+from app.services.parser import (
+    GAME_STAT_LINE_RE,
+    QUOTE_SPAN_RE,
+    SYSTEM_PROMPT_RE,
+    ManuscriptParserService,
+)
 from novelova_core.exceptions import NotFoundError
 from novelova_core.linguistics import (
     ATTRIBUTION_CLAUSE_VERBS,
@@ -22,12 +27,12 @@ from novelova_core.linguistics import (
     infer_name_gender,
     is_invalid_character_name,
 )
+from novelova_core.logging import setup_logger
 from novelova_core.text_integrity import (
     sanitize_vocal_direction,
     verify_and_apply_segment_batch,
 )
-from novelova_core.logging import setup_logger
-from sqlalchemy import bindparam, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = setup_logger("novelova.tagger")
@@ -270,7 +275,9 @@ class StageBTaggingService:
         vec = [round(v, 2) for v in vec]
 
         is_narration = dt in {"narration", "internal_thought"}
-        alpha_min, alpha_max, alpha_default = (0.20, 0.35, 0.25) if is_narration else (0.35, 0.68, 0.50)
+        alpha_min, alpha_max, alpha_default = (
+            (0.20, 0.35, 0.25) if is_narration else (0.35, 0.68, 0.50)
+        )
         try:
             alpha = float(raw_profile.get("emo_alpha", alpha_default))
         except (TypeError, ValueError):
@@ -284,7 +291,9 @@ class StageBTaggingService:
         dur = round(max(0.92, min(1.12, dur)), 2)
 
         raw_label = str(raw_profile.get("label") or "neutral").strip().lower()
-        clean_label = re.sub(r"[^a-z0-9_\-\s]+", "", raw_label).strip().replace(" ", "_")[:80] or "neutral"
+        clean_label = (
+            re.sub(r"[^a-z0-9_\-\s]+", "", raw_label).strip().replace(" ", "_")[:80] or "neutral"
+        )
 
         result: dict[str, Any] = {
             "label": clean_label,
@@ -472,21 +481,21 @@ class StageBTaggingService:
             return None
 
         # Recognize sentient system speech tags even when lowercase (e.g. "The system said", "the system replied")
-        if re.search(rf"\bthe\s+system\s+(?:[a-z]+\s+){{0,3}}(?:{SPEECH_VERBS})\b", unquoted, re.IGNORECASE) or re.search(
-            rf"\b(?:{SPEECH_VERBS})\s+the\s+system\b", unquoted, re.IGNORECASE
-        ):
+        if re.search(
+            rf"\bthe\s+system\s+(?:[a-z]+\s+){{0,3}}(?:{SPEECH_VERBS})\b", unquoted, re.IGNORECASE
+        ) or re.search(rf"\b(?:{SPEECH_VERBS})\s+the\s+system\b", unquoted, re.IGNORECASE):
             return "System / Interface"
 
         verb_after = re.search(
-            rf'(?:{SPEECH_VERBS})\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)',
+            rf"(?:{SPEECH_VERBS})\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)",
             unquoted,
         )
         verb_before = re.search(
-            rf'([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:{SPEECH_VERBS})',
+            rf"([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:{SPEECH_VERBS})",
             unquoted,
         )
         verb_clause = re.search(
-            rf'\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:[a-z]+\s+){{1,5}}(?:{SPEECH_VERBS})\b',
+            rf"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:[a-z]+\s+){{1,5}}(?:{SPEECH_VERBS})\b",
             unquoted,
         )
         for m in (verb_after, verb_before, verb_clause):
@@ -545,7 +554,9 @@ class StageBTaggingService:
         prot, _ = ManuscriptParserService.protect_contractions(text)
         prot, _ = ManuscriptParserService.protect_inline_single_quotes(prot)
         prot, _ = ManuscriptParserService.protect_inline_brackets(prot)
-        return bool(QUOTE_SPAN_RE.search(prot)) or bool(ManuscriptParserService.split_unclosed_opening_quote(prot))
+        return bool(QUOTE_SPAN_RE.search(prot)) or bool(
+            ManuscriptParserService.split_unclosed_opening_quote(prot)
+        )
 
     @classmethod
     def resolve_canonical_speaker(
@@ -596,7 +607,8 @@ class StageBTaggingService:
             char
             for char in known_characters
             if char.get("canonical_name")
-            and char["canonical_name"].lower() not in {"narrator", "system / interface", "system", "general male", "general female"}
+            and char["canonical_name"].lower()
+            not in {"narrator", "system / interface", "system", "general male", "general female"}
             and not cls.is_invalid_character_name(char["canonical_name"])
         ]
 
@@ -611,8 +623,12 @@ class StageBTaggingService:
         if not _is_polluted_clause_alias(cleaned):
             for char in valid_known:
                 c_name = char["canonical_name"]
-                for alias in (char.get("aliases") or []):
-                    if alias and not _is_polluted_clause_alias(alias) and alias.lower() == cleaned_lower:
+                for alias in char.get("aliases") or []:
+                    if (
+                        alias
+                        and not _is_polluted_clause_alias(alias)
+                        and alias.lower() == cleaned_lower
+                    ):
                         return c_name, char.get("gender", cls.infer_name_gender(c_name)), cleaned
 
         # Reject invalid character names (clauses, verbs, pronouns, bare vocatives) BEFORE fuzzy matching
@@ -623,12 +639,48 @@ class StageBTaggingService:
 
         # 3. Match title/rank patterns (e.g. "Section Chief Jeon", "Elder Jeon", "Senior Brother Jeon")
         title_prefixes = {
-            "director", "section", "chief", "elder", "patriarch", "senior",
-            "junior", "brother", "sister", "captain", "lord", "lady", "master",
-            "manager", "deputy", "officer", "doctor", "dr", "professor", "prof",
-            "mr", "mrs", "ms", "miss", "sir", "madam", "madame", "father",
-            "bishop", "archbishop", "admiral", "king", "queen", "prince", "princess",
-            "emperor", "duke", "baron", "count", "viscount", "saint", "detective",
+            "director",
+            "section",
+            "chief",
+            "elder",
+            "patriarch",
+            "senior",
+            "junior",
+            "brother",
+            "sister",
+            "captain",
+            "lord",
+            "lady",
+            "master",
+            "manager",
+            "deputy",
+            "officer",
+            "doctor",
+            "dr",
+            "professor",
+            "prof",
+            "mr",
+            "mrs",
+            "ms",
+            "miss",
+            "sir",
+            "madam",
+            "madame",
+            "father",
+            "bishop",
+            "archbishop",
+            "admiral",
+            "king",
+            "queen",
+            "prince",
+            "princess",
+            "emperor",
+            "duke",
+            "baron",
+            "count",
+            "viscount",
+            "saint",
+            "detective",
         }
         cleaned_word_list = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ'-]+", cleaned_lower)
         cleaned_tokens = set(cleaned_word_list)
@@ -638,12 +690,17 @@ class StageBTaggingService:
             title_matches = []
             for char in valid_known:
                 c_name = char["canonical_name"]
-                valid_aliases = [a for a in (char.get("aliases") or []) if a and not cls.is_invalid_character_name(a)]
+                valid_aliases = [
+                    a
+                    for a in (char.get("aliases") or [])
+                    if a and not cls.is_invalid_character_name(a)
+                ]
                 all_idents = [c_name] + valid_aliases
                 for ident in all_idents:
                     ident_tokens = set(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ'-]+", ident.lower()))
                     distinctive_matches = {
-                        tok for tok in (ident_tokens & cleaned_tokens)
+                        tok
+                        for tok in (ident_tokens & cleaned_tokens)
                         if tok not in title_prefixes and len(tok) >= 3
                     }
                     if distinctive_matches:
@@ -664,9 +721,11 @@ class StageBTaggingService:
                 first_w = non_title_words[0]
                 last_w = non_title_words[-1]
                 first_matches = [
-                    c for c in valid_known
+                    c
+                    for c in valid_known
                     if len(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ'-]+", c["canonical_name"].lower())) == 1
-                    and re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ'-]+", c["canonical_name"].lower())[0] == first_w
+                    and re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ'-]+", c["canonical_name"].lower())[0]
+                    == first_w
                 ]
                 if len(first_matches) == 1:
                     c = first_matches[0]
@@ -675,9 +734,12 @@ class StageBTaggingService:
                 # Epithet + first name (e.g. "Blazing Danitz" -> "Danitz") when last word uniquely matches a known single-word char
                 if not first_matches:
                     last_matches = [
-                        c for c in valid_known
-                        if len(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ'-]+", c["canonical_name"].lower())) == 1
-                        and re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ'-]+", c["canonical_name"].lower())[0] == last_w
+                        c
+                        for c in valid_known
+                        if len(re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ'-]+", c["canonical_name"].lower()))
+                        == 1
+                        and re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ'-]+", c["canonical_name"].lower())[0]
+                        == last_w
                     ]
                     if len(last_matches) == 1:
                         c = last_matches[0]
@@ -690,7 +752,8 @@ class StageBTaggingService:
                 prefix_matches = []
                 for c in valid_known:
                     c_words = [
-                        w for w in re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ'-]+", c["canonical_name"].lower())
+                        w
+                        for w in re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ'-]+", c["canonical_name"].lower())
                         if w not in title_prefixes
                     ]
                     if len(c_words) >= 2 and c_words[0] == tok:
@@ -729,7 +792,9 @@ class StageBTaggingService:
                 parent_turn_groups.setdefault(s.parent_turn_id, []).append(s)
 
         for turn_id, group_segs in parent_turn_groups.items():
-            dialogue_segs = [s for s in group_segs if s.is_dialogue or dec_map.get(s.id, {}).get("is_dialogue")]
+            dialogue_segs = [
+                s for s in group_segs if s.is_dialogue or dec_map.get(s.id, {}).get("is_dialogue")
+            ]
             if len(dialogue_segs) < 2:
                 continue
 
@@ -738,7 +803,12 @@ class StageBTaggingService:
                 d = dec_map.get(s.id)
                 if not d:
                     continue
-                if d.get("speaker") and d["speaker"] not in {"General Male", "General Female", "Narrator", "System / Interface"}:
+                if d.get("speaker") and d["speaker"] not in {
+                    "General Male",
+                    "General Female",
+                    "Narrator",
+                    "System / Interface",
+                }:
                     best_dec = d
                     break
             if not best_dec and dialogue_segs:
@@ -758,7 +828,11 @@ class StageBTaggingService:
                             break
                 if target_emotion_profile is None:
                     target_emotion_profile = best_dec.get("emotion_profile") or next(
-                        (dec_map.get(s.id, {}).get("emotion_profile") for s in dialogue_segs if dec_map.get(s.id, {}).get("emotion_profile")),
+                        (
+                            dec_map.get(s.id, {}).get("emotion_profile")
+                            for s in dialogue_segs
+                            if dec_map.get(s.id, {}).get("emotion_profile")
+                        ),
                         None,
                     )
                 for s in dialogue_segs:
@@ -785,11 +859,7 @@ class StageBTaggingService:
             # Group into turns: consecutive segments sharing parent_turn_id belong to one turn
             turns: list[list[ScriptSegmentModel]] = []
             for s in chain_segs_sorted:
-                if (
-                    turns
-                    and s.parent_turn_id
-                    and turns[-1][0].parent_turn_id == s.parent_turn_id
-                ):
+                if turns and s.parent_turn_id and turns[-1][0].parent_turn_id == s.parent_turn_id:
                     turns[-1].append(s)
                 else:
                     turns.append([s])
@@ -824,25 +894,51 @@ class StageBTaggingService:
 
                     match = cls.find_textual_speaker_tag(ctx_text)
                     if match and not cls.is_invalid_character_name(match):
-                        canonical, can_gnd, _ = cls.resolve_canonical_speaker(match, known_characters)
-                        if canonical not in {"General Male", "General Female", "Narrator", "System / Interface"}:
+                        canonical, can_gnd, _ = cls.resolve_canonical_speaker(
+                            match, known_characters
+                        )
+                        if canonical not in {
+                            "General Male",
+                            "General Female",
+                            "Narrator",
+                            "System / Interface",
+                        }:
                             found_anchor = (canonical, can_gnd, match)
                             break
 
                     # Check decision raw_speaker_tag
                     if raw_tag and raw_tag not in {"General Male", "General Female", "Narrator"}:
                         if not cls.is_invalid_character_name(raw_tag):
-                            canonical, can_gnd, _ = cls.resolve_canonical_speaker(raw_tag, known_characters)
-                            if canonical not in {"General Male", "General Female", "Narrator", "System / Interface"}:
+                            canonical, can_gnd, _ = cls.resolve_canonical_speaker(
+                                raw_tag, known_characters
+                            )
+                            if canonical not in {
+                                "General Male",
+                                "General Female",
+                                "Narrator",
+                                "System / Interface",
+                            }:
                                 found_anchor = (canonical, can_gnd, raw_tag)
                                 break
 
                     # Check decision speaker if named character with high confidence
-                    if spk and spk not in {"General Male", "General Female", "Narrator", "System / Interface"}:
+                    if spk and spk not in {
+                        "General Male",
+                        "General Female",
+                        "Narrator",
+                        "System / Interface",
+                    }:
                         if not cls.is_invalid_character_name(spk):
                             if float(d.get("confidence", 0.0)) >= 0.8:
-                                canonical, can_gnd, rtag = cls.resolve_canonical_speaker(spk, known_characters)
-                                if canonical not in {"General Male", "General Female", "Narrator", "System / Interface"}:
+                                canonical, can_gnd, rtag = cls.resolve_canonical_speaker(
+                                    spk, known_characters
+                                )
+                                if canonical not in {
+                                    "General Male",
+                                    "General Female",
+                                    "Narrator",
+                                    "System / Interface",
+                                }:
                                     found_anchor = (canonical, can_gnd, rtag or spk)
                                     break
 
@@ -858,7 +954,12 @@ class StageBTaggingService:
                     d = dec_map.get(s.id)
                     if d:
                         spk = d.get("speaker")
-                        if spk and spk not in {"Narrator", "System / Interface", "General Male", "General Female"}:
+                        if spk and spk not in {
+                            "Narrator",
+                            "System / Interface",
+                            "General Male",
+                            "General Female",
+                        }:
                             canonical, _, _ = cls.resolve_canonical_speaker(spk, known_characters)
                             chain_named_speakers.add(canonical)
 
@@ -894,7 +995,9 @@ class StageBTaggingService:
                 # Check if parity is consistent across all anchors
                 parity_consistent = True
                 for t_idx, (name, _, _) in anchors.items():
-                    expected_name = speaker_a[0] if ((t_idx - anchor_idx) % 2 == 0) else speaker_b[0]
+                    expected_name = (
+                        speaker_a[0] if ((t_idx - anchor_idx) % 2 == 0) else speaker_b[0]
+                    )
                     if name != expected_name:
                         parity_consistent = False
                         break
@@ -915,7 +1018,17 @@ class StageBTaggingService:
                         d = dec_map.get(s.id)
                         if d:
                             spk = d.get("speaker")
-                            if spk and spk != name_a and spk not in {"Narrator", "System / Interface", "General Male", "General Female"}:
+                            if (
+                                spk
+                                and spk != name_a
+                                and spk
+                                not in {
+                                    "Narrator",
+                                    "System / Interface",
+                                    "General Male",
+                                    "General Female",
+                                }
+                            ):
                                 other_candidates.append(spk)
 
                 # Check if all decisions in this chain already agree on name_a (monologue / soliloquy)
@@ -938,7 +1051,9 @@ class StageBTaggingService:
 
                 if other_candidates:
                     best_other = max(set(other_candidates), key=other_candidates.count)
-                    can_other, gnd_other, _ = cls.resolve_canonical_speaker(best_other, known_characters)
+                    can_other, gnd_other, _ = cls.resolve_canonical_speaker(
+                        best_other, known_characters
+                    )
                     speaker_b = (can_other, gnd_other)
                 elif prior_decisions and has_untagged_turn:
                     # Only borrow prior speaker if there are low-confidence untagged turns (e.g. offline heuristic 0.5)
@@ -949,18 +1064,33 @@ class StageBTaggingService:
                         for s in turn_segs
                     )
                     chain_first_seg = turns[0][0]
-                    chain_start_idx = next((i for i, s in enumerate(segments) if s.id == chain_first_seg.id), 0)
+                    chain_start_idx = next(
+                        (i for i, s in enumerate(segments) if s.id == chain_first_seg.id), 0
+                    )
                     has_scene_divider_before_chain = any(
-                        cls.is_scene_boundary(s) or bool(cls.SCENE_DIVIDER_RE.search(s.text.strip()))
+                        cls.is_scene_boundary(s)
+                        or bool(cls.SCENE_DIVIDER_RE.search(s.text.strip()))
                         for s in segments[:chain_start_idx]
                     )
 
                     if has_low_confidence_turn and not has_scene_divider_before_chain:
                         for pd in reversed(prior_decisions[-8:]):
                             spk = pd.get("speaker")
-                            if spk and spk != name_a and spk not in {"Narrator", "System / Interface", "General Male", "General Female"}:
+                            if (
+                                spk
+                                and spk != name_a
+                                and spk
+                                not in {
+                                    "Narrator",
+                                    "System / Interface",
+                                    "General Male",
+                                    "General Female",
+                                }
+                            ):
                                 if not cls.is_invalid_character_name(spk):
-                                    can_other, gnd_other, _ = cls.resolve_canonical_speaker(spk, known_characters)
+                                    can_other, gnd_other, _ = cls.resolve_canonical_speaker(
+                                        spk, known_characters
+                                    )
                                     speaker_b = (can_other, gnd_other)
                                     break
 
@@ -975,7 +1105,9 @@ class StageBTaggingService:
                     dec_map[s.id].get("speaker")
                     for turn_segs in turns
                     for s in turn_segs
-                    if s.id in dec_map and dec_map[s.id].get("speaker") not in {"Narrator", "System / Interface", "General Male", "General Female"}
+                    if s.id in dec_map
+                    and dec_map[s.id].get("speaker")
+                    not in {"Narrator", "System / Interface", "General Male", "General Female"}
                 ]
                 distinct = list(dict.fromkeys(s for s in chain_speakers if s))
                 # Only enforce alternating parity if exactly two distinct speakers are found
@@ -990,7 +1122,7 @@ class StageBTaggingService:
 
             if speaker_a and speaker_b and anchor_idx is not None:
                 for t_idx, turn_segs in enumerate(turns):
-                    is_turn_a = ((t_idx - anchor_idx) % 2 == 0)
+                    is_turn_a = (t_idx - anchor_idx) % 2 == 0
                     assigned_speaker, assigned_gender = speaker_a if is_turn_a else speaker_b
 
                     for s in turn_segs:
@@ -1022,28 +1154,31 @@ class StageBTaggingService:
                 is_sys = True
                 is_diag = False
             else:
-                is_diag = seg.is_dialogue or cls.has_dialogue_quotes(seg.text) or ManuscriptParserService.is_dash_dialogue(text_stripped)
-                is_sys = (
-                    not is_diag
-                    and (
-                        bool(SYSTEM_PROMPT_RE.search(text_stripped))
-                        or ManuscriptParserService.is_short_bracket_system_prompt(text_stripped)
-                        or ManuscriptParserService.is_angle_bracket_system_prompt(text_stripped)
-                        or bool(GAME_STAT_LINE_RE.search(text_stripped))
-                    )
+                is_diag = (
+                    seg.is_dialogue
+                    or cls.has_dialogue_quotes(seg.text)
+                    or ManuscriptParserService.is_dash_dialogue(text_stripped)
+                )
+                is_sys = not is_diag and (
+                    bool(SYSTEM_PROMPT_RE.search(text_stripped))
+                    or ManuscriptParserService.is_short_bracket_system_prompt(text_stripped)
+                    or ManuscriptParserService.is_angle_bracket_system_prompt(text_stripped)
+                    or bool(GAME_STAT_LINE_RE.search(text_stripped))
                 )
             if is_sys:
-                decisions.append({
-                    "segment_id": seg.id,
-                    "delivery_type": "system_prompt",
-                    "is_dialogue": False,
-                    "is_internal_thought": False,
-                    "speaker": "System / Interface",
-                    "raw_speaker_tag": None,
-                    "gender": "neutral",
-                    "paralinguistic_tag": None,
-                    "confidence": 1.0,
-                })
+                decisions.append(
+                    {
+                        "segment_id": seg.id,
+                        "delivery_type": "system_prompt",
+                        "is_dialogue": False,
+                        "is_internal_thought": False,
+                        "speaker": "System / Interface",
+                        "raw_speaker_tag": None,
+                        "gender": "neutral",
+                        "paralinguistic_tag": None,
+                        "confidence": 1.0,
+                    }
+                )
                 continue
 
             is_single_quote_thought = bool(
@@ -1056,18 +1191,24 @@ class StageBTaggingService:
             )
 
             if not is_diag or is_thought_seg:
-                deliv = "internal_thought" if (is_single_quote_thought or is_thought_seg) else "narration"
-                decisions.append({
-                    "segment_id": seg.id,
-                    "delivery_type": deliv,
-                    "is_dialogue": False,
-                    "is_internal_thought": bool(is_single_quote_thought or is_thought_seg),
-                    "speaker": "Narrator",
-                    "raw_speaker_tag": None,
-                    "gender": "neutral",
-                    "paralinguistic_tag": None,
-                    "confidence": 1.0,
-                })
+                deliv = (
+                    "internal_thought"
+                    if (is_single_quote_thought or is_thought_seg)
+                    else "narration"
+                )
+                decisions.append(
+                    {
+                        "segment_id": seg.id,
+                        "delivery_type": deliv,
+                        "is_dialogue": False,
+                        "is_internal_thought": bool(is_single_quote_thought or is_thought_seg),
+                        "speaker": "Narrator",
+                        "raw_speaker_tag": None,
+                        "gender": "neutral",
+                        "paralinguistic_tag": None,
+                        "confidence": 1.0,
+                    }
+                )
                 continue
 
             # Look around in neighboring narration for dialogue tags
@@ -1081,17 +1222,19 @@ class StageBTaggingService:
 
             # If it was single-quoted thought without spoken speech verbs, classify as silent internal thought
             if is_single_quote_thought and not candidate:
-                decisions.append({
-                    "segment_id": seg.id,
-                    "delivery_type": "internal_thought",
-                    "is_dialogue": False,
-                    "is_internal_thought": True,
-                    "speaker": "Narrator",
-                    "raw_speaker_tag": None,
-                    "gender": "neutral",
-                    "paralinguistic_tag": None,
-                    "confidence": 0.95,
-                })
+                decisions.append(
+                    {
+                        "segment_id": seg.id,
+                        "delivery_type": "internal_thought",
+                        "is_dialogue": False,
+                        "is_internal_thought": True,
+                        "speaker": "Narrator",
+                        "raw_speaker_tag": None,
+                        "gender": "neutral",
+                        "paralinguistic_tag": None,
+                        "confidence": 0.95,
+                    }
+                )
                 continue
 
             speaker = None
@@ -1099,19 +1242,37 @@ class StageBTaggingService:
             raw_speaker_tag = None
 
             if candidate:
-                canonical, can_gnd, raw_tag = cls.resolve_canonical_speaker(candidate, known_characters)
+                canonical, can_gnd, raw_tag = cls.resolve_canonical_speaker(
+                    candidate, known_characters
+                )
                 speaker = canonical
                 raw_speaker_tag = raw_tag or candidate
                 gender = can_gnd
 
             # Inferred gender if context has pronouns or female name
-            if re.search(r'\b(?:she|her|hers|woman|girl|lady|mother|sister)\b', context, re.IGNORECASE):
+            if re.search(
+                r"\b(?:she|her|hers|woman|girl|lady|mother|sister)\b", context, re.IGNORECASE
+            ):
                 gender = "female"
-            elif re.search(r'\b(?:he|him|his|man|boy|gentleman|father|brother)\b', context, re.IGNORECASE):
+            elif re.search(
+                r"\b(?:he|him|his|man|boy|gentleman|father|brother)\b", context, re.IGNORECASE
+            ):
                 gender = "male"
             elif not gender:
                 if speaker and (
-                    speaker.lower() in {"mara", "elena", "clara", "sarah", "mary", "anna", "alice", "jane", "june", "emma"}
+                    speaker.lower()
+                    in {
+                        "mara",
+                        "elena",
+                        "clara",
+                        "sarah",
+                        "mary",
+                        "anna",
+                        "alice",
+                        "jane",
+                        "june",
+                        "emma",
+                    }
                     or any(speaker.startswith(title) for title in ("Mrs.", "Ms.", "Miss"))
                 ):
                     gender = "female"
@@ -1122,36 +1283,46 @@ class StageBTaggingService:
 
             # Check paralinguistic sound cues in context
             paralinguistic_tag = None
-            if re.search(r'\b(?:laughed|laughing|laughter|chuckled|chuckle)\b', context, re.IGNORECASE):
+            if re.search(
+                r"\b(?:laughed|laughing|laughter|chuckled|chuckle)\b", context, re.IGNORECASE
+            ):
                 paralinguistic_tag = "[laugh]"
-            elif re.search(r'\b(?:sighed|sighing|sigh)\b', context, re.IGNORECASE):
+            elif re.search(r"\b(?:sighed|sighing|sigh)\b", context, re.IGNORECASE):
                 paralinguistic_tag = "[sigh]"
-            elif re.search(r'\b(?:gasped|gasping|gasp)\b', context, re.IGNORECASE):
+            elif re.search(r"\b(?:gasped|gasping|gasp)\b", context, re.IGNORECASE):
                 paralinguistic_tag = "[gasp]"
-            elif re.search(r'\b(?:groaned|groaning|groan)\b', context, re.IGNORECASE):
+            elif re.search(r"\b(?:groaned|groaning|groan)\b", context, re.IGNORECASE):
                 paralinguistic_tag = "[groan]"
-            elif re.search(r'\b(?:coughed|coughing|cough)\b', context, re.IGNORECASE):
+            elif re.search(r"\b(?:coughed|coughing|cough)\b", context, re.IGNORECASE):
                 paralinguistic_tag = "[cough]"
-            elif re.search(r'\b(?:sniffed|sniffing|sniff)\b', context, re.IGNORECASE):
+            elif re.search(r"\b(?:sniffed|sniffing|sniff)\b", context, re.IGNORECASE):
                 paralinguistic_tag = "[sniff]"
-            elif re.search(r'\b(?:shushed|shushing|hushed)\b', context, re.IGNORECASE):
+            elif re.search(r"\b(?:shushed|shushing|hushed)\b", context, re.IGNORECASE):
                 paralinguistic_tag = "[shush]"
-            elif re.search(r'\b(?:cleared\s+his\s+throat|cleared\s+her\s+throat|cleared\s+their\s+throat)\b', context, re.IGNORECASE):
+            elif re.search(
+                r"\b(?:cleared\s+his\s+throat|cleared\s+her\s+throat|cleared\s+their\s+throat)\b",
+                context,
+                re.IGNORECASE,
+            ):
                 paralinguistic_tag = "[clear throat]"
 
             tag = cls.filter_paralinguistic_tag(paralinguistic_tag, project_settings)
 
-            decisions.append({
-                "segment_id": seg.id,
-                "delivery_type": "dialogue",
-                "is_dialogue": True,
-                "is_internal_thought": False,
-                "speaker": speaker,
-                "raw_speaker_tag": raw_speaker_tag,
-                "gender": final_gender,
-                "paralinguistic_tag": tag,
-                "confidence": 0.85 if speaker not in {"General Male", "General Female"} else 0.5,
-            })
+            decisions.append(
+                {
+                    "segment_id": seg.id,
+                    "delivery_type": "dialogue",
+                    "is_dialogue": True,
+                    "is_internal_thought": False,
+                    "speaker": speaker,
+                    "raw_speaker_tag": raw_speaker_tag,
+                    "gender": final_gender,
+                    "paralinguistic_tag": tag,
+                    "confidence": 0.85
+                    if speaker not in {"General Male", "General Female"}
+                    else 0.5,
+                }
+            )
 
         decisions = cls.enforce_dialogue_chain_turn_taking(segments, decisions, known_characters)
         return decisions
@@ -1188,7 +1359,9 @@ class StageBTaggingService:
 
         # Count first-person vs third-person subject/possessive pronouns in narration
         fp_matches = re.findall(r"\b(?:I|my|me|mine|myself)\b", combined_narr)
-        tp_matches = re.findall(r"\b(?:he|him|his|she|her|hers|they|them|their)\b", combined_narr, re.IGNORECASE)
+        tp_matches = re.findall(
+            r"\b(?:he|him|his|she|her|hers|they|them|their)\b", combined_narr, re.IGNORECASE
+        )
 
         fp_count = len(fp_matches)
         tp_count = len(tp_matches)
@@ -1217,7 +1390,15 @@ class StageBTaggingService:
             )
             if transmig_match:
                 cand = transmig_match.group(1).strip()
-                if not cls.is_invalid_character_name(cand) and cand.lower() not in {"this", "that", "another", "someone", "the", "a", "an"}:
+                if not cls.is_invalid_character_name(cand) and cand.lower() not in {
+                    "this",
+                    "that",
+                    "another",
+                    "someone",
+                    "the",
+                    "a",
+                    "an",
+                }:
                     protagonist = cand
 
             # 2. Addressed titles in immediate proximity to the first-person narrator
@@ -1234,9 +1415,12 @@ class StageBTaggingService:
             # 3. Fallback to top non-general speaker from known_characters
             if not protagonist and known_characters:
                 valid_known = [
-                    c for c in known_characters
-                    if c.get("canonical_name") and not cls.is_invalid_character_name(c["canonical_name"])
-                    and c["canonical_name"] not in {"Narrator", "System / Interface", "General Male", "General Female"}
+                    c
+                    for c in known_characters
+                    if c.get("canonical_name")
+                    and not cls.is_invalid_character_name(c["canonical_name"])
+                    and c["canonical_name"]
+                    not in {"Narrator", "System / Interface", "General Male", "General Female"}
                 ]
                 if valid_known:
                     protagonist = valid_known[0]["canonical_name"]
@@ -1340,12 +1524,14 @@ class StageBTaggingService:
 
             window_segs = segments[start_idx:end_idx]
             if window_segs:
-                windows.append({
-                    "start_idx": start_idx,
-                    "end_idx": end_idx,
-                    "segments": window_segs,
-                    "is_new_scene": is_new_scene,
-                })
+                windows.append(
+                    {
+                        "start_idx": start_idx,
+                        "end_idx": end_idx,
+                        "segments": window_segs,
+                        "is_new_scene": is_new_scene,
+                    }
+                )
 
             start_idx = step_forward
             is_new_scene = next_is_new_scene
@@ -1363,13 +1549,18 @@ class StageBTaggingService:
         target_segment_ids: set[str] | None = None,
         narrative_pov: dict[str, Any] | None = None,
         return_merge_spans: bool = False,
-    ) -> tuple[list[dict[str, Any]], dict[str, Any]] | tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
+    ) -> (
+        tuple[list[dict[str, Any]], dict[str, Any]]
+        | tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]
+    ):
         """
         Call DeepSeek chat API with sliding window payload and return structured decisions and usage stats.
         Raises DeepSeekAPIError on connection, auth, or rate limit failures so they are surfaced clearly.
         """
         if allow_offline_heuristic:
-            heuristics = cls.apply_local_heuristic_attribution(window_segments, project_settings, known_characters)
+            heuristics = cls.apply_local_heuristic_attribution(
+                window_segments, project_settings, known_characters
+            )
             if return_merge_spans:
                 return heuristics, {}, []
             return heuristics, {}
@@ -1377,7 +1568,9 @@ class StageBTaggingService:
         if not settings.DEEPSEEK_API_KEY:
             if settings.ENVIRONMENT == "test":
                 logger.warning("DEEPSEEK_API_KEY is not configured; using offline heuristic.")
-                heuristics = cls.apply_local_heuristic_attribution(window_segments, project_settings, known_characters)
+                heuristics = cls.apply_local_heuristic_attribution(
+                    window_segments, project_settings, known_characters
+                )
                 if return_merge_spans:
                     return heuristics, {}, []
                 return heuristics, {}
@@ -1387,7 +1580,9 @@ class StageBTaggingService:
             )
 
         if not narrative_pov:
-            narrative_pov = cls.detect_narrative_pov(window_segments, project_settings, known_characters)
+            narrative_pov = cls.detect_narrative_pov(
+                window_segments, project_settings, known_characters
+            )
 
         def is_sys_segment(seg_m: ScriptSegmentModel) -> bool:
             if getattr(seg_m, "delivery_type", "") == "system_prompt" and not seg_m.is_dialogue:
@@ -1413,7 +1608,10 @@ class StageBTaggingService:
             ctx_val = window_segments[idx_in_win].text or ""
             if idx_in_win > 0 and not window_segments[idx_in_win - 1].is_dialogue:
                 ctx_val = (window_segments[idx_in_win - 1].text or "") + " " + ctx_val
-            if idx_in_win < len(window_segments) - 1 and not window_segments[idx_in_win + 1].is_dialogue:
+            if (
+                idx_in_win < len(window_segments) - 1
+                and not window_segments[idx_in_win + 1].is_dialogue
+            ):
                 ctx_val = ctx_val + " " + (window_segments[idx_in_win + 1].text or "")
             return cls.find_textual_speaker_tag(ctx_val) is not None
 
@@ -1435,13 +1633,16 @@ class StageBTaggingService:
                 )
                 if has_nearby_single:
                     has_chain_anchor = any(
-                        _is_single_quoted_line(window_segments[j].text) and _has_neighbor_speech_tag(j)
+                        _is_single_quoted_line(window_segments[j].text)
+                        and _has_neighbor_speech_tag(j)
                         for j in range(max(0, w_idx - 4), min(len(window_segments), w_idx + 5))
                     )
                     if has_chain_anchor:
                         return False
                 return True
-            if getattr(seg_m, "delivery_type", "") == "internal_thought" or bool(getattr(seg_m, "is_internal_thought", False)):
+            if getattr(seg_m, "delivery_type", "") == "internal_thought" or bool(
+                getattr(seg_m, "is_internal_thought", False)
+            ):
                 return True
             return False
 
@@ -1450,7 +1651,11 @@ class StageBTaggingService:
         revisable_overlap_ids: set[str] = set()
         if target_segment_ids is not None:
             for s in window_segments:
-                if s.id not in target_segment_ids and s.id in prior_by_id and prior_by_id[s.id].get("is_dialogue"):
+                if (
+                    s.id not in target_segment_ids
+                    and s.id in prior_by_id
+                    and prior_by_id[s.id].get("is_dialogue")
+                ):
                     overlap_dialogue_ids.add(s.id)
                     p_dec = prior_by_id[s.id]
                     p_spk = p_dec.get("speaker")
@@ -1469,7 +1674,11 @@ class StageBTaggingService:
         has_new_target_dialogue = False
         for w_idx, s in enumerate(window_segments):
             is_revisable_overlap = s.id in revisable_overlap_ids
-            if target_segment_ids is not None and s.id not in target_segment_ids and not is_revisable_overlap:
+            if (
+                target_segment_ids is not None
+                and s.id not in target_segment_ids
+                and not is_revisable_overlap
+            ):
                 continue
             if is_sys_segment(s):
                 continue
@@ -1482,50 +1691,64 @@ class StageBTaggingService:
 
         # Optimization: If the window has NO new dialogue segments at all (and no revisable overlap),
         # return deterministic narration/system/thought attributions immediately without burning LLM tokens.
-        if not dialogue_segs or (target_segment_ids is not None and not has_new_target_dialogue and not revisable_overlap_ids):
+        if not dialogue_segs or (
+            target_segment_ids is not None
+            and not has_new_target_dialogue
+            and not revisable_overlap_ids
+        ):
             prior_by_id = {d["segment_id"]: d for d in prior_decisions if "segment_id" in d}
             clean_decisions: list[dict[str, Any]] = []
             for w_idx, s in enumerate(window_segments):
-                if target_segment_ids is not None and s.id not in target_segment_ids and s.id in prior_by_id:
+                if (
+                    target_segment_ids is not None
+                    and s.id not in target_segment_ids
+                    and s.id in prior_by_id
+                ):
                     clean_decisions.append(prior_by_id[s.id])
                     continue
 
                 if is_sys_segment(s):
-                    clean_decisions.append({
-                        "segment_id": s.id,
-                        "delivery_type": "system_prompt",
-                        "is_dialogue": False,
-                        "is_internal_thought": False,
-                        "speaker": "System / Interface",
-                        "raw_speaker_tag": None,
-                        "gender": "neutral",
-                        "paralinguistic_tag": None,
-                        "confidence": 1.0,
-                    })
+                    clean_decisions.append(
+                        {
+                            "segment_id": s.id,
+                            "delivery_type": "system_prompt",
+                            "is_dialogue": False,
+                            "is_internal_thought": False,
+                            "speaker": "System / Interface",
+                            "raw_speaker_tag": None,
+                            "gender": "neutral",
+                            "paralinguistic_tag": None,
+                            "confidence": 1.0,
+                        }
+                    )
                 elif is_thought_segment(w_idx, s):
-                    clean_decisions.append({
-                        "segment_id": s.id,
-                        "delivery_type": "internal_thought",
-                        "is_dialogue": False,
-                        "is_internal_thought": True,
-                        "speaker": "Narrator",
-                        "raw_speaker_tag": None,
-                        "gender": "neutral",
-                        "paralinguistic_tag": None,
-                        "confidence": 1.0,
-                    })
+                    clean_decisions.append(
+                        {
+                            "segment_id": s.id,
+                            "delivery_type": "internal_thought",
+                            "is_dialogue": False,
+                            "is_internal_thought": True,
+                            "speaker": "Narrator",
+                            "raw_speaker_tag": None,
+                            "gender": "neutral",
+                            "paralinguistic_tag": None,
+                            "confidence": 1.0,
+                        }
+                    )
                 else:
-                    clean_decisions.append({
-                        "segment_id": s.id,
-                        "delivery_type": "narration",
-                        "is_dialogue": False,
-                        "is_internal_thought": False,
-                        "speaker": "Narrator",
-                        "raw_speaker_tag": None,
-                        "gender": "neutral",
-                        "paralinguistic_tag": None,
-                        "confidence": 1.0,
-                    })
+                    clean_decisions.append(
+                        {
+                            "segment_id": s.id,
+                            "delivery_type": "narration",
+                            "is_dialogue": False,
+                            "is_internal_thought": False,
+                            "speaker": "Narrator",
+                            "raw_speaker_tag": None,
+                            "gender": "neutral",
+                            "paralinguistic_tag": None,
+                            "confidence": 1.0,
+                        }
+                    )
             if return_merge_spans:
                 return clean_decisions, {}, []
             return clean_decisions, {}
@@ -1589,7 +1812,7 @@ class StageBTaggingService:
         present_characters: list[dict[str, Any]] = []
 
         pov_protagonist = (narrative_pov or {}).get("protagonist")
-        for char in (known_characters or []):
+        for char in known_characters or []:
             c_name = char.get("canonical_name", "")
             if not c_name or cls.is_invalid_character_name(c_name):
                 continue
@@ -1599,24 +1822,30 @@ class StageBTaggingService:
             elif re.search(rf"\b{re.escape(c_name)}\b", window_raw_text, re.IGNORECASE):
                 # Check if this character is only mentioned in reported speech or memories:
                 # e.g., "Lane said that..." or "remembered Lane"
-                total_mentions = len(re.findall(rf"\b{re.escape(c_name)}\b", window_raw_text, re.IGNORECASE))
-                reported_count = len(re.findall(
-                    rf"\b{re.escape(c_name)}\s+(?:said\s+that|told\s+me\s+that|had\s+said\s+that|warned\s+that|wrote\s+that)\b",
-                    window_raw_text,
-                    re.IGNORECASE,
-                ))
-                memory_count = len(re.findall(
-                    rf"\b(?:remembered|recalled|thought\s+of|dreamed\s+of|imagined|reminisced)\s+(?:about\s+)?{re.escape(c_name)}\b",
-                    window_raw_text,
-                    re.IGNORECASE,
-                ))
+                total_mentions = len(
+                    re.findall(rf"\b{re.escape(c_name)}\b", window_raw_text, re.IGNORECASE)
+                )
+                reported_count = len(
+                    re.findall(
+                        rf"\b{re.escape(c_name)}\s+(?:said\s+that|told\s+me\s+that|had\s+said\s+that|warned\s+that|wrote\s+that)\b",
+                        window_raw_text,
+                        re.IGNORECASE,
+                    )
+                )
+                memory_count = len(
+                    re.findall(
+                        rf"\b(?:remembered|recalled|thought\s+of|dreamed\s+of|imagined|reminisced)\s+(?:about\s+)?{re.escape(c_name)}\b",
+                        window_raw_text,
+                        re.IGNORECASE,
+                    )
+                )
                 # If ALL mentions are reported speech or memories, the character is NOT physically present in the scene
                 if total_mentions > 0 and (reported_count + memory_count) >= total_mentions:
                     is_present = False
                 else:
                     is_present = True
             else:
-                for alias in (char.get("aliases") or []):
+                for alias in char.get("aliases") or []:
                     if (
                         alias
                         and len(alias) >= 3
@@ -1644,12 +1873,19 @@ class StageBTaggingService:
         scene_cand_patterns = [
             re.compile(rf"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:{action_verbs})\b"),
             re.compile(rf"(?:{action_verbs})\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b"),
-            re.compile(r"\b(?:Lord|Lady|Miss|Master|Professor|Senior Professor|Sir)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b"),
-            re.compile(r"\b([A-Z][a-z]+),\s+(?:their|his|her)\s+(?:sister|brother|father|mother|master|lord|lady|assistant|servant|maid)\b"),
+            re.compile(
+                r"\b(?:Lord|Lady|Miss|Master|Professor|Senior Professor|Sir)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b"
+            ),
+            re.compile(
+                r"\b([A-Z][a-z]+),\s+(?:their|his|her)\s+(?:sister|brother|father|mother|master|lord|lady|assistant|servant|maid)\b"
+            ),
         ]
 
         for seg in window_segments:
-            if seg.is_dialogue or getattr(seg, "delivery_type", "") in {"dialogue", "system_prompt"}:
+            if seg.is_dialogue or getattr(seg, "delivery_type", "") in {
+                "dialogue",
+                "system_prompt",
+            }:
                 continue
             t = seg.text or ""
             for pat in scene_cand_patterns:
@@ -1659,33 +1895,41 @@ class StageBTaggingService:
                     if cls.is_invalid_character_name(cand) or cand_lower in existing_present_names:
                         continue
                     # Avoid reported speech: e.g. "Lane said that"
-                    if re.search(rf"\b{re.escape(cand)}\s+(?:said\s+that|told\s+me\s+that|had\s+said\s+that)\b", t, re.IGNORECASE):
+                    if re.search(
+                        rf"\b{re.escape(cand)}\s+(?:said\s+that|told\s+me\s+that|had\s+said\s+that)\b",
+                        t,
+                        re.IGNORECASE,
+                    ):
                         continue
                     inferred_gnd = cls.infer_name_gender(cand)
                     discovered_candidates[cand] = inferred_gnd
                     existing_present_names.add(cand_lower)
 
         for cand_name, cand_gnd in discovered_candidates.items():
-            present_characters.append({
-                "canonical_name": cand_name,
-                "aliases": [],
-                "gender": cand_gnd,
-            })
+            present_characters.append(
+                {
+                    "canonical_name": cand_name,
+                    "aliases": [],
+                    "gender": cand_gnd,
+                }
+            )
 
         # Select prominence-ranked + recently-active alias bible so main cast is never evicted on long novels
         alias_bible = cls._select_alias_reference_bible(known_characters or [], max_entries=50)
 
         # Place stable context first to maximize DeepSeek KV prompt prefix caching
-        user_content = json.dumps({
-            "project_context": {
-                "narrative_pov": narrative_pov,
-                "present_characters": present_characters,
-            },
-            "alias_reference_bible": alias_bible,
-            "recent_dialogue_context": recent_dialogue_context,
-            "scene_transcript": scene_transcript,
-            "dialogue_targets": dialogue_targets,
-        })
+        user_content = json.dumps(
+            {
+                "project_context": {
+                    "narrative_pov": narrative_pov,
+                    "present_characters": present_characters,
+                },
+                "alias_reference_bible": alias_bible,
+                "recent_dialogue_context": recent_dialogue_context,
+                "scene_transcript": scene_transcript,
+                "dialogue_targets": dialogue_targets,
+            }
+        )
 
         headers = {
             "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
@@ -1762,7 +2006,9 @@ class StageBTaggingService:
                             logger.warning(
                                 "LLM API returned HTTP %d (%s). Waiting %.1fs for quota window to reset (attempt %d/%d)...",
                                 resp.status_code,
-                                "Rate limit 429" if resp.status_code == 429 else f"Server error {resp.status_code}",
+                                "Rate limit 429"
+                                if resp.status_code == 429
+                                else f"Server error {resp.status_code}",
                                 wait_seconds,
                                 attempt,
                                 max_attempts,
@@ -1811,9 +2057,7 @@ class StageBTaggingService:
                             raw_merge_spans = []
                         elif isinstance(parsed, dict):
                             raw_attributions = (
-                                parsed.get("dialogue_attributions")
-                                or parsed.get("decisions")
-                                or []
+                                parsed.get("dialogue_attributions") or parsed.get("decisions") or []
                             )
                             raw_merge_spans = parsed.get("merge_spans") or []
                             scene_narration_emotion = cls.sanitize_emotion_profile(
@@ -1826,15 +2070,29 @@ class StageBTaggingService:
 
                         if isinstance(raw_merge_spans, list):
                             for ms in raw_merge_spans:
-                                if isinstance(ms, dict) and ms.get("start_segment_id") and ms.get("end_segment_id"):
+                                if (
+                                    isinstance(ms, dict)
+                                    and ms.get("start_segment_id")
+                                    and ms.get("end_segment_id")
+                                ):
                                     raw_start = str(ms["start_segment_id"]).strip()
                                     raw_end = str(ms["end_segment_id"]).strip()
-                                    clean_merge_spans.append({
-                                        "start_segment_id": prompt_to_real_id.get(raw_start, raw_start),
-                                        "end_segment_id": prompt_to_real_id.get(raw_end, raw_end),
-                                        "target_speaker": str(ms.get("target_speaker") or "Narrator").strip(),
-                                        "target_delivery_type": str(ms.get("target_delivery_type") or "narration").strip(),
-                                    })
+                                    clean_merge_spans.append(
+                                        {
+                                            "start_segment_id": prompt_to_real_id.get(
+                                                raw_start, raw_start
+                                            ),
+                                            "end_segment_id": prompt_to_real_id.get(
+                                                raw_end, raw_end
+                                            ),
+                                            "target_speaker": str(
+                                                ms.get("target_speaker") or "Narrator"
+                                            ).strip(),
+                                            "target_delivery_type": str(
+                                                ms.get("target_delivery_type") or "narration"
+                                            ).strip(),
+                                        }
+                                    )
                     except json.JSONDecodeError as json_err:
                         logger.warning(
                             "DeepSeek returned malformed or truncated JSON (finish_reason=%s): %s. Attempting extraction...",
@@ -1870,7 +2128,11 @@ class StageBTaggingService:
 
                     for w_idx, seg_obj in enumerate(window_segments):
                         seg_id = seg_obj.id
-                        if target_segment_ids is not None and seg_id not in target_segment_ids and seg_id in prior_by_id:
+                        if (
+                            target_segment_ids is not None
+                            and seg_id not in target_segment_ids
+                            and seg_id in prior_by_id
+                        ):
                             # Non-dialogue and high-confidence named overlap segments stay frozen;
                             # unresolved/low-confidence overlap dialogue segments are re-evaluated below
                             # via attr_by_id (falling back to prior_by_id if omitted by the LLM).
@@ -1879,46 +2141,52 @@ class StageBTaggingService:
                                 continue
 
                         if is_sys_segment(seg_obj):
-                            clean_decisions.append({
-                                "segment_id": seg_id,
-                                "delivery_type": "system_prompt",
-                                "is_dialogue": False,
-                                "is_internal_thought": False,
-                                "speaker": "System / Interface",
-                                "raw_speaker_tag": None,
-                                "gender": "neutral",
-                                "paralinguistic_tag": None,
-                                "confidence": 1.0,
-                            })
+                            clean_decisions.append(
+                                {
+                                    "segment_id": seg_id,
+                                    "delivery_type": "system_prompt",
+                                    "is_dialogue": False,
+                                    "is_internal_thought": False,
+                                    "speaker": "System / Interface",
+                                    "raw_speaker_tag": None,
+                                    "gender": "neutral",
+                                    "paralinguistic_tag": None,
+                                    "confidence": 1.0,
+                                }
+                            )
                             continue
 
                         if is_thought_segment(w_idx, seg_obj):
-                            clean_decisions.append({
-                                "segment_id": seg_id,
-                                "delivery_type": "internal_thought",
-                                "is_dialogue": False,
-                                "is_internal_thought": True,
-                                "speaker": "Narrator",
-                                "raw_speaker_tag": None,
-                                "gender": "neutral",
-                                "paralinguistic_tag": None,
-                                "confidence": 1.0,
-                            })
+                            clean_decisions.append(
+                                {
+                                    "segment_id": seg_id,
+                                    "delivery_type": "internal_thought",
+                                    "is_dialogue": False,
+                                    "is_internal_thought": True,
+                                    "speaker": "Narrator",
+                                    "raw_speaker_tag": None,
+                                    "gender": "neutral",
+                                    "paralinguistic_tag": None,
+                                    "confidence": 1.0,
+                                }
+                            )
                             continue
 
                         if seg_id not in dialogue_set and seg_id not in attr_by_id:
                             # Narration segment
-                            clean_decisions.append({
-                                "segment_id": seg_id,
-                                "delivery_type": "narration",
-                                "is_dialogue": False,
-                                "is_internal_thought": False,
-                                "speaker": "Narrator",
-                                "raw_speaker_tag": None,
-                                "gender": "neutral",
-                                "paralinguistic_tag": None,
-                                "confidence": 1.0,
-                            })
+                            clean_decisions.append(
+                                {
+                                    "segment_id": seg_id,
+                                    "delivery_type": "narration",
+                                    "is_dialogue": False,
+                                    "is_internal_thought": False,
+                                    "speaker": "Narrator",
+                                    "raw_speaker_tag": None,
+                                    "gender": "neutral",
+                                    "paralinguistic_tag": None,
+                                    "confidence": 1.0,
+                                }
+                            )
                             continue
 
                         # Dialogue target segment
@@ -1928,30 +2196,53 @@ class StageBTaggingService:
                             # Inspect neighboring narration beats (prev + seg + next), since Stage A splits quotes from speech tags!
                             fallback_ctx = seg_obj.text or ""
                             if w_idx > 0 and not window_segments[w_idx - 1].is_dialogue:
-                                fallback_ctx = (window_segments[w_idx - 1].text or "") + " " + fallback_ctx
-                            if w_idx + 1 < len(window_segments) and not window_segments[w_idx + 1].is_dialogue:
-                                fallback_ctx = fallback_ctx + " " + (window_segments[w_idx + 1].text or "")
+                                fallback_ctx = (
+                                    (window_segments[w_idx - 1].text or "") + " " + fallback_ctx
+                                )
+                            if (
+                                w_idx + 1 < len(window_segments)
+                                and not window_segments[w_idx + 1].is_dialogue
+                            ):
+                                fallback_ctx = (
+                                    fallback_ctx + " " + (window_segments[w_idx + 1].text or "")
+                                )
 
                             candidate = cls.find_textual_speaker_tag(fallback_ctx)
-                            canon, can_gnd, raw_tag = cls.resolve_canonical_speaker(candidate, known_characters)
+                            canon, can_gnd, raw_tag = cls.resolve_canonical_speaker(
+                                candidate, known_characters
+                            )
                             if canon in {"General Male", "General Female"}:
-                                if re.search(r"\b(?:she|her|hers|woman|girl|lady|mother|sister)\b", fallback_ctx, re.IGNORECASE):
+                                if re.search(
+                                    r"\b(?:she|her|hers|woman|girl|lady|mother|sister)\b",
+                                    fallback_ctx,
+                                    re.IGNORECASE,
+                                ):
                                     canon, can_gnd = "General Female", "female"
-                                elif re.search(r"\b(?:he|him|his|man|boy|gentleman|father|brother)\b", fallback_ctx, re.IGNORECASE):
+                                elif re.search(
+                                    r"\b(?:he|him|his|man|boy|gentleman|father|brother)\b",
+                                    fallback_ctx,
+                                    re.IGNORECASE,
+                                ):
                                     canon, can_gnd = "General Male", "male"
                             if raw_tag and cls.is_invalid_character_name(raw_tag):
                                 raw_tag = None
-                            clean_decisions.append({
-                                "segment_id": seg_id,
-                                "delivery_type": "dialogue",
-                                "is_dialogue": True,
-                                "is_internal_thought": False,
-                                "speaker": canon,
-                                "raw_speaker_tag": raw_tag,
-                                "gender": can_gnd,
-                                "paralinguistic_tag": cls.filter_paralinguistic_tag(None, project_settings),
-                                "confidence": 0.75 if canon not in {"General Male", "General Female"} else 0.5,
-                            })
+                            clean_decisions.append(
+                                {
+                                    "segment_id": seg_id,
+                                    "delivery_type": "dialogue",
+                                    "is_dialogue": True,
+                                    "is_internal_thought": False,
+                                    "speaker": canon,
+                                    "raw_speaker_tag": raw_tag,
+                                    "gender": can_gnd,
+                                    "paralinguistic_tag": cls.filter_paralinguistic_tag(
+                                        None, project_settings
+                                    ),
+                                    "confidence": 0.75
+                                    if canon not in {"General Male", "General Female"}
+                                    else 0.5,
+                                }
+                            )
                             continue
 
                         is_thought = (
@@ -1967,7 +2258,9 @@ class StageBTaggingService:
                         gender_val = d.get("gender")
                         if isinstance(gender_val, list) and gender_val:
                             gender_val = str(gender_val[0])
-                        gender = (str(gender_val) if gender_val is not None else "male").strip().lower()
+                        gender = (
+                            (str(gender_val) if gender_val is not None else "male").strip().lower()
+                        )
                         if gender not in {"male", "female", "neutral"}:
                             gender = "neutral" if is_thought else "male"
 
@@ -1978,31 +2271,35 @@ class StageBTaggingService:
                             conf = 0.9
 
                         if is_thought:
-                            clean_decisions.append({
-                                "segment_id": seg_id,
-                                "delivery_type": "internal_thought",
-                                "is_dialogue": False,
-                                "is_internal_thought": True,
-                                "speaker": "Narrator",
-                                "raw_speaker_tag": None,
-                                "gender": "neutral",
-                                "paralinguistic_tag": None,
-                                "confidence": conf,
-                            })
+                            clean_decisions.append(
+                                {
+                                    "segment_id": seg_id,
+                                    "delivery_type": "internal_thought",
+                                    "is_dialogue": False,
+                                    "is_internal_thought": True,
+                                    "speaker": "Narrator",
+                                    "raw_speaker_tag": None,
+                                    "gender": "neutral",
+                                    "paralinguistic_tag": None,
+                                    "confidence": conf,
+                                }
+                            )
                             continue
 
                         if speaker and speaker.lower() == "narrator":
-                            clean_decisions.append({
-                                "segment_id": seg_id,
-                                "delivery_type": "narration",
-                                "is_dialogue": False,
-                                "is_internal_thought": False,
-                                "speaker": "Narrator",
-                                "raw_speaker_tag": None,
-                                "gender": "neutral",
-                                "paralinguistic_tag": None,
-                                "confidence": conf,
-                            })
+                            clean_decisions.append(
+                                {
+                                    "segment_id": seg_id,
+                                    "delivery_type": "narration",
+                                    "is_dialogue": False,
+                                    "is_internal_thought": False,
+                                    "speaker": "Narrator",
+                                    "raw_speaker_tag": None,
+                                    "gender": "neutral",
+                                    "paralinguistic_tag": None,
+                                    "confidence": conf,
+                                }
+                            )
                             continue
 
                         raw_tag = d.get("raw_speaker_tag")
@@ -2014,10 +2311,16 @@ class StageBTaggingService:
                         if raw_tag and cls.is_invalid_character_name(raw_tag):
                             raw_tag = None
 
-                        if not speaker or speaker.lower() in {"unknown", "unspecified", "anonymous"}:
+                        if not speaker or speaker.lower() in {
+                            "unknown",
+                            "unspecified",
+                            "anonymous",
+                        }:
                             speaker = "General Female" if gender == "female" else "General Male"
                         else:
-                            canonical, can_gnd, canonical_raw = cls.resolve_canonical_speaker(speaker, known_characters)
+                            canonical, can_gnd, canonical_raw = cls.resolve_canonical_speaker(
+                                speaker, known_characters
+                            )
                             speaker = canonical
                             if canonical_raw and not raw_tag:
                                 raw_tag = canonical_raw
@@ -2032,8 +2335,12 @@ class StageBTaggingService:
                             elif gender not in {"male", "female", "neutral"}:
                                 gender = can_gnd or "male"
 
-                        tag = cls.filter_paralinguistic_tag(d.get("paralinguistic_tag"), project_settings)
-                        emo_prof = cls.sanitize_emotion_profile(d.get("emotion_profile"), delivery_type="dialogue")
+                        tag = cls.filter_paralinguistic_tag(
+                            d.get("paralinguistic_tag"), project_settings
+                        )
+                        emo_prof = cls.sanitize_emotion_profile(
+                            d.get("emotion_profile"), delivery_type="dialogue"
+                        )
                         prosody_hints = sanitize_structured_prosody_hints(
                             seg_obj.text or "",
                             raw_spell_tokens=d.get("spell_tokens"),
@@ -2054,25 +2361,29 @@ class StageBTaggingService:
                                     prior_dec.get("speaker"),
                                     speaker,
                                 )
-                        clean_decisions.append({
-                            "segment_id": seg_id,
-                            "delivery_type": "dialogue",
-                            "is_dialogue": True,
-                            "is_internal_thought": False,
-                            "speaker": speaker,
-                            "raw_speaker_tag": raw_tag,
-                            "gender": gender,
-                            "paralinguistic_tag": tag,
-                            "emotion_profile": emo_prof,
-                            "confidence": conf,
-                        })
+                        clean_decisions.append(
+                            {
+                                "segment_id": seg_id,
+                                "delivery_type": "dialogue",
+                                "is_dialogue": True,
+                                "is_internal_thought": False,
+                                "speaker": speaker,
+                                "raw_speaker_tag": raw_tag,
+                                "gender": gender,
+                                "paralinguistic_tag": tag,
+                                "emotion_profile": emo_prof,
+                                "confidence": conf,
+                            }
+                        )
 
                     clean_decisions = cls.enforce_dialogue_chain_turn_taking(
                         window_segments, clean_decisions, known_characters, prior_decisions
                     )
 
                     # Ensure excluded system prompts and thoughts in this window have explicit decisions recorded
-                    existing_decision_ids = {d["segment_id"] for d in clean_decisions if "segment_id" in d}
+                    existing_decision_ids = {
+                        d["segment_id"] for d in clean_decisions if "segment_id" in d
+                    }
                     for w_idx, s in enumerate(window_segments):
                         if s.id in existing_decision_ids:
                             continue
@@ -2080,46 +2391,56 @@ class StageBTaggingService:
                             continue
 
                         if is_sys_segment(s):
-                            clean_decisions.append({
-                                "segment_id": s.id,
-                                "delivery_type": "system_prompt",
-                                "is_dialogue": False,
-                                "is_internal_thought": False,
-                                "speaker": "System / Interface",
-                                "raw_speaker_tag": None,
-                                "gender": "neutral",
-                                "paralinguistic_tag": None,
-                                "emotion_profile": cls.sanitize_emotion_profile({}, delivery_type="system_prompt"),
-                                "confidence": 1.0,
-                            })
+                            clean_decisions.append(
+                                {
+                                    "segment_id": s.id,
+                                    "delivery_type": "system_prompt",
+                                    "is_dialogue": False,
+                                    "is_internal_thought": False,
+                                    "speaker": "System / Interface",
+                                    "raw_speaker_tag": None,
+                                    "gender": "neutral",
+                                    "paralinguistic_tag": None,
+                                    "emotion_profile": cls.sanitize_emotion_profile(
+                                        {}, delivery_type="system_prompt"
+                                    ),
+                                    "confidence": 1.0,
+                                }
+                            )
                             existing_decision_ids.add(s.id)
                         elif is_thought_segment(w_idx, s):
-                            clean_decisions.append({
-                                "segment_id": s.id,
-                                "delivery_type": "internal_thought",
-                                "is_dialogue": False,
-                                "is_internal_thought": True,
-                                "speaker": "Narrator",
-                                "raw_speaker_tag": None,
-                                "gender": "neutral",
-                                "paralinguistic_tag": None,
-                                "emotion_profile": dict(scene_narration_emotion) if scene_narration_emotion else None,
-                                "confidence": 1.0,
-                            })
+                            clean_decisions.append(
+                                {
+                                    "segment_id": s.id,
+                                    "delivery_type": "internal_thought",
+                                    "is_dialogue": False,
+                                    "is_internal_thought": True,
+                                    "speaker": "Narrator",
+                                    "raw_speaker_tag": None,
+                                    "gender": "neutral",
+                                    "paralinguistic_tag": None,
+                                    "emotion_profile": dict(scene_narration_emotion)
+                                    if scene_narration_emotion
+                                    else None,
+                                    "confidence": 1.0,
+                                }
+                            )
                             existing_decision_ids.add(s.id)
                         elif scene_narration_emotion is not None and not s.is_dialogue:
-                            clean_decisions.append({
-                                "segment_id": s.id,
-                                "delivery_type": s.delivery_type or "narration",
-                                "is_dialogue": False,
-                                "is_internal_thought": bool(s.is_internal_thought),
-                                "speaker": "Narrator",
-                                "raw_speaker_tag": None,
-                                "gender": "neutral",
-                                "paralinguistic_tag": None,
-                                "emotion_profile": dict(scene_narration_emotion),
-                                "confidence": 1.0,
-                            })
+                            clean_decisions.append(
+                                {
+                                    "segment_id": s.id,
+                                    "delivery_type": s.delivery_type or "narration",
+                                    "is_dialogue": False,
+                                    "is_internal_thought": bool(s.is_internal_thought),
+                                    "speaker": "Narrator",
+                                    "raw_speaker_tag": None,
+                                    "gender": "neutral",
+                                    "paralinguistic_tag": None,
+                                    "emotion_profile": dict(scene_narration_emotion),
+                                    "confidence": 1.0,
+                                }
+                            )
                             existing_decision_ids.add(s.id)
 
                     usage = data.get("usage", {})
@@ -2151,7 +2472,9 @@ class StageBTaggingService:
                     error_type="network_error",
                 ) from exc
 
-        raise DeepSeekAPIError("Unexpected DeepSeek API failure after retries", error_type="unknown_error")
+        raise DeepSeekAPIError(
+            "Unexpected DeepSeek API failure after retries", error_type="unknown_error"
+        )
 
     @classmethod
     async def apply_merge_spans(
@@ -2236,8 +2559,12 @@ class StageBTaggingService:
                 has_non_sys = any(
                     getattr(s, "delivery_type", "") != "system_prompt"
                     and not bool(SYSTEM_PROMPT_RE.search((s.text or "").strip()))
-                    and not ManuscriptParserService.is_short_bracket_system_prompt((s.text or "").strip())
-                    and not ManuscriptParserService.is_angle_bracket_system_prompt((s.text or "").strip())
+                    and not ManuscriptParserService.is_short_bracket_system_prompt(
+                        (s.text or "").strip()
+                    )
+                    and not ManuscriptParserService.is_angle_bracket_system_prompt(
+                        (s.text or "").strip()
+                    )
                     and not bool(GAME_STAT_LINE_RE.search((s.text or "").strip()))
                     for s in span_segs
                 )
@@ -2274,12 +2601,14 @@ class StageBTaggingService:
                 continue
 
             # Deterministic concatenation
-            is_sys = (
-                target_delivery == "system_prompt"
-                or target_speaker.lower() in {"system / interface", "system"}
-            )
+            is_sys = target_delivery == "system_prompt" or target_speaker.lower() in {
+                "system / interface",
+                "system",
+            }
             joiner = "\n" if is_sys else " "
-            merged_text = joiner.join(s.text.strip() for s in span_segs if s.text and s.text.strip())
+            merged_text = joiner.join(
+                s.text.strip() for s in span_segs if s.text and s.text.strip()
+            )
 
             anchor = span_segs[0]
             to_delete = span_segs[1:]
@@ -2287,9 +2616,13 @@ class StageBTaggingService:
             anchor.text = merged_text
             anchor.delivery_type = target_delivery
             anchor.speaker = target_speaker
-            anchor.is_dialogue = (target_delivery == "dialogue")
-            anchor.is_internal_thought = (target_delivery == "internal_thought")
-            anchor.speaker_gender = "neutral" if is_sys or target_delivery == "internal_thought" else (anchor.speaker_gender or "male")
+            anchor.is_dialogue = target_delivery == "dialogue"
+            anchor.is_internal_thought = target_delivery == "internal_thought"
+            anchor.speaker_gender = (
+                "neutral"
+                if is_sys or target_delivery == "internal_thought"
+                else (anchor.speaker_gender or "male")
+            )
             anchor.audio_url = None
             anchor.duration_seconds = None
             anchor.word_count = len(merged_text.split())
@@ -2354,13 +2687,18 @@ class StageBTaggingService:
             clean_aliases = [
                 a.strip()
                 for a in (entry.get("aliases") or [])
-                if a and isinstance(a, str) and a.strip().lower() != key and not is_invalid_character_name(a)
+                if a
+                and isinstance(a, str)
+                and a.strip().lower() != key
+                and not is_invalid_character_name(a)
             ][:15]
-            selected.append({
-                "canonical_name": name,
-                "aliases": clean_aliases,
-                "gender": entry.get("gender") or "male",
-            })
+            selected.append(
+                {
+                    "canonical_name": name,
+                    "aliases": clean_aliases,
+                    "gender": entry.get("gender") or "male",
+                }
+            )
 
         for c in ranked[:top_limit]:
             _add(c)
@@ -2399,9 +2737,7 @@ class StageBTaggingService:
             pricing_name = "Gemini Flash-Lite ($0.075/1M input, $0.30/1M output)"
         else:
             cost_usd = (
-                (cache_miss_tokens * 0.27)
-                + (cache_hit_tokens * 0.07)
-                + (completion_tokens * 1.10)
+                (cache_miss_tokens * 0.27) + (cache_hit_tokens * 0.07) + (completion_tokens * 1.10)
             ) / 1_000_000
             pricing_name = "DeepSeek-V3 ($0.27/1M input miss, $0.07/1M input hit, $1.10/1M output)"
 
@@ -2484,7 +2820,10 @@ class StageBTaggingService:
     @classmethod
     async def _fetch_deepseek_balance(cls) -> tuple[str | None, str]:
         """Fetch live account balance from DeepSeek API if key is available and targeting DeepSeek."""
-        if not settings.DEEPSEEK_API_KEY or "deepseek.com" not in (settings.DEEPSEEK_BASE_URL or "").lower():
+        if (
+            not settings.DEEPSEEK_API_KEY
+            or "deepseek.com" not in (settings.DEEPSEEK_BASE_URL or "").lower()
+        ):
             return None, "USD"
         try:
             base_url = settings.DEEPSEEK_BASE_URL.strip().rstrip("/")
@@ -2499,7 +2838,9 @@ class StageBTaggingService:
                     data = resp.json()
                     infos = data.get("balance_infos", [])
                     if infos:
-                        return str(infos[0].get("total_balance", "0.00")), infos[0].get("currency", "USD")
+                        return str(infos[0].get("total_balance", "0.00")), infos[0].get(
+                            "currency", "USD"
+                        )
         except Exception as exc:
             logger.warning("Could not fetch DeepSeek account balance: %s", exc)
         return None, "USD"
@@ -2632,7 +2973,9 @@ class StageBTaggingService:
             job.completed_at = datetime.now(UTC)
             if not job.llm_report:
                 job.llm_report = cls._compile_llm_report(
-                    model=settings.DEEPSEEK_MODEL if settings.DEEPSEEK_API_KEY else "offline_heuristic",
+                    model=settings.DEEPSEEK_MODEL
+                    if settings.DEEPSEEK_API_KEY
+                    else "offline_heuristic",
                     start_time=time.monotonic(),
                     total_api_calls=0,
                     prompt_tokens=0,
@@ -2719,9 +3062,8 @@ class StageBTaggingService:
             await db.commit()
 
         # Count total segments in targeted chapters with efficient count(*)
-        seg_count_stmt = (
-            select(func.count(ScriptSegmentModel.id))
-            .where(ScriptSegmentModel.chapter_id.in_(target_chapter_ids))
+        seg_count_stmt = select(func.count(ScriptSegmentModel.id)).where(
+            ScriptSegmentModel.chapter_id.in_(target_chapter_ids)
         )
         total_segments = (await db.execute(seg_count_stmt)).scalar() or 0
 
@@ -2752,7 +3094,9 @@ class StageBTaggingService:
                 "end_chapter": e_num,
                 "chapter_count": len(target_chapters),
             }
-            step_desc = f"Enqueued tagging for {len(target_chapters)} chapters (Ch {s_num}–{e_num})..."
+            step_desc = (
+                f"Enqueued tagging for {len(target_chapters)} chapters (Ch {s_num}–{e_num})..."
+            )
 
         job = TaggingJobModel(
             project_id=project_id,
@@ -2865,7 +3209,9 @@ class StageBTaggingService:
                         "line_count": int(c.dialogue_count or 0),
                     }
                     for c in chars
-                    if not c.is_system and c.name.lower() != "narrator" and not cls.is_invalid_character_name(c.name)
+                    if not c.is_system
+                    and c.name.lower() != "narrator"
+                    and not cls.is_invalid_character_name(c.name)
                 ]
 
             failed_chapters: list[dict[str, Any]] = []
@@ -2900,7 +3246,10 @@ class StageBTaggingService:
                 )
 
                 if is_chapter_already_tagged:
-                    logger.info("Chapter '%s' is already tagged; loading context and skipping LLM calls", chapter.title)
+                    logger.info(
+                        "Chapter '%s' is already tagged; loading context and skipping LLM calls",
+                        chapter.title,
+                    )
                     async with state_lock:
                         for seg in segments:
                             processed_segment_ids.add(seg.id)
@@ -2915,7 +3264,9 @@ class StageBTaggingService:
                                 if job.total_segments > 0:
                                     pct = (len(processed_segment_ids) / job.total_segments) * 100
                                     job.progress_percent = min(99.0, round(pct, 1))
-                                job.current_chapter_title = f"Chapter {chapter.chapter_number}: {chapter.title}"
+                                job.current_chapter_title = (
+                                    f"Chapter {chapter.chapter_number}: {chapter.title}"
+                                )
                                 job.current_step = f"Reused existing tags for Chapter {chap_idx + 1} of {total_chapters}..."
                                 await db.commit()
                     return
@@ -2924,15 +3275,21 @@ class StageBTaggingService:
                 async with factory() as db:
                     job = await db.get(TaggingJobModel, job_id)
                     if job:
-                        job.current_chapter_title = f"Chapter {chapter.chapter_number}: {chapter.title}"
-                        job.current_step = f"Processing Chapter {chap_idx + 1} of {total_chapters}..."
+                        job.current_chapter_title = (
+                            f"Chapter {chapter.chapter_number}: {chapter.title}"
+                        )
+                        job.current_step = (
+                            f"Processing Chapter {chap_idx + 1} of {total_chapters}..."
+                        )
                         await db.commit()
 
                 cfg = project.settings or {}
                 default_window_size = (
                     window_size if window_size is not None else int(settings.TAGGING_WINDOW_SIZE)
                 )
-                active_window_size = max(10, int(cfg.get("tagging_window_size", default_window_size)))
+                active_window_size = max(
+                    10, int(cfg.get("tagging_window_size", default_window_size))
+                )
                 active_max_dialogues = int(cfg.get("tagging_max_dialogue_targets", 30))
                 active_overlap = int(cfg.get("tagging_window_overlap", overlap or 8))
 
@@ -2954,7 +3311,11 @@ class StageBTaggingService:
                     window = win_info["segments"]
                     start_idx = win_info["start_idx"]
                     is_new_scene = win_info["is_new_scene"]
-                    target_ids = {s.id for s in window if s.id not in processed_segment_ids} if start_idx > 0 else None
+                    target_ids = (
+                        {s.id for s in window if s.id not in processed_segment_ids}
+                        if start_idx > 0
+                        else None
+                    )
 
                     # If starting a new scene, wipe prior conversational context to prevent character bleed
                     prior_context = [] if is_new_scene else chap_decisions
@@ -2991,12 +3352,16 @@ class StageBTaggingService:
                     deleted_ids: set[str] = set()
                     if merge_spans:
                         async with factory() as db:
-                            _, deleted_ids = await cls.apply_merge_spans(merge_spans, chapter.id, db)
+                            _, deleted_ids = await cls.apply_merge_spans(
+                                merge_spans, chapter.id, db
+                            )
 
                     # Cooperative pacing between window requests (gentle 0.35s for prepaid Tier 1)
                     await asyncio.sleep(0.35)
 
-                    decision_map = {d["segment_id"]: d for d in window_decisions if "segment_id" in d}
+                    decision_map = {
+                        d["segment_id"]: d for d in window_decisions if "segment_id" in d
+                    }
 
                     # Persist segment decisions to DB in a single batch statement (eliminates WAN latency)
                     update_payloads = []
@@ -3009,18 +3374,34 @@ class StageBTaggingService:
                             dec = decision_map[seg.id]
                             is_diag = bool(dec.get("is_dialogue", False))
                             is_thought = bool(dec.get("is_internal_thought", False))
-                            deliv_type = dec.get("delivery_type") or ("dialogue" if is_diag else ("internal_thought" if is_thought else "narration"))
-                            update_payloads.append({
-                                "id": seg.id,
-                                "delivery_type": str(deliv_type)[:30] if deliv_type else "narration",
-                                "is_dialogue": is_diag,
-                                "is_internal_thought": is_thought,
-                                "speaker": str(dec["speaker"])[:255] if dec.get("speaker") else None,
-                                "speaker_gender": str(dec["gender"])[:50] if dec.get("gender") else None,
-                                "emotion": str(dec["paralinguistic_tag"])[:100] if dec.get("paralinguistic_tag") else None,
-                                "emotion_profile": dec.get("emotion_profile"),
-                                "raw_speaker_tag": str(dec.get("raw_speaker_tag"))[:100] if dec.get("raw_speaker_tag") else None,
-                            })
+                            deliv_type = dec.get("delivery_type") or (
+                                "dialogue"
+                                if is_diag
+                                else ("internal_thought" if is_thought else "narration")
+                            )
+                            update_payloads.append(
+                                {
+                                    "id": seg.id,
+                                    "delivery_type": str(deliv_type)[:30]
+                                    if deliv_type
+                                    else "narration",
+                                    "is_dialogue": is_diag,
+                                    "is_internal_thought": is_thought,
+                                    "speaker": str(dec["speaker"])[:255]
+                                    if dec.get("speaker")
+                                    else None,
+                                    "speaker_gender": str(dec["gender"])[:50]
+                                    if dec.get("gender")
+                                    else None,
+                                    "emotion": str(dec["paralinguistic_tag"])[:100]
+                                    if dec.get("paralinguistic_tag")
+                                    else None,
+                                    "emotion_profile": dec.get("emotion_profile"),
+                                    "raw_speaker_tag": str(dec.get("raw_speaker_tag"))[:100]
+                                    if dec.get("raw_speaker_tag")
+                                    else None,
+                                }
+                            )
 
                     if update_payloads:
                         async with factory() as db:
@@ -3036,8 +3417,14 @@ class StageBTaggingService:
                             hit_tok = usage.get("prompt_cache_hit_tokens")
                             if hit_tok is None:
                                 prompt_details = usage.get("prompt_tokens_details") or {}
-                                hit_tok = prompt_details.get("cached_tokens", 0) if isinstance(prompt_details, dict) else 0
-                            miss_tok = usage.get("prompt_cache_miss_tokens", max(0, p_tok - hit_tok))
+                                hit_tok = (
+                                    prompt_details.get("cached_tokens", 0)
+                                    if isinstance(prompt_details, dict)
+                                    else 0
+                                )
+                            miss_tok = usage.get(
+                                "prompt_cache_miss_tokens", max(0, p_tok - hit_tok)
+                            )
 
                             total_prompt_tokens += p_tok
                             total_completion_tokens += c_tok
@@ -3048,10 +3435,22 @@ class StageBTaggingService:
                         # Dynamically update in-memory known_characters
                         for dec in window_decisions:
                             spk = dec.get("speaker")
-                            if spk and spk not in {"Narrator", "System / Interface", "General Male", "General Female"}:
+                            if spk and spk not in {
+                                "Narrator",
+                                "System / Interface",
+                                "General Male",
+                                "General Female",
+                            }:
                                 if cls.is_invalid_character_name(spk):
                                     continue
-                                existing_entry = next((k for k in known_characters if k["canonical_name"].lower() == spk.lower()), None)
+                                existing_entry = next(
+                                    (
+                                        k
+                                        for k in known_characters
+                                        if k["canonical_name"].lower() == spk.lower()
+                                    ),
+                                    None,
+                                )
                                 raw_tag = dec.get("raw_speaker_tag")
                                 valid_raw_tag = (
                                     raw_tag.strip()
@@ -3064,20 +3463,29 @@ class StageBTaggingService:
                                 dec_gender = dec.get("gender") or "male"
                                 if not existing_entry:
                                     aliases = [valid_raw_tag] if valid_raw_tag else []
-                                    known_characters.append({
-                                        "canonical_name": spk,
-                                        "aliases": aliases,
-                                        "gender": dec_gender,
-                                        "line_count": 1,
-                                    })
+                                    known_characters.append(
+                                        {
+                                            "canonical_name": spk,
+                                            "aliases": aliases,
+                                            "gender": dec_gender,
+                                            "line_count": 1,
+                                        }
+                                    )
                                 else:
                                     prev_lines = int(existing_entry.get("line_count", 0) or 0)
                                     existing_entry["line_count"] = prev_lines + 1
                                     # Only allow early correction from default 'male' to 'female' on first few lines;
                                     # never let a single noisy window flip an established male character to female.
-                                    if dec_gender == "female" and existing_entry.get("gender") != "female" and prev_lines <= 2:
+                                    if (
+                                        dec_gender == "female"
+                                        and existing_entry.get("gender") != "female"
+                                        and prev_lines <= 2
+                                    ):
                                         existing_entry["gender"] = "female"
-                                    if valid_raw_tag and valid_raw_tag not in existing_entry["aliases"]:
+                                    if (
+                                        valid_raw_tag
+                                        and valid_raw_tag not in existing_entry["aliases"]
+                                    ):
                                         existing_entry["aliases"].append(valid_raw_tag)
 
                         for dec in window_decisions:
@@ -3094,7 +3502,9 @@ class StageBTaggingService:
                         narr_count = max(0, len(segment_is_dialogue) - diag_count)
 
                         live_report = cls._compile_llm_report(
-                            model=settings.DEEPSEEK_MODEL if total_api_calls > 0 else "offline_heuristic",
+                            model=settings.DEEPSEEK_MODEL
+                            if total_api_calls > 0
+                            else "offline_heuristic",
                             start_time=start_time,
                             total_api_calls=total_api_calls,
                             prompt_tokens=total_prompt_tokens,
@@ -3159,13 +3569,23 @@ class StageBTaggingService:
                             or s.delivery_type != vd["delivery_type"]
                             or s.raw_speaker_tag != vd.get("raw_speaker_tag")
                         ):
-                            val_updates.append({
-                                "id": s.id,
-                                "delivery_type": str(vd["delivery_type"])[:30] if vd.get("delivery_type") else "narration",
-                                "speaker": str(vd["speaker"])[:255] if vd.get("speaker") else None,
-                                "speaker_gender": str(vd["gender"])[:50] if vd.get("gender") else None,
-                                "raw_speaker_tag": str(vd.get("raw_speaker_tag"))[:100] if vd.get("raw_speaker_tag") else None,
-                            })
+                            val_updates.append(
+                                {
+                                    "id": s.id,
+                                    "delivery_type": str(vd["delivery_type"])[:30]
+                                    if vd.get("delivery_type")
+                                    else "narration",
+                                    "speaker": str(vd["speaker"])[:255]
+                                    if vd.get("speaker")
+                                    else None,
+                                    "speaker_gender": str(vd["gender"])[:50]
+                                    if vd.get("gender")
+                                    else None,
+                                    "raw_speaker_tag": str(vd.get("raw_speaker_tag"))[:100]
+                                    if vd.get("raw_speaker_tag")
+                                    else None,
+                                }
+                            )
 
                     if val_updates:
                         await db.execute(update(ScriptSegmentModel), val_updates)
@@ -3211,12 +3631,14 @@ class StageBTaggingService:
                                     chapter.title,
                                     chap_err,
                                 )
-                                failed_chapters.append({
-                                    "chapter_id": chapter.id,
-                                    "chapter_number": chapter.chapter_number,
-                                    "title": chapter.title,
-                                    "error": str(chap_err),
-                                })
+                                failed_chapters.append(
+                                    {
+                                        "chapter_id": chapter.id,
+                                        "chapter_number": chapter.chapter_number,
+                                        "title": chapter.title,
+                                        "error": str(chap_err),
+                                    }
+                                )
                                 async with state_lock:
                                     processed_chapters_count += 1
                                     try:
@@ -3233,7 +3655,11 @@ class StageBTaggingService:
                                                 )
                                                 await db.commit()
                                     except Exception as fail_save_err:
-                                        logger.error("Error saving failure status for Ch %s: %s", chapter.chapter_number, fail_save_err)
+                                        logger.error(
+                                            "Error saving failure status for Ch %s: %s",
+                                            chapter.chapter_number,
+                                            fail_save_err,
+                                        )
 
             tasks = [_worker(chap_idx, chapter) for chap_idx, chapter in enumerate(chapters)]
             await asyncio.gather(*tasks)
@@ -3284,7 +3710,9 @@ class StageBTaggingService:
                             total_cache_hit_tokens += int(cf_usage.get("cached_tokens") or 0)
                         await db.commit()
                 except Exception as cf_err:
-                    logger.warning("Optional continuity fact extraction hook failed (non-fatal): %s", cf_err)
+                    logger.warning(
+                        "Optional continuity fact extraction hook failed (non-fatal): %s", cf_err
+                    )
 
                 balance_remaining, balance_currency = await cls._fetch_deepseek_balance()
 
@@ -3325,13 +3753,11 @@ class StageBTaggingService:
                     job.llm_report = final_report
                     if failed_chapters:
                         job.error_type = "partial_warning"
-                        failed_str = ", ".join(f"Ch. {fc['chapter_number']}" for fc in failed_chapters)
-                        job.error_message = (
-                            f"{len(failed_chapters)} chapter(s) were skipped due to errors and remain untagged: {failed_str}."
+                        failed_str = ", ".join(
+                            f"Ch. {fc['chapter_number']}" for fc in failed_chapters
                         )
-                        job.current_step = (
-                            f"Completed with warnings. Untagged: {failed_str}. Synced {len(synced_chars)} characters."
-                        )
+                        job.error_message = f"{len(failed_chapters)} chapter(s) were skipped due to errors and remain untagged: {failed_str}."
+                        job.current_step = f"Completed with warnings. Untagged: {failed_str}. Synced {len(synced_chars)} characters."
                     else:
                         job.current_step = f"Completed. Synced {len(synced_chars)} characters."
                     from app.services.project import ProjectService
@@ -3374,7 +3800,9 @@ class StageBTaggingService:
                     job = await db.get(TaggingJobModel, job_id)
                     if job:
                         job.status = "cancelled"
-                        job.current_step = f"Cancelled by user. Processed {len(processed_segment_ids)} segments."
+                        job.current_step = (
+                            f"Cancelled by user. Processed {len(processed_segment_ids)} segments."
+                        )
                         job.eta_seconds = 0
                         job.completed_at = datetime.now(UTC)
                         job.llm_report = cancelled_report

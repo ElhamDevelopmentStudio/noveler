@@ -125,7 +125,13 @@ def test_chunked_attachment_upload_flow(client: TestClient):
         chunk_resp = client.post(
             f"{settings.API_V1_STR}/attachments/uploads/{upload_id}/chunks/{chunk_index}",
             headers=headers,
-            files={"file": (f"large_novel.txt.part{chunk_index}", io.BytesIO(chunk), "application/octet-stream")},
+            files={
+                "file": (
+                    f"large_novel.txt.part{chunk_index}",
+                    io.BytesIO(chunk),
+                    "application/octet-stream",
+                )
+            },
         )
         assert chunk_resp.status_code == 200
         assert chunk_resp.json()["data"]["received_bytes"] == len(chunk)

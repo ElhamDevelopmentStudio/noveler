@@ -1,13 +1,13 @@
-from typing import Any
 import typer
 from rich.prompt import Prompt
+
 from novelova_cli.client import NovelovaClient, NovelovaCliError
 from novelova_cli.output import (
+    output_result,
     print_error,
+    print_panel,
     print_success,
     print_table,
-    print_panel,
-    output_result,
 )
 
 app = typer.Typer(help="Multi-account Kaggle GPU pool and notebook quota orchestration")
@@ -28,15 +28,17 @@ def list_accounts(
         columns = ["ID", "Username", "Status", "Priority", "Dataset Status", "Hours Used", "Active"]
         rows = []
         for a in accounts:
-            rows.append([
-                a.get("id"),
-                f"@{a.get('username')}",
-                a.get("status"),
-                a.get("priority", 1),
-                a.get("dataset_status") or "uninitialized",
-                f"{a.get('total_hours_used', 0.0):.1f}h",
-                "✓ Yes" if a.get("is_active") else "✗ No",
-            ])
+            rows.append(
+                [
+                    a.get("id"),
+                    f"@{a.get('username')}",
+                    a.get("status"),
+                    a.get("priority", 1),
+                    a.get("dataset_status") or "uninitialized",
+                    f"{a.get('total_hours_used', 0.0):.1f}h",
+                    "✓ Yes" if a.get("is_active") else "✗ No",
+                ]
+            )
         print_table("Kaggle Multi-Account GPU Pool", columns, rows)
     except NovelovaCliError as e:
         print_error(f"Failed to list Kaggle accounts: {e.message}", is_json=json_output)
@@ -48,7 +50,9 @@ def add_account(
     username: str = typer.Option(None, "--username", "-u", help="Kaggle username"),
     key: str = typer.Option(None, "--key", "-k", help="Kaggle API key secret"),
     priority: int = typer.Option(1, "--priority", "-p", help="Dispatch priority (1 = highest)"),
-    verify: bool = typer.Option(True, "--verify/--no-verify", help="Verify credentials against Kaggle API before saving"),
+    verify: bool = typer.Option(
+        True, "--verify/--no-verify", help="Verify credentials against Kaggle API before saving"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """Add a new Kaggle account to the distributed GPU synthesis pool."""
@@ -91,7 +95,9 @@ def test_account(
             if res.get("success"):
                 print_success(f"Kaggle account test PASSED: {res.get('message', 'Valid')}")
             else:
-                print_error(f"Kaggle account test FAILED: {res.get('message', 'Invalid credentials')}")
+                print_error(
+                    f"Kaggle account test FAILED: {res.get('message', 'Invalid credentials')}"
+                )
     except NovelovaCliError as e:
         print_error(f"Test request failed: {e.message}", is_json=json_output)
         raise typer.Exit(1)

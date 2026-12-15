@@ -56,11 +56,13 @@ def map_guidance_scale_to_qwen3_params(guidance_scale: float) -> dict[str, Any]:
 def _infer_gender_from_prompt(prompt: str) -> str:
     low = (prompt or "").lower()
     female_hits = sum(
-        1 for k in ("female", "woman", "girl", "lady", "mother", "grandmother", "she ", "soprano")
+        1
+        for k in ("female", "woman", "girl", "lady", "mother", "grandmother", "she ", "soprano")
         if k in low
     )
     male_hits = sum(
-        1 for k in ("male", "man", "boy", "gentleman", "father", "grandfather", "he ", "baritone")
+        1
+        for k in ("male", "man", "boy", "gentleman", "father", "grandfather", "he ", "baritone")
         if k in low
     )
     if female_hits > male_hits:
@@ -105,7 +107,9 @@ async def generate_preview_text_for_prompt(prompt: str) -> str:
     return "The city fell silent just before dawn, leaving only the hum of distant engines and the weight of a promise neither of us was ready to break."
 
 
-def _synthesize_dev_variation_wav(prompt: str, variation_idx: int, duration_sec: float = 2.4) -> bytes:
+def _synthesize_dev_variation_wav(
+    prompt: str, variation_idx: int, duration_sec: float = 2.4
+) -> bytes:
     """Synthesize a distinct pleasant WAV clip for offline Voice Design Studio testing."""
     sr = 24000
     n = int(round(duration_sec * sr))
@@ -121,9 +125,14 @@ def _synthesize_dev_variation_wav(prompt: str, variation_idx: int, duration_sec:
             env = (n - i) / float(fade)
         t = i / float(sr)
         cadence = 0.6 + 0.4 * math.sin(2.0 * math.pi * (2.6 + variation_idx * 0.5) * t)
-        val = 0.22 * env * cadence * (
-            math.sin(2.0 * math.pi * freq * t)
-            + 0.3 * math.sin(2.0 * math.pi * (freq * 1.5) * t)
+        val = (
+            0.22
+            * env
+            * cadence
+            * (
+                math.sin(2.0 * math.pi * freq * t)
+                + 0.3 * math.sin(2.0 * math.pi * (freq * 1.5) * t)
+            )
         )
         pcm.append(max(-32767, min(32767, int(round(val * 32767.0)))))
 
@@ -459,14 +468,18 @@ class StandaloneVoiceCreationService:
                         ColabAccountModel.is_active == True,  # noqa: E712
                     )
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         )
         if not colab_accounts:
             raise ValidationError(
                 "No active Google Colab accounts found. Connect one in Profile → Google Colab GPU or enable Offline Preview."
             )
         if colab_account_id:
-            candidates = [a for a in colab_accounts if a.id == colab_account_id] or colab_accounts[:1]
+            candidates = [a for a in colab_accounts if a.id == colab_account_id] or colab_accounts[
+                :1
+            ]
         else:
             candidates = colab_accounts
 
@@ -535,7 +548,10 @@ class StandaloneVoiceCreationService:
         jobs = list((await db.execute(stmt)).scalars().all())
         synced = 0
         for job in jobs:
-            if (job.status in ("running", "queued") or (job.status == "complete" and not job.auto_drafted)) and synced < 5:
+            if (
+                job.status in ("running", "queued")
+                or (job.status == "complete" and not job.auto_drafted)
+            ) and synced < 5:
                 await cls._sync_job_from_r2_and_auto_draft(job, db)
                 synced += 1
         return [j.to_payload() for j in jobs]
@@ -585,7 +601,9 @@ class StandaloneVoiceCreationService:
             if colab_ep and not sp.get("_colab_unassigned") and job.colab_account_id:
                 account = (
                     await db.execute(
-                        select(ColabAccountModel).where(ColabAccountModel.id == job.colab_account_id)
+                        select(ColabAccountModel).where(
+                            ColabAccountModel.id == job.colab_account_id
+                        )
                     )
                 ).scalar_one_or_none()
                 if account:

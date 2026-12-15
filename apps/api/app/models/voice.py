@@ -26,7 +26,9 @@ class VoiceModel(Base):
         String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    gender: Mapped[str] = mapped_column(String(50), nullable=False, default="neutral")  # "male", "female", "neutral"
+    gender: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="neutral"
+    )  # "male", "female", "neutral"
     is_global: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     audio_storage_key: Mapped[str] = mapped_column(String(500), nullable=False)
     avatar_storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)

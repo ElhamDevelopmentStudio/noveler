@@ -32,8 +32,12 @@ class KaggleAccountCreate(BaseModel):
     username: str = Field(min_length=1, description="Kaggle username")
     key: str = Field(min_length=1, description="32-character Kaggle API key")
     priority: int = Field(default=1, ge=1, le=100, description="Priority rank (1 = Primary)")
-    is_active: bool = Field(default=True, description="Whether this account is eligible for kernel dispatch")
-    verify_first: bool = Field(default=True, description="Whether to probe Kaggle API before saving")
+    is_active: bool = Field(
+        default=True, description="Whether this account is eligible for kernel dispatch"
+    )
+    verify_first: bool = Field(
+        default=True, description="Whether to probe Kaggle API before saving"
+    )
 
 
 class KaggleAccountUpdate(BaseModel):

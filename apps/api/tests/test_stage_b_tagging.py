@@ -293,19 +293,89 @@ async def test_tagging_job_cancellation(client: TestClient):
 
 def test_dialogue_chain_turn_taking_parity_restoration():
     chain_id = "chain-test-123"
-    seg0 = ScriptSegmentModel(id="s0", chapter_id="c1", order_index=0, text="“Did you see him?” Holmes asked.", is_dialogue=True, dialogue_chain_id=chain_id)
-    seg1 = ScriptSegmentModel(id="s1", chapter_id="c1", order_index=1, text="“No.”", is_dialogue=True, dialogue_chain_id=chain_id)
-    seg2 = ScriptSegmentModel(id="s2", chapter_id="c1", order_index=2, text="“Where did he go?”", is_dialogue=True, dialogue_chain_id=chain_id)
-    seg3 = ScriptSegmentModel(id="s3", chapter_id="c1", order_index=3, text="“Toward the gate.”", is_dialogue=True, dialogue_chain_id=chain_id)
-    seg4 = ScriptSegmentModel(id="s4", chapter_id="c1", order_index=4, text="“Are you certain?” Holmes pressed.", is_dialogue=True, dialogue_chain_id=chain_id)
+    seg0 = ScriptSegmentModel(
+        id="s0",
+        chapter_id="c1",
+        order_index=0,
+        text="“Did you see him?” Holmes asked.",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
+    seg1 = ScriptSegmentModel(
+        id="s1",
+        chapter_id="c1",
+        order_index=1,
+        text="“No.”",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
+    seg2 = ScriptSegmentModel(
+        id="s2",
+        chapter_id="c1",
+        order_index=2,
+        text="“Where did he go?”",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
+    seg3 = ScriptSegmentModel(
+        id="s3",
+        chapter_id="c1",
+        order_index=3,
+        text="“Toward the gate.”",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
+    seg4 = ScriptSegmentModel(
+        id="s4",
+        chapter_id="c1",
+        order_index=4,
+        text="“Are you certain?” Holmes pressed.",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
 
     # Simulate an LLM decision error where indices 2 and 3 flipped
     raw_decisions = [
-        {"segment_id": "s0", "is_dialogue": True, "speaker": "Holmes", "raw_speaker_tag": "Holmes", "gender": "male", "confidence": 0.95},
-        {"segment_id": "s1", "is_dialogue": True, "speaker": "Watson", "raw_speaker_tag": None, "gender": "male", "confidence": 0.8},
-        {"segment_id": "s2", "is_dialogue": True, "speaker": "Watson", "raw_speaker_tag": None, "gender": "male", "confidence": 0.6}, # Erroneous duplicate
-        {"segment_id": "s3", "is_dialogue": True, "speaker": "Holmes", "raw_speaker_tag": None, "gender": "male", "confidence": 0.6}, # Erroneous flip
-        {"segment_id": "s4", "is_dialogue": True, "speaker": "Holmes", "raw_speaker_tag": "Holmes", "gender": "male", "confidence": 0.95},
+        {
+            "segment_id": "s0",
+            "is_dialogue": True,
+            "speaker": "Holmes",
+            "raw_speaker_tag": "Holmes",
+            "gender": "male",
+            "confidence": 0.95,
+        },
+        {
+            "segment_id": "s1",
+            "is_dialogue": True,
+            "speaker": "Watson",
+            "raw_speaker_tag": None,
+            "gender": "male",
+            "confidence": 0.8,
+        },
+        {
+            "segment_id": "s2",
+            "is_dialogue": True,
+            "speaker": "Watson",
+            "raw_speaker_tag": None,
+            "gender": "male",
+            "confidence": 0.6,
+        },  # Erroneous duplicate
+        {
+            "segment_id": "s3",
+            "is_dialogue": True,
+            "speaker": "Holmes",
+            "raw_speaker_tag": None,
+            "gender": "male",
+            "confidence": 0.6,
+        },  # Erroneous flip
+        {
+            "segment_id": "s4",
+            "is_dialogue": True,
+            "speaker": "Holmes",
+            "raw_speaker_tag": "Holmes",
+            "gender": "male",
+            "confidence": 0.95,
+        },
     ]
 
     fixed = StageBTaggingService.enforce_dialogue_chain_turn_taking(
@@ -323,19 +393,85 @@ def test_dialogue_chain_turn_taking_parity_restoration():
 
 def test_dialogue_chain_anchor_back_propagation():
     chain_id = "chain-backprop-456"
-    seg0 = ScriptSegmentModel(id="s0", chapter_id="c1", order_index=0, text="“Did you hear that?”", is_dialogue=True, dialogue_chain_id=chain_id)
-    seg1 = ScriptSegmentModel(id="s1", chapter_id="c1", order_index=1, text="“Just the wind.”", is_dialogue=True, dialogue_chain_id=chain_id)
-    seg2 = ScriptSegmentModel(id="s2", chapter_id="c1", order_index=2, text="“It sounded like footsteps.”", is_dialogue=True, dialogue_chain_id=chain_id)
-    seg3 = ScriptSegmentModel(id="s3", chapter_id="c1", order_index=3, text="“Stay quiet.”", is_dialogue=True, dialogue_chain_id=chain_id)
-    seg4 = ScriptSegmentModel(id="s4", chapter_id="c1", order_index=4, text="“I see someone,” Watson whispered.", is_dialogue=True, dialogue_chain_id=chain_id)
+    seg0 = ScriptSegmentModel(
+        id="s0",
+        chapter_id="c1",
+        order_index=0,
+        text="“Did you hear that?”",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
+    seg1 = ScriptSegmentModel(
+        id="s1",
+        chapter_id="c1",
+        order_index=1,
+        text="“Just the wind.”",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
+    seg2 = ScriptSegmentModel(
+        id="s2",
+        chapter_id="c1",
+        order_index=2,
+        text="“It sounded like footsteps.”",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
+    seg3 = ScriptSegmentModel(
+        id="s3",
+        chapter_id="c1",
+        order_index=3,
+        text="“Stay quiet.”",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
+    seg4 = ScriptSegmentModel(
+        id="s4",
+        chapter_id="c1",
+        order_index=4,
+        text="“I see someone,” Watson whispered.",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
 
     # Only segment 4 has an explicit anchor (Watson)
     raw_decisions = [
-        {"segment_id": "s0", "is_dialogue": True, "speaker": "General Male", "gender": "male", "confidence": 0.5},
-        {"segment_id": "s1", "is_dialogue": True, "speaker": "General Male", "gender": "male", "confidence": 0.5},
-        {"segment_id": "s2", "is_dialogue": True, "speaker": "General Male", "gender": "male", "confidence": 0.5},
-        {"segment_id": "s3", "is_dialogue": True, "speaker": "General Male", "gender": "male", "confidence": 0.5},
-        {"segment_id": "s4", "is_dialogue": True, "speaker": "Watson", "raw_speaker_tag": "Watson", "gender": "male", "confidence": 0.95},
+        {
+            "segment_id": "s0",
+            "is_dialogue": True,
+            "speaker": "General Male",
+            "gender": "male",
+            "confidence": 0.5,
+        },
+        {
+            "segment_id": "s1",
+            "is_dialogue": True,
+            "speaker": "General Male",
+            "gender": "male",
+            "confidence": 0.5,
+        },
+        {
+            "segment_id": "s2",
+            "is_dialogue": True,
+            "speaker": "General Male",
+            "gender": "male",
+            "confidence": 0.5,
+        },
+        {
+            "segment_id": "s3",
+            "is_dialogue": True,
+            "speaker": "General Male",
+            "gender": "male",
+            "confidence": 0.5,
+        },
+        {
+            "segment_id": "s4",
+            "is_dialogue": True,
+            "speaker": "Watson",
+            "raw_speaker_tag": "Watson",
+            "gender": "male",
+            "confidence": 0.95,
+        },
     ]
 
     prior_decisions = [
@@ -361,16 +497,72 @@ def test_dialogue_chain_anchor_back_propagation():
 def test_dialogue_chain_three_speaker_group_preservation():
     """Verify Issue #1: 3+ speaker group dialogues are preserved and not collapsed into a binary alternating tennis match."""
     chain_id = "chain-group-789"
-    seg0 = ScriptSegmentModel(id="s0", chapter_id="c1", order_index=0, text="“Did you find the map?” Holmes asked.", is_dialogue=True, dialogue_chain_id=chain_id)
-    seg1 = ScriptSegmentModel(id="s1", chapter_id="c1", order_index=1, text="“Nothing on the desk.”", is_dialogue=True, dialogue_chain_id=chain_id)
-    seg2 = ScriptSegmentModel(id="s2", chapter_id="c1", order_index=2, text="“The safe is empty too!” Lestrade announced.", is_dialogue=True, dialogue_chain_id=chain_id)
-    seg3 = ScriptSegmentModel(id="s3", chapter_id="c1", order_index=3, text="“Then he took it with him.”", is_dialogue=True, dialogue_chain_id=chain_id)
+    seg0 = ScriptSegmentModel(
+        id="s0",
+        chapter_id="c1",
+        order_index=0,
+        text="“Did you find the map?” Holmes asked.",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
+    seg1 = ScriptSegmentModel(
+        id="s1",
+        chapter_id="c1",
+        order_index=1,
+        text="“Nothing on the desk.”",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
+    seg2 = ScriptSegmentModel(
+        id="s2",
+        chapter_id="c1",
+        order_index=2,
+        text="“The safe is empty too!” Lestrade announced.",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
+    seg3 = ScriptSegmentModel(
+        id="s3",
+        chapter_id="c1",
+        order_index=3,
+        text="“Then he took it with him.”",
+        is_dialogue=True,
+        dialogue_chain_id=chain_id,
+    )
 
     raw_decisions = [
-        {"segment_id": "s0", "is_dialogue": True, "speaker": "Holmes", "raw_speaker_tag": "Holmes", "gender": "male", "confidence": 0.95},
-        {"segment_id": "s1", "is_dialogue": True, "speaker": "Watson", "raw_speaker_tag": None, "gender": "male", "confidence": 0.8},
-        {"segment_id": "s2", "is_dialogue": True, "speaker": "Lestrade", "raw_speaker_tag": "Lestrade", "gender": "male", "confidence": 0.95},
-        {"segment_id": "s3", "is_dialogue": True, "speaker": "Holmes", "raw_speaker_tag": None, "gender": "male", "confidence": 0.75},
+        {
+            "segment_id": "s0",
+            "is_dialogue": True,
+            "speaker": "Holmes",
+            "raw_speaker_tag": "Holmes",
+            "gender": "male",
+            "confidence": 0.95,
+        },
+        {
+            "segment_id": "s1",
+            "is_dialogue": True,
+            "speaker": "Watson",
+            "raw_speaker_tag": None,
+            "gender": "male",
+            "confidence": 0.8,
+        },
+        {
+            "segment_id": "s2",
+            "is_dialogue": True,
+            "speaker": "Lestrade",
+            "raw_speaker_tag": "Lestrade",
+            "gender": "male",
+            "confidence": 0.95,
+        },
+        {
+            "segment_id": "s3",
+            "is_dialogue": True,
+            "speaker": "Holmes",
+            "raw_speaker_tag": None,
+            "gender": "male",
+            "confidence": 0.75,
+        },
     ]
 
     fixed = StageBTaggingService.enforce_dialogue_chain_turn_taking(
@@ -419,9 +611,28 @@ def test_split_dialogue_turn_consistency():
     )
 
     raw_decisions = [
-        {"segment_id": "s1", "is_dialogue": True, "delivery_type": "dialogue", "speaker": "General Female", "gender": "female"},
-        {"segment_id": "s2", "is_dialogue": False, "delivery_type": "narration", "speaker": "Narrator", "gender": "neutral"},
-        {"segment_id": "s3", "is_dialogue": True, "delivery_type": "dialogue", "speaker": "Mara", "raw_speaker_tag": "Mara", "gender": "female"},
+        {
+            "segment_id": "s1",
+            "is_dialogue": True,
+            "delivery_type": "dialogue",
+            "speaker": "General Female",
+            "gender": "female",
+        },
+        {
+            "segment_id": "s2",
+            "is_dialogue": False,
+            "delivery_type": "narration",
+            "speaker": "Narrator",
+            "gender": "neutral",
+        },
+        {
+            "segment_id": "s3",
+            "is_dialogue": True,
+            "delivery_type": "dialogue",
+            "speaker": "Mara",
+            "raw_speaker_tag": "Mara",
+            "gender": "female",
+        },
     ]
 
     fixed = StageBTaggingService.enforce_dialogue_chain_turn_taking(
@@ -447,13 +658,17 @@ def test_canonical_alias_resolution():
     ]
 
     # Exact alias match
-    canon, gnd, raw = StageBTaggingService.resolve_canonical_speaker("Section Chief Jeon", known_chars)
+    canon, gnd, raw = StageBTaggingService.resolve_canonical_speaker(
+        "Section Chief Jeon", known_chars
+    )
     assert canon == "Jeon Myeong-hoon"
     assert raw == "Section Chief Jeon"
     assert gnd == "male"
 
     # Exact canonical match
-    canon, gnd, raw = StageBTaggingService.resolve_canonical_speaker("Jeon Myeong-hoon", known_chars)
+    canon, gnd, raw = StageBTaggingService.resolve_canonical_speaker(
+        "Jeon Myeong-hoon", known_chars
+    )
     assert canon == "Jeon Myeong-hoon"
     assert raw is None
 
@@ -566,7 +781,9 @@ async def test_alias_sync_and_character_model_accumulation(client: TestClient):
 
     for _ in range(25):
         await asyncio.sleep(0.2)
-        status_res = client.get(f"{settings.API_V1_STR}/projects/{proj_id}/tag/status", headers=headers)
+        status_res = client.get(
+            f"{settings.API_V1_STR}/projects/{proj_id}/tag/status", headers=headers
+        )
         if status_res.json()["data"]["status"] == "completed":
             break
 
@@ -580,27 +797,45 @@ async def test_alias_sync_and_character_model_accumulation(client: TestClient):
 
 def test_find_textual_speaker_tag_kills_that_and_discourse_markers():
     # 1. Pure spoken dialogue with discourse markers must return None
-    assert StageBTaggingService.find_textual_speaker_tag(
-        '"That said, I don\'t believe a situation like that will happen."'
-    ) is None
-    assert StageBTaggingService.find_textual_speaker_tag(
-        '“Having said that, we should proceed with caution.”'
-    ) is None
+    assert (
+        StageBTaggingService.find_textual_speaker_tag(
+            '"That said, I don\'t believe a situation like that will happen."'
+        )
+        is None
+    )
+    assert (
+        StageBTaggingService.find_textual_speaker_tag(
+            "“Having said that, we should proceed with caution.”"
+        )
+        is None
+    )
     assert StageBTaggingService.find_textual_speaker_tag('"Who said that?"') is None
     assert StageBTaggingService.find_textual_speaker_tag('"Mother said no."') is None
     assert StageBTaggingService.find_textual_speaker_tag('"Young master?"') is None
 
     # 2. Narration with discourse markers must NOT extract "That" or "Having"
-    assert StageBTaggingService.find_textual_speaker_tag("That said, he walked toward the door.") is None
-    assert StageBTaggingService.find_textual_speaker_tag("Having said that, the group paused.") is None
+    assert (
+        StageBTaggingService.find_textual_speaker_tag("That said, he walked toward the door.")
+        is None
+    )
+    assert (
+        StageBTaggingService.find_textual_speaker_tag("Having said that, the group paused.") is None
+    )
     assert StageBTaggingService.find_textual_speaker_tag("So said the old legend.") is None
 
     # 3. Legitimate speech tags with surrounding dialogue must extract correctly
-    assert StageBTaggingService.find_textual_speaker_tag('"That said," Herman muttered.') == "Herman"
-    assert StageBTaggingService.find_textual_speaker_tag('Herman said, "That said, we should go."') == "Herman"
-    assert StageBTaggingService.find_textual_speaker_tag('"Young master?" Herman asked.') == "Herman"
-    assert StageBTaggingService.find_textual_speaker_tag('Watson whispered quietly.') == "Watson"
-    assert StageBTaggingService.find_textual_speaker_tag('said Mary Jane.') == "Mary Jane"
+    assert (
+        StageBTaggingService.find_textual_speaker_tag('"That said," Herman muttered.') == "Herman"
+    )
+    assert (
+        StageBTaggingService.find_textual_speaker_tag('Herman said, "That said, we should go."')
+        == "Herman"
+    )
+    assert (
+        StageBTaggingService.find_textual_speaker_tag('"Young master?" Herman asked.') == "Herman"
+    )
+    assert StageBTaggingService.find_textual_speaker_tag("Watson whispered quietly.") == "Watson"
+    assert StageBTaggingService.find_textual_speaker_tag("said Mary Jane.") == "Mary Jane"
     assert StageBTaggingService.find_textual_speaker_tag('"Wait!" shouted Holmes.') == "Holmes"
 
 
@@ -632,9 +867,7 @@ def test_resolve_canonical_speaker_kills_that_and_vocatives():
     assert raw == "Sir"
 
     # BUT if a character explicitly has the alias in known_characters, it resolves to that character!
-    known = [
-        {"canonical_name": "Julien D. Evenus", "aliases": ["young master"], "gender": "male"}
-    ]
+    known = [{"canonical_name": "Julien D. Evenus", "aliases": ["young master"], "gender": "male"}]
     name, gender, raw = StageBTaggingService.resolve_canonical_speaker("Young master", known)
     assert name == "Julien D. Evenus"
     assert raw == "Young master"
@@ -662,7 +895,7 @@ def test_dialogue_chain_turn_taking_cannot_anchor_on_that_or_vocative():
         id="s20",
         chapter_id="c1",
         order_index=20,
-        text='"It\'s important that you pass the examination. I can\'t stress that enough. For my sake as well."',
+        text="\"It's important that you pass the examination. I can't stress that enough. For my sake as well.\"",
         is_dialogue=True,
         dialogue_chain_id="chain-examination",
     )
@@ -678,7 +911,7 @@ def test_dialogue_chain_turn_taking_cannot_anchor_on_that_or_vocative():
         id="s26",
         chapter_id="c1",
         order_index=26,
-        text='"That said, I don\'t believe a situation like that will happen. You\'re more than capable of passing the examination."',
+        text="\"That said, I don't believe a situation like that will happen. You're more than capable of passing the examination.\"",
         is_dialogue=True,
         dialogue_chain_id="chain-examination",
     )
@@ -710,7 +943,9 @@ def test_dialogue_chain_turn_taking_cannot_anchor_on_that_or_vocative():
 
 
 @pytest.mark.asyncio
-async def test_character_sync_filters_invalid_names_and_prevents_system_duplicate(client: TestClient):
+async def test_character_sync_filters_invalid_names_and_prevents_system_duplicate(
+    client: TestClient,
+):
     headers = get_auth_headers(client)
     proj_res = client.post(
         f"{settings.API_V1_STR}/projects",
@@ -722,7 +957,9 @@ async def test_character_sync_filters_invalid_names_and_prevents_system_duplicat
 
     factory = get_session_factory()
     async with factory() as db:
-        chap = ChapterModel(id="chap-filter-test", project_id=proj_id, chapter_number=1, title="Ch1", word_count=50)
+        chap = ChapterModel(
+            id="chap-filter-test", project_id=proj_id, chapter_number=1, title="Ch1", word_count=50
+        )
         db.add(chap)
         await db.flush()
 
@@ -761,7 +998,7 @@ async def test_character_sync_filters_invalid_names_and_prevents_system_duplicat
             id="seg-sys",
             chapter_id=chap.id,
             order_index=4,
-            text='[System: Level Up]',
+            text="[System: Level Up]",
             is_dialogue=False,
             delivery_type="system_prompt",
             speaker="System / Interface",
@@ -800,7 +1037,9 @@ def test_gender_integrity_preserves_female_inference():
     assert c_gnd == "female"
 
     # 2. Unknown novel character with female first name inferred via infer_name_gender
-    c_name2, c_gnd2, _ = StageBTaggingService.resolve_canonical_speaker("Delilah V. Rosemberg", known_chars)
+    c_name2, c_gnd2, _ = StageBTaggingService.resolve_canonical_speaker(
+        "Delilah V. Rosemberg", known_chars
+    )
     assert c_name2 == "Delilah V. Rosemberg"
     assert c_gnd2 == "female"
 
@@ -818,7 +1057,9 @@ async def test_character_sync_female_gender_upgrade(client: TestClient):
 
     factory = get_session_factory()
     async with factory() as db:
-        chap = ChapterModel(id="chap-gender-test", project_id=proj_id, chapter_number=1, title="Ch1", word_count=50)
+        chap = ChapterModel(
+            id="chap-gender-test", project_id=proj_id, chapter_number=1, title="Ch1", word_count=50
+        )
         db.add(chap)
         await db.flush()
 
@@ -855,9 +1096,30 @@ async def test_character_sync_female_gender_upgrade(client: TestClient):
 @pytest.mark.asyncio
 async def test_tag_window_bypasses_llm_on_pure_narration_window(monkeypatch):
     monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "mock-key")
-    n1 = ScriptSegmentModel(id="n1", chapter_id="c1", order_index=1, text="The leaves rustled in the cool wind.", is_dialogue=False, delivery_type="narration")
-    n2 = ScriptSegmentModel(id="n2", chapter_id="c1", order_index=2, text="A faint shadow slipped past the garden wall.", is_dialogue=False, delivery_type="narration")
-    sys1 = ScriptSegmentModel(id="s1", chapter_id="c1", order_index=3, text="[System: Warning - Intruder Detected]", is_dialogue=False, delivery_type="system_prompt")
+    n1 = ScriptSegmentModel(
+        id="n1",
+        chapter_id="c1",
+        order_index=1,
+        text="The leaves rustled in the cool wind.",
+        is_dialogue=False,
+        delivery_type="narration",
+    )
+    n2 = ScriptSegmentModel(
+        id="n2",
+        chapter_id="c1",
+        order_index=2,
+        text="A faint shadow slipped past the garden wall.",
+        is_dialogue=False,
+        delivery_type="narration",
+    )
+    sys1 = ScriptSegmentModel(
+        id="s1",
+        chapter_id="c1",
+        order_index=3,
+        text="[System: Warning - Intruder Detected]",
+        is_dialogue=False,
+        delivery_type="system_prompt",
+    )
 
     decisions, usage = await StageBTaggingService.tag_window_with_deepseek(
         window_segments=[n1, n2, sys1],
@@ -880,9 +1142,30 @@ async def test_tag_window_bypasses_llm_on_pure_narration_window(monkeypatch):
 async def test_tag_window_compact_dialogue_schema_integration(monkeypatch):
     monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "mock-key")
 
-    n1 = ScriptSegmentModel(id="n1", chapter_id="c1", order_index=1, text="Herman stepped into the study.", is_dialogue=False, delivery_type="narration")
-    d1 = ScriptSegmentModel(id="d1", chapter_id="c1", order_index=2, text="“I have returned,” he said.", is_dialogue=True, delivery_type="dialogue")
-    n2 = ScriptSegmentModel(id="n2", chapter_id="c1", order_index=3, text="Silence lingered.", is_dialogue=False, delivery_type="narration")
+    n1 = ScriptSegmentModel(
+        id="n1",
+        chapter_id="c1",
+        order_index=1,
+        text="Herman stepped into the study.",
+        is_dialogue=False,
+        delivery_type="narration",
+    )
+    d1 = ScriptSegmentModel(
+        id="d1",
+        chapter_id="c1",
+        order_index=2,
+        text="“I have returned,” he said.",
+        is_dialogue=True,
+        delivery_type="dialogue",
+    )
+    n2 = ScriptSegmentModel(
+        id="n2",
+        chapter_id="c1",
+        order_index=3,
+        text="Silence lingered.",
+        is_dialogue=False,
+        delivery_type="narration",
+    )
 
     sent_body = {}
 
@@ -954,7 +1237,14 @@ async def test_tag_window_handles_list_paralinguistic_tag_resiliently(monkeypatc
     """
     monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "mock-key")
 
-    d1 = ScriptSegmentModel(id="d1", chapter_id="c1", order_index=1, text="“I sigh heavily,” said Herman.", is_dialogue=True, delivery_type="dialogue")
+    d1 = ScriptSegmentModel(
+        id="d1",
+        chapter_id="c1",
+        order_index=1,
+        text="“I sigh heavily,” said Herman.",
+        is_dialogue=True,
+        delivery_type="dialogue",
+    )
 
     class MockResponse:
         status_code = 200
@@ -1001,14 +1291,58 @@ async def test_tag_window_handles_list_paralinguistic_tag_resiliently(monkeypatc
 
 def test_detect_narrative_pov_first_person():
     segs = [
-        ScriptSegmentModel(id="s1", chapter_id="c1", order_index=1, text="I woke up to the sound of pounding rain.", is_dialogue=False),
-        ScriptSegmentModel(id="s2", chapter_id="c1", order_index=2, text="My head throbbed as I tried to remember yesterday.", is_dialogue=False),
-        ScriptSegmentModel(id="s3", chapter_id="c1", order_index=3, text="“Are you awake?” Herman asked.", is_dialogue=True),
-        ScriptSegmentModel(id="s4", chapter_id="c1", order_index=4, text="I looked at him and nodded.", is_dialogue=False),
-        ScriptSegmentModel(id="s5", chapter_id="c1", order_index=5, text="My coat was soaking wet, and my fingers felt numb.", is_dialogue=False),
-        ScriptSegmentModel(id="s6", chapter_id="c1", order_index=6, text="I pushed myself up from the cold stone floor.", is_dialogue=False),
-        ScriptSegmentModel(id="s7", chapter_id="c1", order_index=7, text="Everything around me was quiet.", is_dialogue=False),
-        ScriptSegmentModel(id="s8", chapter_id="c1", order_index=8, text="I took a deep breath.", is_dialogue=False),
+        ScriptSegmentModel(
+            id="s1",
+            chapter_id="c1",
+            order_index=1,
+            text="I woke up to the sound of pounding rain.",
+            is_dialogue=False,
+        ),
+        ScriptSegmentModel(
+            id="s2",
+            chapter_id="c1",
+            order_index=2,
+            text="My head throbbed as I tried to remember yesterday.",
+            is_dialogue=False,
+        ),
+        ScriptSegmentModel(
+            id="s3",
+            chapter_id="c1",
+            order_index=3,
+            text="“Are you awake?” Herman asked.",
+            is_dialogue=True,
+        ),
+        ScriptSegmentModel(
+            id="s4",
+            chapter_id="c1",
+            order_index=4,
+            text="I looked at him and nodded.",
+            is_dialogue=False,
+        ),
+        ScriptSegmentModel(
+            id="s5",
+            chapter_id="c1",
+            order_index=5,
+            text="My coat was soaking wet, and my fingers felt numb.",
+            is_dialogue=False,
+        ),
+        ScriptSegmentModel(
+            id="s6",
+            chapter_id="c1",
+            order_index=6,
+            text="I pushed myself up from the cold stone floor.",
+            is_dialogue=False,
+        ),
+        ScriptSegmentModel(
+            id="s7",
+            chapter_id="c1",
+            order_index=7,
+            text="Everything around me was quiet.",
+            is_dialogue=False,
+        ),
+        ScriptSegmentModel(
+            id="s8", chapter_id="c1", order_index=8, text="I took a deep breath.", is_dialogue=False
+        ),
     ]
 
     pov = StageBTaggingService.detect_narrative_pov(
@@ -1033,8 +1367,22 @@ def test_detect_narrative_pov_explicit_settings():
 async def test_tag_window_pov_injection_and_prompt_prefix(monkeypatch):
     monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "mock-key")
 
-    n1 = ScriptSegmentModel(id="n1", chapter_id="c1", order_index=1, text="I looked down at the scroll.", is_dialogue=False, delivery_type="narration")
-    d1 = ScriptSegmentModel(id="d1", chapter_id="c1", order_index=2, text="“We will proceed,” I said.", is_dialogue=True, delivery_type="dialogue")
+    n1 = ScriptSegmentModel(
+        id="n1",
+        chapter_id="c1",
+        order_index=1,
+        text="I looked down at the scroll.",
+        is_dialogue=False,
+        delivery_type="narration",
+    )
+    d1 = ScriptSegmentModel(
+        id="d1",
+        chapter_id="c1",
+        order_index=2,
+        text="“We will proceed,” I said.",
+        is_dialogue=True,
+        delivery_type="dialogue",
+    )
 
     sent_body = {}
 
@@ -1073,7 +1421,9 @@ async def test_tag_window_pov_injection_and_prompt_prefix(monkeypatch):
         window_segments=[n1, d1],
         prior_decisions=[],
         project_settings={"pov_mode": "first_person", "pov_protagonist": "Julien D. Evenus"},
-        known_characters=[{"canonical_name": "Julien D. Evenus", "aliases": ["julien"], "gender": "male"}],
+        known_characters=[
+            {"canonical_name": "Julien D. Evenus", "aliases": ["julien"], "gender": "male"}
+        ],
     )
 
     user_payload = json.loads(sent_body["messages"][1]["content"])
@@ -1086,7 +1436,9 @@ async def test_tag_window_pov_injection_and_prompt_prefix(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_stage_b_standalone_thoughts_and_bracketed_skills_bypassed_deterministically(monkeypatch):
+async def test_stage_b_standalone_thoughts_and_bracketed_skills_bypassed_deterministically(
+    monkeypatch,
+):
     monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "mock-deepseek-key")
 
     th1 = ScriptSegmentModel(
@@ -1142,12 +1494,22 @@ async def test_stage_b_standalone_thoughts_and_bracketed_skills_bypassed_determi
                     "choices": [
                         {
                             "message": {
-                                "content": json.dumps({
-                                    "dialogue_attributions": [
-                                        {"segment_id": "d1", "speaker": "Baek Yu-Seol", "gender": "male"},
-                                        {"segment_id": "b1", "speaker": "Harry", "gender": "male"},
-                                    ]
-                                })
+                                "content": json.dumps(
+                                    {
+                                        "dialogue_attributions": [
+                                            {
+                                                "segment_id": "d1",
+                                                "speaker": "Baek Yu-Seol",
+                                                "gender": "male",
+                                            },
+                                            {
+                                                "segment_id": "b1",
+                                                "speaker": "Harry",
+                                                "gender": "male",
+                                            },
+                                        ]
+                                    }
+                                )
                             },
                             "finish_reason": "stop",
                         }
@@ -1402,7 +1764,9 @@ async def test_stage_b_apply_merge_spans_and_safety_invariants(client: TestClien
                 "target_delivery_type": "system_prompt",
             }
         ]
-        merged_anchors, deleted_ids = await StageBTaggingService.apply_merge_spans(merge_spans, ch_id, db)
+        merged_anchors, deleted_ids = await StageBTaggingService.apply_merge_spans(
+            merge_spans, ch_id, db
+        )
 
         assert s1_id in merged_anchors
         assert s2_id in deleted_ids
@@ -1486,9 +1850,30 @@ async def test_tag_window_handles_markdown_fenced_json_and_full_endpoint_url(mon
     )
     monkeypatch.setattr(settings, "DEEPSEEK_MODEL", "glm-5.3")
 
-    d1 = ScriptSegmentModel(id="d1", chapter_id="c1", order_index=1, text="“Prepare the carriage,” Deculein ordered.", is_dialogue=True, delivery_type="dialogue")
-    n1 = ScriptSegmentModel(id="n1", chapter_id="c1", order_index=2, text="The attendant bowed", is_dialogue=False, delivery_type="narration")
-    n2 = ScriptSegmentModel(id="n2", chapter_id="c1", order_index=3, text="and hurried away.", is_dialogue=False, delivery_type="narration")
+    d1 = ScriptSegmentModel(
+        id="d1",
+        chapter_id="c1",
+        order_index=1,
+        text="“Prepare the carriage,” Deculein ordered.",
+        is_dialogue=True,
+        delivery_type="dialogue",
+    )
+    n1 = ScriptSegmentModel(
+        id="n1",
+        chapter_id="c1",
+        order_index=2,
+        text="The attendant bowed",
+        is_dialogue=False,
+        delivery_type="narration",
+    )
+    n2 = ScriptSegmentModel(
+        id="n2",
+        chapter_id="c1",
+        order_index=3,
+        text="and hurried away.",
+        is_dialogue=False,
+        delivery_type="narration",
+    )
 
     called_urls: list[str] = []
 
@@ -1539,7 +1924,9 @@ async def test_tag_window_handles_markdown_fenced_json_and_full_endpoint_url(mon
         return_merge_spans=True,
     )
 
-    assert called_urls == ["https://api-ap-southeast-1.modelarts-maas.com/openai/v1/chat/completions"]
+    assert called_urls == [
+        "https://api-ap-southeast-1.modelarts-maas.com/openai/v1/chat/completions"
+    ]
     dec_map = {d["segment_id"]: d for d in decisions}
     assert dec_map["d1"]["speaker"] == "Deculein"
     assert len(merge_spans) == 1
@@ -1558,7 +1945,14 @@ async def test_tag_window_retries_cleanly_on_null_content_from_reasoning_model(m
 
     monkeypatch.setattr("app.services.tagger.asyncio.sleep", fast_sleep)
 
-    d1 = ScriptSegmentModel(id="d1", chapter_id="c1", order_index=1, text="“Hello,” said Herman.", is_dialogue=True, delivery_type="dialogue")
+    d1 = ScriptSegmentModel(
+        id="d1",
+        chapter_id="c1",
+        order_index=1,
+        text="“Hello,” said Herman.",
+        is_dialogue=True,
+        delivery_type="dialogue",
+    )
     attempts = 0
 
     async def mock_post(self, url, json=None, headers=None, **kwargs):
@@ -1584,7 +1978,11 @@ async def test_tag_window_retries_cleanly_on_null_content_from_reasoning_model(m
                                 "finish_reason": "length",
                             }
                         ],
-                        "usage": {"prompt_tokens": 100, "completion_tokens": 8192, "total_tokens": 8292},
+                        "usage": {
+                            "prompt_tokens": 100,
+                            "completion_tokens": 8192,
+                            "total_tokens": 8292,
+                        },
                     }
                 return {
                     "choices": [
@@ -1617,12 +2015,29 @@ async def test_tag_window_retries_cleanly_on_null_content_from_reasoning_model(m
 def test_alias_reference_bible_preserves_top_cast_and_recent_characters():
     """Ensure high-prominence core cast members are never evicted when 100+ minor characters exist."""
     known = [
-        {"canonical_name": "Klein Moretti", "aliases": ["The Fool", "Gehrman Sparrow"], "gender": "male", "line_count": 5000},
-        {"canonical_name": "Audrey Hall", "aliases": ["Miss Justice"], "gender": "female", "line_count": 1200},
-        {"canonical_name": "Alger Wilson", "aliases": ["Mr. Hanged Man"], "gender": "male", "line_count": 900},
+        {
+            "canonical_name": "Klein Moretti",
+            "aliases": ["The Fool", "Gehrman Sparrow"],
+            "gender": "male",
+            "line_count": 5000,
+        },
+        {
+            "canonical_name": "Audrey Hall",
+            "aliases": ["Miss Justice"],
+            "gender": "female",
+            "line_count": 1200,
+        },
+        {
+            "canonical_name": "Alger Wilson",
+            "aliases": ["Mr. Hanged Man"],
+            "gender": "male",
+            "line_count": 900,
+        },
     ]
     for i in range(100):
-        known.append({"canonical_name": f"Minor NPC {i}", "aliases": [], "gender": "male", "line_count": 1})
+        known.append(
+            {"canonical_name": f"Minor NPC {i}", "aliases": [], "gender": "male", "line_count": 1}
+        )
 
     bible = StageBTaggingService._select_alias_reference_bible(known, max_entries=50)
     names = {c["canonical_name"] for c in bible}
@@ -1638,11 +2053,29 @@ def test_alias_reference_bible_preserves_top_cast_and_recent_characters():
 def test_detect_narrative_pov_third_person_with_embedded_first_person_thoughts():
     """Third-person chapters with occasional unquoted first-person internal thoughts stay third_person."""
     segs = [
-        ScriptSegmentModel(id=f"n{i}", chapter_id="c1", order_index=i, text="Klein rubbed his temples as he looked at his notebook and his revolver on the desk.", is_dialogue=False)
+        ScriptSegmentModel(
+            id=f"n{i}",
+            chapter_id="c1",
+            order_index=i,
+            text="Klein rubbed his temples as he looked at his notebook and his revolver on the desk.",
+            is_dialogue=False,
+        )
         for i in range(12)
     ] + [
-        ScriptSegmentModel(id="t1", chapter_id="c1", order_index=20, text="Could I have transmigrated? My head hurts and I need to calm myself down.", is_dialogue=False),
-        ScriptSegmentModel(id="t2", chapter_id="c1", order_index=21, text="I must figure out my situation before I make my next move.", is_dialogue=False),
+        ScriptSegmentModel(
+            id="t1",
+            chapter_id="c1",
+            order_index=20,
+            text="Could I have transmigrated? My head hurts and I need to calm myself down.",
+            is_dialogue=False,
+        ),
+        ScriptSegmentModel(
+            id="t2",
+            chapter_id="c1",
+            order_index=21,
+            text="I must figure out my situation before I make my next move.",
+            is_dialogue=False,
+        ),
     ]
 
     pov = StageBTaggingService.detect_narrative_pov(segments=segs, project_settings={})
@@ -1670,11 +2103,46 @@ async def test_stage_b_compact_sequential_ids_and_overlap_revisions(monkeypatch)
     uid_narr_2 = "44444444-4444-4444-4444-444444444444"
 
     segs = [
-        ScriptSegmentModel(id=uid_frozen_overlap, chapter_id="c1", order_index=0, text='"I already locked the gate."', is_dialogue=True, delivery_type="dialogue"),
-        ScriptSegmentModel(id=uid_overlap_diag, chapter_id="c1", order_index=1, text='"Wait for me at the gate."', is_dialogue=True, delivery_type="dialogue"),
-        ScriptSegmentModel(id=uid_narr, chapter_id="c1", order_index=2, text="Penia called out from behind him.", is_dialogue=False, delivery_type="narration"),
-        ScriptSegmentModel(id=uid_new_diag, chapter_id="c1", order_index=3, text='"Fine, hurry up."', is_dialogue=True, delivery_type="dialogue"),
-        ScriptSegmentModel(id=uid_narr_2, chapter_id="c1", order_index=4, text="Ed sighed and stopped.", is_dialogue=False, delivery_type="narration"),
+        ScriptSegmentModel(
+            id=uid_frozen_overlap,
+            chapter_id="c1",
+            order_index=0,
+            text='"I already locked the gate."',
+            is_dialogue=True,
+            delivery_type="dialogue",
+        ),
+        ScriptSegmentModel(
+            id=uid_overlap_diag,
+            chapter_id="c1",
+            order_index=1,
+            text='"Wait for me at the gate."',
+            is_dialogue=True,
+            delivery_type="dialogue",
+        ),
+        ScriptSegmentModel(
+            id=uid_narr,
+            chapter_id="c1",
+            order_index=2,
+            text="Penia called out from behind him.",
+            is_dialogue=False,
+            delivery_type="narration",
+        ),
+        ScriptSegmentModel(
+            id=uid_new_diag,
+            chapter_id="c1",
+            order_index=3,
+            text='"Fine, hurry up."',
+            is_dialogue=True,
+            delivery_type="dialogue",
+        ),
+        ScriptSegmentModel(
+            id=uid_narr_2,
+            chapter_id="c1",
+            order_index=4,
+            text="Ed sighed and stopped.",
+            is_dialogue=False,
+            delivery_type="narration",
+        ),
     ]
 
     prior_decisions = [
@@ -1698,7 +2166,12 @@ async def test_stage_b_compact_sequential_ids_and_overlap_revisions(monkeypatch)
             "raw_speaker_tag": None,
             "gender": "male",
             "paralinguistic_tag": "[gasp]",
-            "emotion_profile": {"label": "urgent", "vector": [0, 0, 0, 0.2, 0, 0, 0.1, 0.2], "emo_alpha": 0.5, "duration_factor": 0.96},
+            "emotion_profile": {
+                "label": "urgent",
+                "vector": [0, 0, 0, 0.2, 0, 0, 0.1, 0.2],
+                "emo_alpha": 0.5,
+                "duration_factor": 0.96,
+            },
             "confidence": 0.65,
         },
     ]
@@ -1718,15 +2191,32 @@ async def test_stage_b_compact_sequential_ids_and_overlap_revisions(monkeypatch)
                     {
                         "finish_reason": "stop",
                         "message": {
-                            "content": json.dumps({
-                                "dialogue_attributions": [
-                                    {"segment_id": "S2", "speaker": "Penia Elias Kroel", "gender": "female", "confidence": 0.96},
-                                    {"segment_id": "S4", "speaker": "Ed Rothstaylor", "gender": "male", "confidence": 0.95},
-                                ],
-                                "merge_spans": [
-                                    {"start_segment_id": "S3", "end_segment_id": "S5", "target_speaker": "Narrator", "target_delivery_type": "narration"}
-                                ],
-                            })
+                            "content": json.dumps(
+                                {
+                                    "dialogue_attributions": [
+                                        {
+                                            "segment_id": "S2",
+                                            "speaker": "Penia Elias Kroel",
+                                            "gender": "female",
+                                            "confidence": 0.96,
+                                        },
+                                        {
+                                            "segment_id": "S4",
+                                            "speaker": "Ed Rothstaylor",
+                                            "gender": "male",
+                                            "confidence": 0.95,
+                                        },
+                                    ],
+                                    "merge_spans": [
+                                        {
+                                            "start_segment_id": "S3",
+                                            "end_segment_id": "S5",
+                                            "target_speaker": "Narrator",
+                                            "target_delivery_type": "narration",
+                                        }
+                                    ],
+                                }
+                            )
                         },
                     }
                 ],
@@ -1764,7 +2254,13 @@ async def test_stage_b_compact_sequential_ids_and_overlap_revisions(monkeypatch)
     user_payload = json.loads(sent_body["messages"][1]["content"])
     # 1. UUIDs compacted to S1..S5; high-confidence S1 stays frozen (only prior_speaker context),
     #    unresolved S2 ("General Male") is included in dialogue_targets alongside new target S4.
-    assert [s["segment_id"] for s in user_payload["scene_transcript"]] == ["S1", "S2", "S3", "S4", "S5"]
+    assert [s["segment_id"] for s in user_payload["scene_transcript"]] == [
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "S5",
+    ]
     assert user_payload["scene_transcript"][0]["prior_speaker"] == "Ed Rothstaylor"
     assert user_payload["scene_transcript"][1]["prior_speaker"] == "General Male"
     assert user_payload["dialogue_targets"] == [{"segment_id": "S2"}, {"segment_id": "S4"}]
@@ -1788,26 +2284,40 @@ async def test_stage_b_compact_sequential_ids_and_overlap_revisions(monkeypatch)
 def test_classify_attribution_difficulty():
     """Verify explicit / anaphoric / implicit difficulty classification."""
     explicit_segs = [
-        ScriptSegmentModel(id="s0", chapter_id="c1", order_index=0, text='"Watch out!"', is_dialogue=True),
-        ScriptSegmentModel(id="s1", chapter_id="c1", order_index=1, text="Klein shouted loudly.", is_dialogue=False),
+        ScriptSegmentModel(
+            id="s0", chapter_id="c1", order_index=0, text='"Watch out!"', is_dialogue=True
+        ),
+        ScriptSegmentModel(
+            id="s1", chapter_id="c1", order_index=1, text="Klein shouted loudly.", is_dialogue=False
+        ),
     ]
     anaphoric_segs = [
-        ScriptSegmentModel(id="s2", chapter_id="c1", order_index=0, text='"I saw it."', is_dialogue=True),
-        ScriptSegmentModel(id="s3", chapter_id="c1", order_index=1, text="He whispered back.", is_dialogue=False),
+        ScriptSegmentModel(
+            id="s2", chapter_id="c1", order_index=0, text='"I saw it."', is_dialogue=True
+        ),
+        ScriptSegmentModel(
+            id="s3", chapter_id="c1", order_index=1, text="He whispered back.", is_dialogue=False
+        ),
     ]
     implicit_segs = [
-        ScriptSegmentModel(id="s4", chapter_id="c1", order_index=0, text="The wind howled outside.", is_dialogue=False),
-        ScriptSegmentModel(id="s5", chapter_id="c1", order_index=1, text='"Then move!"', is_dialogue=True),
-        ScriptSegmentModel(id="s6", chapter_id="c1", order_index=2, text="Rain hammered the glass.", is_dialogue=False),
+        ScriptSegmentModel(
+            id="s4",
+            chapter_id="c1",
+            order_index=0,
+            text="The wind howled outside.",
+            is_dialogue=False,
+        ),
+        ScriptSegmentModel(
+            id="s5", chapter_id="c1", order_index=1, text='"Then move!"', is_dialogue=True
+        ),
+        ScriptSegmentModel(
+            id="s6",
+            chapter_id="c1",
+            order_index=2,
+            text="Rain hammered the glass.",
+            is_dialogue=False,
+        ),
     ]
     assert StageBTaggingService.classify_attribution_difficulty(explicit_segs, 0) == "explicit"
     assert StageBTaggingService.classify_attribution_difficulty(anaphoric_segs, 0) == "anaphoric"
     assert StageBTaggingService.classify_attribution_difficulty(implicit_segs, 1) == "implicit"
-
-
-
-
-
-
-
-

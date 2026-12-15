@@ -92,8 +92,16 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_take_edit_revisions_take_active", table_name="segment_take_edit_revisions")
     op.drop_index("ix_take_edit_revisions_take_rev", table_name="segment_take_edit_revisions")
-    op.drop_index("ix_segment_take_edit_revisions_project_id", table_name="segment_take_edit_revisions")
-    op.drop_index("ix_segment_take_edit_revisions_chapter_id", table_name="segment_take_edit_revisions")
-    op.drop_index("ix_segment_take_edit_revisions_segment_id", table_name="segment_take_edit_revisions")
-    op.drop_index("ix_segment_take_edit_revisions_take_id", table_name="segment_take_edit_revisions")
+    op.drop_index(
+        "ix_segment_take_edit_revisions_project_id", table_name="segment_take_edit_revisions"
+    )
+    op.drop_index(
+        "ix_segment_take_edit_revisions_chapter_id", table_name="segment_take_edit_revisions"
+    )
+    op.drop_index(
+        "ix_segment_take_edit_revisions_segment_id", table_name="segment_take_edit_revisions"
+    )
+    op.drop_index(
+        "ix_segment_take_edit_revisions_take_id", table_name="segment_take_edit_revisions"
+    )
     op.drop_table("segment_take_edit_revisions")

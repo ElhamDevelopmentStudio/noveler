@@ -7,11 +7,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.chapter import ChapterModel, ScriptSegmentModel
-from app.models.character import CharacterModel
 from app.models.project import ProjectModel
 from app.schemas.tagged_dataset import TaggedProjectSummaryResponse
 from app.services.attachment import AttachmentService
-from novelova_core.exceptions import NotFoundError, ValidationError
+from novelova_core.exceptions import NotFoundError
 from novelova_core.logging import setup_logger
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -75,7 +74,9 @@ class TaggedDatasetExporterService:
         tagged_words_map = {r.project_id: int(r.total_words or 0) for r in tagged_ch_rows}
 
         # 4. Query segment statistics for tagged chapters via SQL join (avoids giant IN-clause on 1,000+ chapters)
-        seg_stats_map: dict[str, dict[str, int]] = {p_id: {"total": 0, "dialogue": 0} for p_id in project_ids}
+        seg_stats_map: dict[str, dict[str, int]] = {
+            p_id: {"total": 0, "dialogue": 0} for p_id in project_ids
+        }
 
         if any(tagged_ch_map.values()):
             seg_stmt = (
@@ -194,12 +195,15 @@ class TaggedDatasetExporterService:
                     {
                         "name": c.name,
                         "gender": c.gender,
-                        "role": c.role_description or ("Protagonist" if c.is_general else "Character"),
+                        "role": c.role_description
+                        or ("Protagonist" if c.is_general else "Character"),
                         "aliases": c.aliases or [],
                         "dialogue_count": c.dialogue_count,
                         "assigned_voice": c.assigned_voice_name,
                     }
-                    for c in sorted(project.characters, key=lambda x: x.dialogue_count, reverse=True)
+                    for c in sorted(
+                        project.characters, key=lambda x: x.dialogue_count, reverse=True
+                    )
                 ]
 
                 proj_settings = project.settings or {}
@@ -220,8 +224,12 @@ class TaggedDatasetExporterService:
                     )
                     sample_texts = [t for t in sample_segs_res.scalars().all() if t]
                     narrative_pov = {
-                        "mode": "first_person" if any("I " in t for t in sample_texts) else "third_person",
-                        "protagonist": next((c.name for c in project.characters if c.dialogue_count > 100), None),
+                        "mode": "first_person"
+                        if any("I " in t for t in sample_texts)
+                        else "third_person",
+                        "protagonist": next(
+                            (c.name for c in project.characters if c.dialogue_count > 100), None
+                        ),
                     }
 
                 proj_info = {
@@ -259,7 +267,9 @@ class TaggedDatasetExporterService:
                         "",
                     ]
                     for c in char_roster:
-                        aliases_str = f" [Aliases: {', '.join(c['aliases'])}]" if c["aliases"] else ""
+                        aliases_str = (
+                            f" [Aliases: {', '.join(c['aliases'])}]" if c["aliases"] else ""
+                        )
                         char_txt.append(f"- {c['name']} ({c['gender']}) - {c['role']}{aliases_str}")
                     zf.writestr(f"{p_slug}/character_roster.txt", "\n".join(char_txt))
 
@@ -269,12 +279,19 @@ class TaggedDatasetExporterService:
                     chap_chunk = chapters[chunk_start : chunk_start + EXPORT_CHAPTER_CHUNK]
                     chunk_ids = [c.id for c in chap_chunk]
                     seg_rows = (
-                        await db.execute(
-                            select(ScriptSegmentModel)
-                            .where(ScriptSegmentModel.chapter_id.in_(chunk_ids))
-                            .order_by(ScriptSegmentModel.chapter_id, ScriptSegmentModel.order_index.asc())
+                        (
+                            await db.execute(
+                                select(ScriptSegmentModel)
+                                .where(ScriptSegmentModel.chapter_id.in_(chunk_ids))
+                                .order_by(
+                                    ScriptSegmentModel.chapter_id,
+                                    ScriptSegmentModel.order_index.asc(),
+                                )
+                            )
                         )
-                    ).scalars().all()
+                        .scalars()
+                        .all()
+                    )
                     segs_by_chapter: dict[str, list[ScriptSegmentModel]] = {}
                     for seg in seg_rows:
                         segs_by_chapter.setdefault(seg.chapter_id, []).append(seg)
@@ -289,7 +306,9 @@ class TaggedDatasetExporterService:
                         names_in_ch = {
                             s.speaker
                             for s in sorted_segs
-                            if s.speaker and s.speaker != "Narrator" and s.speaker != "System / Interface"
+                            if s.speaker
+                            and s.speaker != "Narrator"
+                            and s.speaker != "System / Interface"
                         }
 
                         # JSON Format
@@ -400,15 +419,22 @@ class TaggedDatasetExporterService:
                                         },
                                         {
                                             "role": "user",
-                                            "content": json.dumps(prompt_user_content, ensure_ascii=False),
+                                            "content": json.dumps(
+                                                prompt_user_content, ensure_ascii=False
+                                            ),
                                         },
                                         {
                                             "role": "assistant",
-                                            "content": json.dumps({"attributions": ground_truth_attributions}, ensure_ascii=False),
+                                            "content": json.dumps(
+                                                {"attributions": ground_truth_attributions},
+                                                ensure_ascii=False,
+                                            ),
                                         },
                                     ],
                                 }
-                                combined_jsonl_lines.append(json.dumps(sample_line, ensure_ascii=False))
+                                combined_jsonl_lines.append(
+                                    json.dumps(sample_line, ensure_ascii=False)
+                                )
 
                         # TXT Format
                         else:
@@ -428,7 +454,9 @@ class TaggedDatasetExporterService:
                             ]
                             if names_in_ch:
                                 for name in sorted(names_in_ch):
-                                    char_match = next((c for c in char_roster if c["name"] == name), None)
+                                    char_match = next(
+                                        (c for c in char_roster if c["name"] == name), None
+                                    )
                                     gnd = char_match["gender"] if char_match else "unknown"
                                     txt_lines.append(f"- {name} ({gnd})")
                             else:
@@ -439,12 +467,18 @@ class TaggedDatasetExporterService:
                             for s in sorted_segs:
                                 if s.is_dialogue or s.delivery_type == "dialogue":
                                     speaker_str = s.speaker or "General Character"
-                                    gender_str = f" ({s.speaker_gender})" if s.speaker_gender else ""
+                                    gender_str = (
+                                        f" ({s.speaker_gender})" if s.speaker_gender else ""
+                                    )
                                     emo_str = f" | EMOTION: {s.emotion}" if s.emotion else ""
-                                    txt_lines.append(f"[{s.order_index:04d}] [DIALOGUE | SPEAKER: {speaker_str}{gender_str}{emo_str}]")
+                                    txt_lines.append(
+                                        f"[{s.order_index:04d}] [DIALOGUE | SPEAKER: {speaker_str}{gender_str}{emo_str}]"
+                                    )
                                     txt_lines.append(f"{s.text}\n")
                                 elif s.delivery_type == "internal_thought" or s.is_internal_thought:
-                                    txt_lines.append(f"[{s.order_index:04d}] [THOUGHT | SPEAKER: {s.speaker or 'Narrator'}]")
+                                    txt_lines.append(
+                                        f"[{s.order_index:04d}] [THOUGHT | SPEAKER: {s.speaker or 'Narrator'}]"
+                                    )
                                     txt_lines.append(f"{s.text}\n")
                                 elif s.delivery_type == "system_prompt":
                                     txt_lines.append(f"[{s.order_index:04d}] [SYSTEM PROMPT]")
@@ -453,16 +487,20 @@ class TaggedDatasetExporterService:
                                     txt_lines.append(f"[{s.order_index:04d}] [NARRATION]")
                                     txt_lines.append(f"{s.text}\n")
 
-                            zf.writestr(f"{p_slug}/chapters/{ch_filename}.txt", "\n".join(txt_lines))
+                            zf.writestr(
+                                f"{p_slug}/chapters/{ch_filename}.txt", "\n".join(txt_lines)
+                            )
 
                             # Append to combined text dataset
-                            combined_txt_lines.extend([
-                                "#" * 80,
-                                f"# BOOK: {project.title}",
-                                f"## CHAPTER {ch.chapter_number}: {ch.title}",
-                                "#" * 80,
-                                "",
-                            ])
+                            combined_txt_lines.extend(
+                                [
+                                    "#" * 80,
+                                    f"# BOOK: {project.title}",
+                                    f"## CHAPTER {ch.chapter_number}: {ch.title}",
+                                    "#" * 80,
+                                    "",
+                                ]
+                            )
                             combined_txt_lines.extend(txt_lines[7:])
                             combined_txt_lines.append("\n\n")
 
@@ -484,7 +522,9 @@ class TaggedDatasetExporterService:
                     "fine_tuning_samples_count": len(combined_jsonl_lines),
                     "fine_tuning_format": "Chat/Instruction JSON Lines (OpenAI / HuggingFace compatible)",
                 }
-                zf.writestr("dataset_manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
+                zf.writestr(
+                    "dataset_manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False)
+                )
 
                 if combined_jsonl_lines:
                     zf.writestr("fine_tuning_train.jsonl", "\n".join(combined_jsonl_lines) + "\n")
@@ -494,7 +534,7 @@ class TaggedDatasetExporterService:
                     "NOVELOVA TAGGED DIALOGUE DATASET MANIFEST",
                     "=" * 80,
                     f"Exported At: {datetime.now(UTC).isoformat()}",
-                    f"Format: Plain Text Annotated Script (.txt)",
+                    "Format: Plain Text Annotated Script (.txt)",
                     f"Total Projects: {len(projects_meta)}",
                     f"Total Chapters: {total_exported_chapters}",
                     f"Total Segments: {total_exported_segments:,}",

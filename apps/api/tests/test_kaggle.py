@@ -220,6 +220,7 @@ def test_kaggle_dataset_check_and_initialize(
 
 def test_account_to_response_handles_undecryptable_key():
     from datetime import UTC, datetime
+
     from app.api.v1.endpoints.kaggle import account_to_response
     from app.models.kaggle_account import KaggleAccountModel
 
@@ -240,5 +241,3 @@ def test_account_to_response_handles_undecryptable_key():
     assert resp.id == "acc-corrupted-1"
     assert resp.username == "broken_account"
     assert "re-enter" in resp.key_masked
-
-

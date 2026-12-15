@@ -56,14 +56,35 @@ VOICE_FILTER_FFMPEG_MAP: dict[str, str] = {
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Noveler GPU Audio Session Worker")
     parser.add_argument("--job-id", default=os.getenv("JOB_ID", ""), help="Unique Job ID")
-    parser.add_argument("--project-id", default=os.getenv("PROJECT_ID", ""), help="Target Project ID")
-    parser.add_argument("--tts-model", default=os.getenv("TTS_MODEL", "kokoro-82m"), help="TTS model engine")
-    parser.add_argument("--r2-endpoint", default=os.getenv("R2_ENDPOINT", ""), help="Cloudflare R2 Endpoint URL")
-    parser.add_argument("--r2-bucket", default=os.getenv("R2_BUCKET", "novelova"), help="Cloudflare R2 Bucket Name")
-    parser.add_argument("--r2-access-key", default=os.getenv("R2_ACCESS_KEY", ""), help="R2 Access Key ID")
-    parser.add_argument("--r2-secret-key", default=os.getenv("R2_SECRET_KEY", ""), help="R2 Secret Access Key")
-    parser.add_argument("--manifest-path", default=os.getenv("MANIFEST_PATH", ""), help="Local manifest path override")
-    parser.add_argument("--hot-session-seconds", type=int, default=int(os.getenv("HOT_SESSION_SECONDS", "14400")), help="Hot session timeout in seconds (default 4 hours)")
+    parser.add_argument(
+        "--project-id", default=os.getenv("PROJECT_ID", ""), help="Target Project ID"
+    )
+    parser.add_argument(
+        "--tts-model", default=os.getenv("TTS_MODEL", "kokoro-82m"), help="TTS model engine"
+    )
+    parser.add_argument(
+        "--r2-endpoint", default=os.getenv("R2_ENDPOINT", ""), help="Cloudflare R2 Endpoint URL"
+    )
+    parser.add_argument(
+        "--r2-bucket", default=os.getenv("R2_BUCKET", "novelova"), help="Cloudflare R2 Bucket Name"
+    )
+    parser.add_argument(
+        "--r2-access-key", default=os.getenv("R2_ACCESS_KEY", ""), help="R2 Access Key ID"
+    )
+    parser.add_argument(
+        "--r2-secret-key", default=os.getenv("R2_SECRET_KEY", ""), help="R2 Secret Access Key"
+    )
+    parser.add_argument(
+        "--manifest-path",
+        default=os.getenv("MANIFEST_PATH", ""),
+        help="Local manifest path override",
+    )
+    parser.add_argument(
+        "--hot-session-seconds",
+        type=int,
+        default=int(os.getenv("HOT_SESSION_SECONDS", "14400")),
+        help="Hot session timeout in seconds (default 4 hours)",
+    )
     return parser.parse_args()
 
 
@@ -103,7 +124,16 @@ def init_kokoro_model(tts_model: str):
     except ImportError:
         logger.info("Installing kokoro-onnx, soundfile, and onnxruntime-gpu...")
         subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-q", "kokoro-onnx", "soundfile", "onnxruntime-gpu"],
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "install",
+                "-q",
+                "kokoro-onnx",
+                "soundfile",
+                "onnxruntime-gpu",
+            ],
             check=False,
         )
         try:
@@ -130,8 +160,12 @@ def init_kokoro_model(tts_model: str):
             if "voices-v1.0.bin" in files:
                 candidate_voices.insert(0, os.path.join(root, "voices-v1.0.bin"))
 
-    onnx_path = next((p for p in candidate_onnx if os.path.exists(p)), "/kaggle/working/kokoro-v1.0.onnx")
-    voices_path = next((p for p in candidate_voices if os.path.exists(p)), "/kaggle/working/voices-v1.0.bin")
+    onnx_path = next(
+        (p for p in candidate_onnx if os.path.exists(p)), "/kaggle/working/kokoro-v1.0.onnx"
+    )
+    voices_path = next(
+        (p for p in candidate_voices if os.path.exists(p)), "/kaggle/working/voices-v1.0.bin"
+    )
 
     os.makedirs(os.path.dirname(onnx_path) or ".", exist_ok=True)
     os.makedirs(os.path.dirname(voices_path) or ".", exist_ok=True)
@@ -174,6 +208,7 @@ def init_kokoro_model(tts_model: str):
 # Sound Effects, Voice Filters & Atmosphere Mixing Routines
 # ==============================================================================
 
+
 def clean_text_for_foley(text: str, sfx_cues: list[dict[str, Any]] | None) -> str:
     """Strip words replaced by Foley cues from the text so TTS model skips vocalizing them."""
     if not text or not sfx_cues:
@@ -214,11 +249,16 @@ def apply_voice_filter(
             cmd = [
                 ffmpeg_bin,
                 "-y",
-                "-i", in_path,
-                "-af", VOICE_FILTER_FFMPEG_MAP[filter_id],
-                "-ar", str(sample_rate),
-                "-ac", "1",
-                "-c:a", "pcm_s16le",
+                "-i",
+                in_path,
+                "-af",
+                VOICE_FILTER_FFMPEG_MAP[filter_id],
+                "-ar",
+                str(sample_rate),
+                "-ac",
+                "1",
+                "-c:a",
+                "pcm_s16le",
                 out_path,
             ]
             res = subprocess.run(cmd, capture_output=True, timeout=10)
@@ -236,7 +276,7 @@ def apply_voice_filter(
 
     # Pure Python DSP Fallback
     try:
-        samples = list(struct.unpack(f"<{len(pcm_bytes)//2}h", pcm_bytes))
+        samples = list(struct.unpack(f"<{len(pcm_bytes) // 2}h", pcm_bytes))
         num_samples = len(samples)
         out_samples = list(samples)
 
@@ -248,7 +288,9 @@ def apply_voice_filter(
         elif filter_id in ("telepathic", "reverb", "megaphone"):
             delay = int(sample_rate * 0.08)
             for i in range(delay, num_samples):
-                out_samples[i] = max(-32768, min(32767, int(samples[i] + out_samples[i - delay] * 0.45)))
+                out_samples[i] = max(
+                    -32768, min(32767, int(samples[i] + out_samples[i - delay] * 0.45))
+                )
         elif filter_id in ("radio", "telephone"):
             w = 5
             for i in range(w, num_samples - w):
@@ -260,7 +302,9 @@ def apply_voice_filter(
         return pcm_bytes
 
 
-def generate_procedural_foley(name: str, duration_ms: int = 700, volume: float = 1.0, sample_rate: int = 24000) -> bytes:
+def generate_procedural_foley(
+    name: str, duration_ms: int = 700, volume: float = 1.0, sample_rate: int = 24000
+) -> bytes:
     """Generate clean procedural Foley sound when offline or when sample file is not yet cached."""
     num_samples = int(sample_rate * (duration_ms / 1000.0))
     samples = []
@@ -288,13 +332,17 @@ def generate_procedural_foley(name: str, duration_ms: int = 700, volume: float =
         for i in range(num_samples):
             t = i / float(sample_rate)
             decay = math.exp(-t * 6.0)
-            tone = 0.7 * math.sin(2.0 * math.pi * 520.0 * t) + 0.3 * math.sin(2.0 * math.pi * 1040.0 * t)
+            tone = 0.7 * math.sin(2.0 * math.pi * 520.0 * t) + 0.3 * math.sin(
+                2.0 * math.pi * 1040.0 * t
+            )
             samples.append(max(-32768, min(32767, int(22000 * volume * decay * tone))))
 
     return struct.pack(f"<{len(samples)}h", *samples)
 
 
-def generate_procedural_atmosphere(name: str, duration_ms: int, volume: float = 0.2, sample_rate: int = 24000) -> list[int]:
+def generate_procedural_atmosphere(
+    name: str, duration_ms: int, volume: float = 0.2, sample_rate: int = 24000
+) -> list[int]:
     """Generate ambient environmental audio samples across a scene duration."""
     num_samples = int(sample_rate * (duration_ms / 1000.0))
     samples = []
@@ -312,14 +360,16 @@ def generate_procedural_atmosphere(name: str, duration_ms: int, volume: float = 
 
         if any(k in name_l for k in ("ocean", "wave", "sea", "water")):
             swell = (math.sin(2.0 * math.pi * t / 3.5) + 1.0) / 2.0
-            noise = (math.sin(i * 311.7) % 1.0 - 0.5)
+            noise = math.sin(i * 311.7) % 1.0 - 0.5
             val = int(18000 * volume * env * (0.3 + 0.7 * swell) * noise)
         elif any(k in name_l for k in ("rain", "storm")):
-            noise = (math.sin(i * 123.456) % 1.0 - 0.5)
+            noise = math.sin(i * 123.456) % 1.0 - 0.5
             rumble = 0.3 * math.sin(2.0 * math.pi * 32.0 * t)
             val = int(16000 * volume * env * (noise * 0.7 + rumble * 0.3))
         else:
-            hum = 0.5 * math.sin(2.0 * math.pi * 55.0 * t) + 0.5 * math.sin(2.0 * math.pi * 110.0 * t)
+            hum = 0.5 * math.sin(2.0 * math.pi * 55.0 * t) + 0.5 * math.sin(
+                2.0 * math.pi * 110.0 * t
+            )
             val = int(10000 * volume * env * hum)
 
         samples.append(max(-32768, min(32767, val)))
@@ -367,6 +417,7 @@ def build_atmosphere_spans(segments_with_timings: list[dict[str, Any]]) -> list[
 # Worker Execution
 # ==============================================================================
 
+
 def run_worker_session(args: argparse.Namespace) -> None:
     logger.info("=====================================================")
     logger.info("🎧 Noveler GPU Session Worker Starting")
@@ -394,7 +445,9 @@ def run_worker_session(args: argparse.Namespace) -> None:
         try:
             obj = s3.get_object(Bucket=args.r2_bucket, Key=manifest_key)
             manifest = json.loads(obj["Body"].read().decode("utf-8"))
-            logger.info("Fetched manifest from R2: %d chapters found", len(manifest.get("chapters", [])))
+            logger.info(
+                "Fetched manifest from R2: %d chapters found", len(manifest.get("chapters", []))
+            )
         except Exception as exc:
             logger.warning("Could not fetch remote manifest from R2 (%s): %s", manifest_key, exc)
 
@@ -407,13 +460,19 @@ def run_worker_session(args: argparse.Namespace) -> None:
     sfx_library = manifest.get("sfx_library", {})
     custom_voices = manifest.get("custom_voices", {})
 
-    logger.info("Loaded %d custom cloned voices, %d SFX library entries", len(custom_voices), len(sfx_library))
+    logger.info(
+        "Loaded %d custom cloned voices, %d SFX library entries",
+        len(custom_voices),
+        len(sfx_library),
+    )
 
     for ch in chapters:
         ch_num = ch.get("chapter_number", 1)
         ch_title = ch.get("title", f"Chapter {ch_num}")
         segments = ch.get("segments", [])
-        logger.info("Synthesizing Chapter %s: '%s' (%d segments)...", ch_num, ch_title, len(segments))
+        logger.info(
+            "Synthesizing Chapter %s: '%s' (%d segments)...", ch_num, ch_title, len(segments)
+        )
 
         alignments: list[dict[str, Any]] = []
         current_ms = 0
@@ -448,16 +507,38 @@ def run_worker_session(args: argparse.Namespace) -> None:
                         voice_name = "bm_fable"
                     elif "system" in spk_lower:
                         voice_name = "af_heart"
-                    elif "deculein" in spk_lower or "woojin" in spk_lower or "mc" in v_name or "main character" in v_name:
+                    elif (
+                        "deculein" in spk_lower
+                        or "woojin" in spk_lower
+                        or "mc" in v_name
+                        or "main character" in v_name
+                    ):
                         voice_name = "am_adam"
                     elif gender == "female":
-                        fem_palette = ["af_sarah", "af_bella", "af_nicole", "af_sky", "bf_emma", "bf_isabella"]
+                        fem_palette = [
+                            "af_sarah",
+                            "af_bella",
+                            "af_nicole",
+                            "af_sky",
+                            "bf_emma",
+                            "bf_isabella",
+                        ]
                         voice_name = fem_palette[abs(hash(speaker)) % len(fem_palette)]
                     else:
-                        male_palette = ["am_michael", "am_echo", "am_eric", "am_liam", "am_onyx", "bm_george", "bm_daniel"]
+                        male_palette = [
+                            "am_michael",
+                            "am_echo",
+                            "am_eric",
+                            "am_liam",
+                            "am_onyx",
+                            "bm_george",
+                            "bm_daniel",
+                        ]
                         voice_name = male_palette[abs(hash(speaker)) % len(male_palette)]
 
-                    samples, sr = kokoro_model.create(clean_text, voice=voice_name, speed=1.0, lang="en-us")
+                    samples, sr = kokoro_model.create(
+                        clean_text, voice=voice_name, speed=1.0, lang="en-us"
+                    )
                     audio_int16 = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16)
                     seg_frames.extend(audio_int16.tobytes())
                     dur_ms = max(dur_ms, int((len(samples) / float(sr)) * 1000))
@@ -472,13 +553,22 @@ def run_worker_session(args: argparse.Namespace) -> None:
                 for i in range(num_samples):
                     t = i / float(sample_rate)
                     env = 0.5 + 0.5 * math.sin(2.0 * math.pi * 3.5 * t)
-                    val = int(8000 * env * (0.6 * math.sin(2.0 * math.pi * f0 * t) + 0.4 * math.sin(2.0 * math.pi * 2.0 * f0 * t)))
+                    val = int(
+                        8000
+                        * env
+                        * (
+                            0.6 * math.sin(2.0 * math.pi * f0 * t)
+                            + 0.4 * math.sin(2.0 * math.pi * 2.0 * f0 * t)
+                        )
+                    )
                     samples.append(max(-32768, min(32767, val)))
                 seg_frames.extend(struct.pack(f"<{len(samples)}h", *samples))
 
             # Apply character or segment DSP voice filter
             if voice_filter_id and seg_frames:
-                seg_frames = bytearray(apply_voice_filter(bytes(seg_frames), voice_filter_id, sample_rate))
+                seg_frames = bytearray(
+                    apply_voice_filter(bytes(seg_frames), voice_filter_id, sample_rate)
+                )
 
             # Splice Foley cues (Replace and/or After)
             final_seg_pcm = bytearray()
@@ -486,7 +576,9 @@ def run_worker_session(args: argparse.Namespace) -> None:
                 if cue.get("action") == "replace":
                     name = cue.get("name") or cue.get("target_text") or "boom"
                     vol = float(cue.get("volume", 1.0) or 1.0)
-                    fb = generate_procedural_foley(name, duration_ms=750, volume=vol, sample_rate=sample_rate)
+                    fb = generate_procedural_foley(
+                        name, duration_ms=750, volume=vol, sample_rate=sample_rate
+                    )
                     final_seg_pcm.extend(fb)
                     if seg_frames:
                         final_seg_pcm.extend(b"\x00" * int(sample_rate * 0.06 * 2))
@@ -500,7 +592,9 @@ def run_worker_session(args: argparse.Namespace) -> None:
                     vol = float(cue.get("volume", 1.0) or 1.0)
                     if final_seg_pcm:
                         final_seg_pcm.extend(b"\x00" * int(sample_rate * 0.05 * 2))
-                    fb = generate_procedural_foley(name, duration_ms=750, volume=vol, sample_rate=sample_rate)
+                    fb = generate_procedural_foley(
+                        name, duration_ms=750, volume=vol, sample_rate=sample_rate
+                    )
                     final_seg_pcm.extend(fb)
 
             if not final_seg_pcm:
@@ -558,18 +652,20 @@ def run_worker_session(args: argparse.Namespace) -> None:
                 except Exception as exc:
                     logger.warning("Could not upload segment receipt: %s", exc)
 
-            alignments.append({
-                "segment_id": seg_id,
-                "order_index": seg.get("order_index", 0),
-                "atmosphere_id": seg.get("atmosphere_id"),
-                "atmosphere_name": seg.get("atmosphere_name"),
-                "atmosphere_volume": seg.get("atmosphere_volume"),
-                "start_ms": start_ms,
-                "end_ms": end_ms,
-                "duration_ms": dur_ms,
-                "storage_key": seg_take_key,
-                "audio_url": seg_audio_url,
-            })
+            alignments.append(
+                {
+                    "segment_id": seg_id,
+                    "order_index": seg.get("order_index", 0),
+                    "atmosphere_id": seg.get("atmosphere_id"),
+                    "atmosphere_name": seg.get("atmosphere_name"),
+                    "atmosphere_volume": seg.get("atmosphere_volume"),
+                    "start_ms": start_ms,
+                    "end_ms": end_ms,
+                    "duration_ms": dur_ms,
+                    "storage_key": seg_take_key,
+                    "audio_url": seg_audio_url,
+                }
+            )
 
             # 300ms inter-segment natural pacing
             current_ms = end_ms + 300
@@ -578,8 +674,13 @@ def run_worker_session(args: argparse.Namespace) -> None:
         # Overlay Scene Atmosphere Beds across chapter timeline
         atmo_spans = build_atmosphere_spans(alignments)
         if atmo_spans and full_audio_frames:
-            logger.info("Overlaying %d scene atmosphere bed(s) onto master chapter audio...", len(atmo_spans))
-            master_samples = list(struct.unpack(f"<{len(full_audio_frames)//2}h", full_audio_frames))
+            logger.info(
+                "Overlaying %d scene atmosphere bed(s) onto master chapter audio...",
+                len(atmo_spans),
+            )
+            master_samples = list(
+                struct.unpack(f"<{len(full_audio_frames) // 2}h", full_audio_frames)
+            )
             total_samples = len(master_samples)
 
             for span in atmo_spans:
@@ -590,7 +691,9 @@ def run_worker_session(args: argparse.Namespace) -> None:
                 d_ms = max(500, e_ms - s_ms)
                 start_i = int(sample_rate * (s_ms / 1000.0))
 
-                amb_samples = generate_procedural_atmosphere(name, duration_ms=d_ms, volume=vol, sample_rate=sample_rate)
+                amb_samples = generate_procedural_atmosphere(
+                    name, duration_ms=d_ms, volume=vol, sample_rate=sample_rate
+                )
                 mix_len = min(len(amb_samples), total_samples - start_i)
                 for i in range(mix_len):
                     idx = start_i + i
@@ -652,7 +755,9 @@ def run_worker_session(args: argparse.Namespace) -> None:
         del full_audio_frames
         gc.collect()
 
-    logger.info("Manifest processing complete. Zero-waste quota optimization: terminating worker session immediately.")
+    logger.info(
+        "Manifest processing complete. Zero-waste quota optimization: terminating worker session immediately."
+    )
     return
 
     logger.info("GPU Session Worker execution finished cleanly.")

@@ -4,7 +4,6 @@ Eliminates TCP and TLS handshake overhead across sequential external calls
 (Kaggle API, Telegram bot dispatch, remote audio chunk downloads).
 """
 
-from typing import Any
 import httpx
 from novelova_core.logging import setup_logger
 

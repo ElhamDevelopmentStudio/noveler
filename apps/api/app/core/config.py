@@ -74,9 +74,7 @@ class Settings(BaseSettings):
                 except json.JSONDecodeError:
                     pass
             return [
-                i.strip().strip("\"'").rstrip("/")
-                for i in raw.split(",")
-                if i.strip().strip("\"'")
+                i.strip().strip("\"'").rstrip("/") for i in raw.split(",") if i.strip().strip("\"'")
             ]
         return []
 

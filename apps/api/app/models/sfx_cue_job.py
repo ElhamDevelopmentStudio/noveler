@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.db.base import Base
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 

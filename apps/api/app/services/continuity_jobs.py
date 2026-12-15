@@ -186,10 +186,17 @@ class ContinuityJobService:
                 cancel_check=is_cancelled,
                 progress_cb=update_progress_sync,
             )
-            for k in ("prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens", "chapters_extracted"):
+            for k in (
+                "prompt_tokens",
+                "completion_tokens",
+                "total_tokens",
+                "cached_tokens",
+                "chapters_extracted",
+            ):
                 combined_usage[k] += int(deep_usage.get(k) or 0)
             combined_usage["estimated_cost_usd"] = round(
-                combined_usage["estimated_cost_usd"] + float(deep_usage.get("estimated_cost_usd") or 0.0),
+                combined_usage["estimated_cost_usd"]
+                + float(deep_usage.get("estimated_cost_usd") or 0.0),
                 6,
             )
 
@@ -219,10 +226,17 @@ class ContinuityJobService:
                 cancel_check=is_cancelled,
                 progress_cb=update_progress_sync,
             )
-            for k in ("prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens", "adjudicated_count"):
+            for k in (
+                "prompt_tokens",
+                "completion_tokens",
+                "total_tokens",
+                "cached_tokens",
+                "adjudicated_count",
+            ):
                 combined_usage[k] += int(adj_usage.get(k) or 0)
             combined_usage["estimated_cost_usd"] = round(
-                combined_usage["estimated_cost_usd"] + float(adj_usage.get("estimated_cost_usd") or 0.0),
+                combined_usage["estimated_cost_usd"]
+                + float(adj_usage.get("estimated_cost_usd") or 0.0),
                 6,
             )
 
@@ -242,7 +256,11 @@ class ContinuityJobService:
             project_id=project_id,
             run_id=run.id,
             candidates=candidates,
-            full_project_scan=(payload.chapter_start is None and payload.chapter_end is None and not payload.categories),
+            full_project_scan=(
+                payload.chapter_start is None
+                and payload.chapter_end is None
+                and not payload.categories
+            ),
             db=db,
         )
 

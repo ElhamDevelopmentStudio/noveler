@@ -4,9 +4,9 @@ import uuid
 import wave
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from app.core.config import settings
+from app.core.storage import get_cached_presigned_url, get_s3_client
 from app.models.sfx import SFXModel
 from app.schemas.sfx import (
     ApplyFoleyResponseSchema,
@@ -15,7 +15,6 @@ from app.schemas.sfx import (
     ScanFoleyResponseSchema,
     SFXResponseSchema,
 )
-from app.core.storage import get_cached_presigned_url, get_s3_client
 from app.services.attachment import AttachmentService
 from fastapi import UploadFile
 from novelova_core.exceptions import ForbiddenError, NotFoundError, ValidationError
@@ -149,9 +148,7 @@ class SFXService:
         """Fetch sound effects for the user with optional Bank/Draft, Favorites, and Looping filters."""
         stmt = select(SFXModel).where(SFXModel.user_id == user_id)
         if project_id:
-            stmt = stmt.where(
-                or_(SFXModel.is_global.is_(True), SFXModel.project_id == project_id)
-            )
+            stmt = stmt.where(or_(SFXModel.is_global.is_(True), SFXModel.project_id == project_id))
         if category and category.lower() in VALID_CATEGORIES:
             stmt = stmt.where(SFXModel.category == category.lower())
         if status in ("bank", "draft"):
@@ -274,7 +271,13 @@ class SFXService:
         db.add(item)
         await db.commit()
         await db.refresh(item)
-        logger.info("Created sound effect '%s' (%s, cat: %s) for user %s", item.name, item.id, item.category, user_id)
+        logger.info(
+            "Created sound effect '%s' (%s, cat: %s) for user %s",
+            item.name,
+            item.id,
+            item.category,
+            user_id,
+        )
         return item
 
     @classmethod
@@ -348,7 +351,9 @@ class SFXService:
     ) -> ScanFoleyResponseSchema:
         """Scan project chapters for occurrences of triggers for this Foley sound effect."""
         item = await cls.get_sfx_by_id(sfx_id, user_id, db)
-        search_triggers = triggers if triggers is not None and len(triggers) > 0 else (item.triggers or [])
+        search_triggers = (
+            triggers if triggers is not None and len(triggers) > 0 else (item.triggers or [])
+        )
         clean_triggers = [t.strip() for t in search_triggers if t and t.strip()]
 
         if not clean_triggers:
@@ -362,7 +367,9 @@ class SFXService:
         sorted_triggers = sorted(clean_triggers, key=len, reverse=True)
         escaped_patterns = [re.escape(t) for t in sorted_triggers]
         # Match trigger words with word boundary or surrounded by punctuation
-        pattern = re.compile(rf"(?:\b|_)(?:{'|'.join(escaped_patterns)})(?:\b|_|[!?.,;:—\-]*)", re.IGNORECASE)
+        pattern = re.compile(
+            rf"(?:\b|_)(?:{'|'.join(escaped_patterns)})(?:\b|_|[!?.,;:—\-]*)", re.IGNORECASE
+        )
 
         from app.models.chapter import ChapterModel, ScriptSegmentModel
 
@@ -371,12 +378,14 @@ class SFXService:
             .join(ChapterModel, ScriptSegmentModel.chapter_id == ChapterModel.id)
             .where(
                 ChapterModel.project_id == project_id,
-                or_(*[ScriptSegmentModel.text.ilike(f"%{t}%") for t in clean_triggers])
+                or_(*[ScriptSegmentModel.text.ilike(f"%{t}%") for t in clean_triggers]),
             )
         )
         if chapter_ids:
             stmt = stmt.where(ChapterModel.id.in_(chapter_ids))
-        stmt = stmt.order_by(ChapterModel.chapter_number.asc(), ScriptSegmentModel.order_index.asc()).limit(300)
+        stmt = stmt.order_by(
+            ChapterModel.chapter_number.asc(), ScriptSegmentModel.order_index.asc()
+        ).limit(300)
 
         results = await db.execute(stmt)
         rows = results.all()
@@ -471,7 +480,9 @@ class SFXService:
         segments = res.scalars().all()
 
         audio_url = cls.get_presigned_url(item.audio_storage_key) or ""
-        effective_vol = max(0.0, min(1.0, float(volume if volume is not None else item.default_volume)))
+        effective_vol = max(
+            0.0, min(1.0, float(volume if volume is not None else item.default_volume))
+        )
 
         applied_count = 0
         for seg in segments:

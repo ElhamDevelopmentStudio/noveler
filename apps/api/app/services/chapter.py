@@ -57,6 +57,8 @@ from app.schemas.chapter import (
     SegmentTakeEditHistoryResponse,
     SegmentTakeEditRevisionCreateSchema,
     SegmentTakeEditRevisionResponse,
+    SegmentTakeListResponse,
+    SegmentTakeResponse,
     VerifyChapterTakesResponse,
     VerifyChapterTakesSchema,
 )
@@ -69,7 +71,7 @@ from app.services.kaggle_worker import presign_r2_url_or_key
 from app.services.parser import QUOTE_SPAN_RE, WORDS_PER_MINUTE, ManuscriptParserService
 from novelova_core.exceptions import AppError, NotFoundError, ValidationError
 from novelova_core.logging import setup_logger
-from sqlalchemy import String, case, cast, delete, func, or_, select, update
+from sqlalchemy import String, cast, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, selectinload
 
@@ -149,7 +151,9 @@ class ChapterService:
         await db.execute(delete(ChapterModel).where(ChapterModel.project_id == project_id))
         # Clear stale tagging jobs only if we are NOT preserving tags
         if not tag_cache:
-            await db.execute(delete(TaggingJobModel).where(TaggingJobModel.project_id == project_id))
+            await db.execute(
+                delete(TaggingJobModel).where(TaggingJobModel.project_id == project_id)
+            )
         await db.flush()
 
         # Extract chapter data
@@ -199,7 +203,9 @@ class ChapterService:
             duration_sec = max(60, int((words / WORDS_PER_MINUTE) * 60))
 
             batch_num = ManuscriptParserService.compute_batch_number(chap_data["number"])
-            clean_title = chap_data.get("title", "").strip()[:500] or f"Chapter {chap_data['number']}"
+            clean_title = (
+                chap_data.get("title", "").strip()[:500] or f"Chapter {chap_data['number']}"
+            )
             chapter = ChapterModel(
                 id=str(uuid.uuid4()),
                 project_id=project.id,
@@ -220,14 +226,34 @@ class ChapterService:
                 clean_key = re.sub(r'[\s"\'“”‘’]+', " ", parsed_seg.text).strip().lower()
                 cached = tag_cache.get(clean_key) if tag_cache else None
 
-                seg_speaker = cached["speaker"] if cached else (parsed_seg.speaker if parsed_seg.speaker else ("Narrator" if not parsed_seg.is_dialogue else None))
-                seg_gender = cached["speaker_gender"] if cached else (parsed_seg.speaker_gender if parsed_seg.speaker_gender else ("neutral" if not parsed_seg.is_dialogue else None))
+                seg_speaker = (
+                    cached["speaker"]
+                    if cached
+                    else (
+                        parsed_seg.speaker
+                        if parsed_seg.speaker
+                        else ("Narrator" if not parsed_seg.is_dialogue else None)
+                    )
+                )
+                seg_gender = (
+                    cached["speaker_gender"]
+                    if cached
+                    else (
+                        parsed_seg.speaker_gender
+                        if parsed_seg.speaker_gender
+                        else ("neutral" if not parsed_seg.is_dialogue else None)
+                    )
+                )
                 seg_char_id = cached["character_id"] if cached else None
                 seg_delivery = cached["delivery_type"] if cached else parsed_seg.delivery_type
                 seg_emotion = cached["emotion"] if cached else None
                 seg_is_dialogue = cached["is_dialogue"] if cached else parsed_seg.is_dialogue
-                seg_is_thought = cached["is_internal_thought"] if cached else parsed_seg.is_internal_thought
-                seg_raw_tag = cached.get("raw_speaker_tag") if cached else parsed_seg.raw_speaker_tag
+                seg_is_thought = (
+                    cached["is_internal_thought"] if cached else parsed_seg.is_internal_thought
+                )
+                seg_raw_tag = (
+                    cached.get("raw_speaker_tag") if cached else parsed_seg.raw_speaker_tag
+                )
 
                 segment = ScriptSegmentModel(
                     id=str(uuid.uuid4()),
@@ -235,7 +261,9 @@ class ChapterService:
                     order_index=seg_idx,
                     text=parsed_seg.text,
                     delivery_type=str(seg_delivery)[:30] if seg_delivery else "narration",
-                    continuation_type=str(parsed_seg.continuation_type)[:30] if parsed_seg.continuation_type else "none",
+                    continuation_type=str(parsed_seg.continuation_type)[:30]
+                    if parsed_seg.continuation_type
+                    else "none",
                     parent_turn_id=parsed_seg.parent_turn_id,
                     dialogue_chain_id=parsed_seg.dialogue_chain_id,
                     raw_speaker_tag=str(seg_raw_tag)[:100] if seg_raw_tag else None,
@@ -353,7 +381,9 @@ class ChapterService:
                 affected_chapters_count += 1
                 total_words = sum(len((s.text or "").split()) for s in segments)
                 chapter.word_count = total_words
-                chapter.estimated_duration_seconds = max(60, int((total_words / WORDS_PER_MINUTE) * 60))
+                chapter.estimated_duration_seconds = max(
+                    60, int((total_words / WORDS_PER_MINUTE) * 60)
+                )
 
             # Commit periodically to keep transactions bounded
             if ch_idx % 20 == 0:
@@ -436,13 +466,22 @@ class ChapterService:
 
             if search:
                 s = f"%{search.strip()}%"
-                stmt = stmt.where(or_(ChapterModel.title.ilike(s), cast(ChapterModel.chapter_number, String).ilike(s)))
+                stmt = stmt.where(
+                    or_(
+                        ChapterModel.title.ilike(s),
+                        cast(ChapterModel.chapter_number, String).ilike(s),
+                    )
+                )
 
             cur = cursor if cursor is not None else 0
             if direction == "backward":
-                stmt = stmt.where(ChapterModel.order_index < cur).order_by(ChapterModel.order_index.desc())
+                stmt = stmt.where(ChapterModel.order_index < cur).order_by(
+                    ChapterModel.order_index.desc()
+                )
             else:
-                stmt = stmt.where(ChapterModel.order_index >= cur).order_by(ChapterModel.order_index.asc())
+                stmt = stmt.where(ChapterModel.order_index >= cur).order_by(
+                    ChapterModel.order_index.asc()
+                )
 
             stmt = stmt.limit(effective_limit + 1)
             result = await db.execute(stmt)
@@ -499,7 +538,11 @@ class ChapterService:
             if receipt.get("audio_url"):
                 chapter.audio_url = receipt["audio_url"]
             if receipt.get("alignments"):
-                align_map = {item["segment_id"]: item for item in receipt["alignments"] if "segment_id" in item}
+                align_map = {
+                    item["segment_id"]: item
+                    for item in receipt["alignments"]
+                    if "segment_id" in item
+                }
                 is_partial_receipt = len(align_map) < len(chapter.segments or [])
                 if not is_partial_receipt:
                     chapter.alignment_json = json.dumps(receipt["alignments"])
@@ -560,9 +603,13 @@ class ChapterService:
                             project_id=project_id,
                             take_number=next_num,
                             is_active=True,
-                            tts_model=live_snap.get("tts_model", receipt_model) if live_snap else receipt_model,
+                            tts_model=live_snap.get("tts_model", receipt_model)
+                            if live_snap
+                            else receipt_model,
                             voice_id=live_snap.get("voice_id") if live_snap else None,
-                            voice_audio_sha256=live_snap.get("voice_audio_sha256") if live_snap else None,
+                            voice_audio_sha256=live_snap.get("voice_audio_sha256")
+                            if live_snap
+                            else None,
                             instruction_text=s.emotion,
                             source_signature_sha256=live_sig,
                             source_signature_snapshot=live_snap,
@@ -604,11 +651,15 @@ class ChapterService:
                     )
                     await db.refresh(chapter)
                 except Exception as rebuild_err:
-                    logger.warning("Auto-rebuild chapter master after partial run failed: %s", rebuild_err)
+                    logger.warning(
+                        "Auto-rebuild chapter master after partial run failed: %s", rebuild_err
+                    )
 
             # Auto-vault chapter master audio to Google Drive & purge R2 buffer (Solution 1)
             try:
-                p_res = await db.execute(select(ProjectModel.title).where(ProjectModel.id == project_id))
+                p_res = await db.execute(
+                    select(ProjectModel.title).where(ProjectModel.id == project_id)
+                )
                 p_title = p_res.scalar_one_or_none() or "Novel"
 
                 await ChapterService.vault_chapter_to_gdrive(
@@ -674,7 +725,9 @@ class ChapterService:
                 remaining_segs = max(0, total_segs - completed_segs)
                 for s in chapter.segments or []:
                     if s.audio_status == "queued":
-                        s.audio_status = "complete" if (s.active_take_id or s.audio_url) else "pending"
+                        s.audio_status = (
+                            "complete" if (s.active_take_id or s.audio_url) else "pending"
+                        )
                 chapter.audio_job_status = "failed"
                 chapter.audio_job_error = (
                     f"Worker stalled (no new takes for {idle_mins}m). "
@@ -744,7 +797,11 @@ class ChapterService:
                 raw_key,
                 settings.R2_BUCKET,
             )
-            logger.info("Downloaded %d bytes from R2 for Chapter %d", len(audio_bytes), chapter.chapter_number)
+            logger.info(
+                "Downloaded %d bytes from R2 for Chapter %d",
+                len(audio_bytes),
+                chapter.chapter_number,
+            )
 
             safe_title = sanitize_folder_name(chapter.title)
             filename = f"Chapter_{chapter.chapter_number:02d}_{safe_title}.wav"
@@ -764,7 +821,9 @@ class ChapterService:
                 return False
 
             chapter.gdrive_file_id = vault_result["id"]
-            chapter.audio_url = f"/api/v1/projects/{chapter.project_id}/chapters/{chapter.id}/stream"
+            chapter.audio_url = (
+                f"/api/v1/projects/{chapter.project_id}/chapters/{chapter.id}/stream"
+            )
 
             if db:
                 await db.commit()
@@ -779,7 +838,9 @@ class ChapterService:
             # Purge master audio from R2 only after verified transfer
             try:
                 s3_client.delete_object(Bucket=settings.R2_BUCKET, Key=raw_key)
-                logger.info("Purged master audio from R2 after verified Google Drive transfer: %s", raw_key)
+                logger.info(
+                    "Purged master audio from R2 after verified Google Drive transfer: %s", raw_key
+                )
             except Exception as del_err:
                 logger.warning("Notice deleting %s from R2: %s", raw_key, del_err)
 
@@ -787,7 +848,9 @@ class ChapterService:
             try:
                 del_keys = []
                 for seg in getattr(chapter, "segments", []) or []:
-                    del_keys.append({"Key": f"projects/{chapter.project_id}/audio/takes/{seg.id}.wav"})
+                    del_keys.append(
+                        {"Key": f"projects/{chapter.project_id}/audio/takes/{seg.id}.wav"}
+                    )
                 if del_keys:
                     s3_client.delete_objects(
                         Bucket=settings.R2_BUCKET,
@@ -839,12 +902,19 @@ class ChapterService:
             take_cond = (
                 or_(
                     SegmentTakeModel.id.in_(take_ids),
-                    (SegmentTakeModel.segment_id.in_(seg_ids) & (SegmentTakeModel.is_active == True)),  # noqa: E712
+                    (
+                        SegmentTakeModel.segment_id.in_(seg_ids)
+                        & SegmentTakeModel.is_active.is_(True)
+                    ),
                 )
                 if take_ids
-                else (SegmentTakeModel.segment_id.in_(seg_ids) & (SegmentTakeModel.is_active == True))  # noqa: E712
+                else (
+                    SegmentTakeModel.segment_id.in_(seg_ids) & SegmentTakeModel.is_active.is_(True)
+                )
             )
-            takes_rows = list((await db.execute(select(SegmentTakeModel).where(take_cond))).scalars().all())
+            takes_rows = list(
+                (await db.execute(select(SegmentTakeModel).where(take_cond))).scalars().all()
+            )
             by_id = {t.id: t for t in takes_rows}
             by_seg = {t.segment_id: t for t in takes_rows if t.is_active}
             for s in sorted_segs:
@@ -857,7 +927,9 @@ class ChapterService:
         voice_ids: set[str] = set()
         if char_ids:
             chars = list(
-                (await db.execute(select(CharacterModel).where(CharacterModel.id.in_(char_ids)))).scalars().all()
+                (await db.execute(select(CharacterModel).where(CharacterModel.id.in_(char_ids))))
+                .scalars()
+                .all()
             )
             for c in chars:
                 char_voice_id_map[c.id] = c.assigned_voice_id
@@ -871,7 +943,9 @@ class ChapterService:
         voices_map: dict[str, VoiceModel] = {}
         if voice_ids:
             voices = list(
-                (await db.execute(select(VoiceModel).where(VoiceModel.id.in_(list(voice_ids))))).scalars().all()
+                (await db.execute(select(VoiceModel).where(VoiceModel.id.in_(list(voice_ids)))))
+                .scalars()
+                .all()
             )
             voices_map = {v.id: v for v in voices}
 
@@ -883,8 +957,10 @@ class ChapterService:
             take = active_takes_map.get(s.id)
             assigned_voice_id = char_voice_id_map.get(s.character_id) if s.character_id else None
             # If character has no voice assigned yet, fall back to the take's recorded voice_id if any
-            effective_voice_id = assigned_voice_id if assigned_voice_id is not None else (
-                take.voice_id if take else None
+            effective_voice_id = (
+                assigned_voice_id
+                if assigned_voice_id is not None
+                else (take.voice_id if take else None)
             )
             voice_obj = voices_map.get(effective_voice_id) if effective_voice_id else None
             voice_digest = (
@@ -892,8 +968,12 @@ class ChapterService:
                 if voice_obj
                 else (take.voice_audio_sha256 if take and not assigned_voice_id else None)
             )
-            effective_model = target_tts_model or (take.tts_model if take and take.tts_model else "qwen3-tts")
-            effective_model_version = take.tts_model_version if take and not target_tts_model else None
+            effective_model = target_tts_model or (
+                take.tts_model if take and take.tts_model else "qwen3-tts"
+            )
+            effective_model_version = (
+                take.tts_model_version if take and not target_tts_model else None
+            )
             take_cfg = (take.generation_config or {}) if take else {}
             effective_speed = take_cfg.get("speed")
 
@@ -995,7 +1075,9 @@ class ChapterService:
                 seg_resp.audio_url = presign_r2_url_or_key(seg_resp.audio_url)
             segments.append(seg_resp)
 
-        audio_url_presigned = presign_r2_url_or_key(chapter.audio_url) if chapter.audio_url else None
+        audio_url_presigned = (
+            presign_r2_url_or_key(chapter.audio_url) if chapter.audio_url else None
+        )
 
         return ChapterDetailResponse(
             id=chapter.id,
@@ -1017,7 +1099,9 @@ class ChapterService:
             created_at=chapter.created_at,
             updated_at=chapter.updated_at,
             segments=segments,
-            production_status=ChapterProductionStatusResponse.model_validate(production_status_dict),
+            production_status=ChapterProductionStatusResponse.model_validate(
+                production_status_dict
+            ),
         )
 
     @staticmethod
@@ -1036,7 +1120,9 @@ class ChapterService:
         res = await db.execute(stmt)
         segment = res.scalar_one_or_none()
         if not segment:
-            raise NotFoundError(f"Segment with ID '{segment_id}' not found in project '{project_id}'")
+            raise NotFoundError(
+                f"Segment with ID '{segment_id}' not found in project '{project_id}'"
+            )
 
         dump = payload.model_dump(exclude_unset=True)
 
@@ -1202,7 +1288,9 @@ class ChapterService:
         res = await db.execute(stmt)
         segment = res.scalar_one_or_none()
         if not segment:
-            raise NotFoundError(f"Segment with ID '{segment_id}' not found in project '{project_id}'")
+            raise NotFoundError(
+                f"Segment with ID '{segment_id}' not found in project '{project_id}'"
+            )
 
         split_idx = payload.split_index
         if split_idx <= 0 or split_idx >= len(segment.text):
@@ -1344,7 +1432,9 @@ class ChapterService:
         res = await db.execute(stmt)
         segment = res.scalar_one_or_none()
         if not segment:
-            raise NotFoundError(f"Segment with ID '{segment_id}' not found in project '{project_id}'")
+            raise NotFoundError(
+                f"Segment with ID '{segment_id}' not found in project '{project_id}'"
+            )
 
         if payload.direction == "previous":
             target_order = segment.order_index - 1
@@ -1357,7 +1447,10 @@ class ChapterService:
             if not neighbor:
                 raise ValidationError("No previous segment exists to merge with")
 
-            is_sys = (neighbor.delivery_type == "system_prompt" or segment.delivery_type == "system_prompt")
+            is_sys = (
+                neighbor.delivery_type == "system_prompt"
+                or segment.delivery_type == "system_prompt"
+            )
             joiner = "\n" if is_sys else " "
             neighbor.text = f"{neighbor.text.rstrip()}{joiner}{segment.text.lstrip()}".strip()
             if is_sys:
@@ -1396,7 +1489,10 @@ class ChapterService:
             if not neighbor:
                 raise ValidationError("No next segment exists to merge with")
 
-            is_sys = (segment.delivery_type == "system_prompt" or neighbor.delivery_type == "system_prompt")
+            is_sys = (
+                segment.delivery_type == "system_prompt"
+                or neighbor.delivery_type == "system_prompt"
+            )
             joiner = "\n" if is_sys else " "
             segment.text = f"{segment.text.rstrip()}{joiner}{neighbor.text.lstrip()}".strip()
             if is_sys:
@@ -1464,17 +1560,16 @@ class ChapterService:
         anchor = segments[0]
         to_delete = segments[1:]
 
-        is_sys = (
-            payload.target_delivery_type == "system_prompt"
-            or any(s.delivery_type == "system_prompt" for s in segments)
+        is_sys = payload.target_delivery_type == "system_prompt" or any(
+            s.delivery_type == "system_prompt" for s in segments
         )
         joiner = "\n" if is_sys else " "
         anchor.text = joiner.join(s.text.strip() for s in segments if s.text and s.text.strip())
 
         if payload.target_delivery_type:
             anchor.delivery_type = payload.target_delivery_type
-            anchor.is_dialogue = (payload.target_delivery_type == "dialogue")
-            anchor.is_internal_thought = (payload.target_delivery_type == "internal_thought")
+            anchor.is_dialogue = payload.target_delivery_type == "dialogue"
+            anchor.is_internal_thought = payload.target_delivery_type == "internal_thought"
         elif is_sys:
             anchor.delivery_type = "system_prompt"
             anchor.is_dialogue = False
@@ -1537,7 +1632,11 @@ class ChapterService:
 
         next_number = (max_num or 0) + 1
         next_order = (max_order if max_order is not None else -1) + 1
-        title = payload.title.strip() if (payload.title and payload.title.strip()) else f"Chapter {next_number}"
+        title = (
+            payload.title.strip()
+            if (payload.title and payload.title.strip())
+            else f"Chapter {next_number}"
+        )
 
         batch_num = ManuscriptParserService.compute_batch_number(next_number)
         new_chapter = ChapterModel(
@@ -1623,9 +1722,7 @@ class ChapterService:
         stmt = (
             select(ChapterModel)
             .options(defer(ChapterModel.alignment_json))
-            .where(
-                ChapterModel.id == chapter_id, ChapterModel.project_id == project_id
-            )
+            .where(ChapterModel.id == chapter_id, ChapterModel.project_id == project_id)
         )
         chapter = (await db.execute(stmt)).scalar_one_or_none()
         if not chapter:
@@ -1651,7 +1748,9 @@ class ChapterService:
         if not chapter:
             raise NotFoundError(f"Chapter '{chapter_id}' in project '{project_id}' not found")
 
-        await db.execute(delete(ScriptSegmentModel).where(ScriptSegmentModel.chapter_id == chapter_id))
+        await db.execute(
+            delete(ScriptSegmentModel).where(ScriptSegmentModel.chapter_id == chapter_id)
+        )
         await db.flush()
 
         text = payload.text.strip()
@@ -1830,7 +1929,11 @@ class ChapterService:
 
         user_stmt = select(UserModel).where(UserModel.id == user_id)
         user_obj = (await db.execute(user_stmt)).scalar_one_or_none()
-        chosen_model_id = payload.preferred_tts_model or (user_obj.preferred_tts_model if user_obj else "qwen3-tts") or "qwen3-tts"
+        chosen_model_id = (
+            payload.preferred_tts_model
+            or (user_obj.preferred_tts_model if user_obj else "qwen3-tts")
+            or "qwen3-tts"
+        )
         model_spec = get_model_spec(chosen_model_id)
 
         accounts_stmt = (
@@ -1897,7 +2000,9 @@ class ChapterService:
             raise NotFoundError(f"Chapter '{chapter_id}' in project '{project_id}' not found")
 
         if not chapter.segments or len(chapter.segments) == 0:
-            raise ValidationError("Cannot generate audio for an empty chapter. Please parse or paste chapter script first.")
+            raise ValidationError(
+                "Cannot generate audio for an empty chapter. Please parse or paste chapter script first."
+            )
 
         # 0. Explicit Google Colab single-chapter dispatch path
         if payload.colab_account_id:
@@ -1945,13 +2050,17 @@ class ChapterService:
                         chapter_id=chapter.id,
                         status=chapter.status,
                         kaggle_account_used=None,
-                        audio_url=presign_r2_url_or_key(chapter.audio_url) if chapter.audio_url else None,
+                        audio_url=presign_r2_url_or_key(chapter.audio_url)
+                        if chapter.audio_url
+                        else None,
                         estimated_duration_seconds=chapter.estimated_duration_seconds,
                         message="All chapter segments are already current. No speech regeneration needed.",
                     )
 
             dispatch_chapter = chapter
-            if payload.scope == "missing_and_stale" and len(target_segments) < len(chapter.segments):
+            if payload.scope == "missing_and_stale" and len(target_segments) < len(
+                chapter.segments
+            ):
                 detached_segs = [
                     ScriptSegmentModel(
                         id=s.id,
@@ -2000,7 +2109,8 @@ class ChapterService:
                 lane=lane,
                 chapters=[dispatch_chapter],
                 project=chapter.project,
-                user=user_obj_colab or UserModel(id=user_id or "system", email="", password_hash="", handle=""),
+                user=user_obj_colab
+                or UserModel(id=user_id or "system", email="", password_hash="", handle=""),
                 allow_dev_offline=payload.allow_dev_offline,
                 preferred_tts_model=payload.preferred_tts_model,
                 cache_to_dataset=False,
@@ -2040,9 +2150,7 @@ class ChapterService:
 
         if not accounts:
             chapter.audio_job_status = "failed"
-            chapter.audio_job_error = (
-                "No Kaggle account configured. Please add your Kaggle username and API key in Settings > Kaggle Accounts."
-            )
+            chapter.audio_job_error = "No Kaggle account configured. Please add your Kaggle username and API key in Settings > Kaggle Accounts."
             await db.commit()
             raise AppError(
                 "No Kaggle account configured. Please add your Kaggle credentials in Profile Settings > Kaggle Accounts to synthesize audio.",
@@ -2063,7 +2171,9 @@ class ChapterService:
         if payload.kaggle_account_id:
             candidate_accounts = [a for a in active_accounts if a.id == payload.kaggle_account_id]
             if not candidate_accounts:
-                raise NotFoundError(f"Selected Kaggle account '{payload.kaggle_account_id}' not found in active pool.")
+                raise NotFoundError(
+                    f"Selected Kaggle account '{payload.kaggle_account_id}' not found in active pool."
+                )
         else:
             # Sort candidate accounts: prefer available accounts, then probe
             candidate_accounts = [a for a in active_accounts if a.status != "failed"]
@@ -2074,12 +2184,22 @@ class ChapterService:
         for acc in candidate_accounts:
             # If account is already marked exhausted, record reason and skip unless testing offline
             if acc.status == "exhausted" and not payload.allow_dev_offline:
-                reset_hint = f" (resets {acc.estimated_reset_at.strftime('%Y-%m-%d %H:%M UTC')})" if acc.estimated_reset_at else ""
-                exhaustion_reasons.append(f"@{acc.username}: {acc.total_hours_used}h/30h used{reset_hint}")
+                reset_hint = (
+                    f" (resets {acc.estimated_reset_at.strftime('%Y-%m-%d %H:%M UTC')})"
+                    if acc.estimated_reset_at
+                    else ""
+                )
+                exhaustion_reasons.append(
+                    f"@{acc.username}: {acc.total_hours_used}h/30h used{reset_hint}"
+                )
                 continue
 
             raw_key = decrypt_secret(acc.encrypted_key)
-            if raw_key.startswith("KGAT_testdummy") or "dummy" in raw_key.lower() or payload.allow_dev_offline:
+            if (
+                raw_key.startswith("KGAT_testdummy")
+                or "dummy" in raw_key.lower()
+                or payload.allow_dev_offline
+            ):
                 # Test dummy credentials used in automated tests or dev mode
                 target_account = acc
                 break
@@ -2099,7 +2219,11 @@ class ChapterService:
                     acc.status = "exhausted"
                     acc.exhausted_at = datetime.now(UTC)
                     await db.commit()
-                    reset_str = f" (resets {probe['quota_refresh_time'][:10]})" if probe.get("quota_refresh_time") else ""
+                    reset_str = (
+                        f" (resets {probe['quota_refresh_time'][:10]})"
+                        if probe.get("quota_refresh_time")
+                        else ""
+                    )
                     exhaustion_reasons.append(
                         f"@{acc.username}: {probe['hours_used']}h/{probe['hours_allowed']}h used{reset_str}"
                     )
@@ -2122,7 +2246,11 @@ class ChapterService:
 
         if not target_account:
             chapter.audio_job_status = "failed"
-            reasons_summary = "; ".join(exhaustion_reasons) if exhaustion_reasons else "All accounts have exceeded 30h/week"
+            reasons_summary = (
+                "; ".join(exhaustion_reasons)
+                if exhaustion_reasons
+                else "All accounts have exceeded 30h/week"
+            )
             err_msg = (
                 f"Kaggle GPU quota is exhausted for this week ({reasons_summary}). "
                 "Please add another Kaggle account in Profile Settings > Kaggle Accounts or wait for your weekly reset."
@@ -2135,6 +2263,7 @@ class ChapterService:
 
         # 2. Sync characters from segments to ensure character_id is populated and stats are fresh
         from app.services.character import CharacterService
+
         await CharacterService.sync_characters_from_segments(chapter.project_id, db)
 
         # 2b. Resolve targeted segments based on requested scope ('all' vs 'missing_and_stale')
@@ -2166,7 +2295,9 @@ class ChapterService:
                     chapter_id=chapter.id,
                     status=chapter.status,
                     kaggle_account_used=None,
-                    audio_url=presign_r2_url_or_key(chapter.audio_url) if chapter.audio_url else None,
+                    audio_url=presign_r2_url_or_key(chapter.audio_url)
+                    if chapter.audio_url
+                    else None,
                     estimated_duration_seconds=chapter.estimated_duration_seconds,
                     message="All chapter segments are already current. No speech regeneration needed.",
                 )
@@ -2213,7 +2344,8 @@ class ChapterService:
             )
 
         dispatch_res = await KaggleWorkerService.dispatch_worker(
-            user=user_obj or UserModel(id=user_id or "system", email="", password_hash="", handle=""),
+            user=user_obj
+            or UserModel(id=user_id or "system", email="", password_hash="", handle=""),
             account=target_account,
             project=chapter.project,
             chapter=dispatch_chapter,
@@ -2246,7 +2378,12 @@ class ChapterService:
         if payload.allow_dev_offline and user_obj:
             try:
                 from app.services.telegram import TelegramService
-                if user_obj.telegram_enabled and user_obj.telegram_bot_token and user_obj.telegram_chat_id:
+
+                if (
+                    user_obj.telegram_enabled
+                    and user_obj.telegram_bot_token
+                    and user_obj.telegram_chat_id
+                ):
                     await TelegramService.deliver_chapter_audio(
                         user=user_obj,
                         project=chapter.project,
@@ -2452,7 +2589,9 @@ class ChapterService:
 
             accounts_stmt = (
                 select(KaggleAccountModel)
-                .where(KaggleAccountModel.user_id == user_id, KaggleAccountModel.is_active.is_(True))
+                .where(
+                    KaggleAccountModel.user_id == user_id, KaggleAccountModel.is_active.is_(True)
+                )
                 .order_by(KaggleAccountModel.priority.asc(), KaggleAccountModel.created_at.asc())
             )
             accounts = list((await db.execute(accounts_stmt)).scalars().all())
@@ -2461,6 +2600,7 @@ class ChapterService:
         if not target_account:
             # Fall back to dev/offline dummy worker for local tests or automated environments
             from app.core.security import encrypt_secret
+
             target_account = KaggleAccountModel(
                 id="retake-dev-account",
                 user_id=user_id or "dev",
@@ -2472,10 +2612,10 @@ class ChapterService:
             allow_dev = True
 
         # 2. Resolve generation seed (explicit payload -> voice default -> random 31-bit int)
-        import hashlib
         import random
+
         from app.core.audio_pacing import resolve_pause_after_ms
-        from app.models.segment_take import SegmentTakeEditRevisionModel, SegmentTakeModel
+        from app.models.segment_take import SegmentTakeModel
         from app.models.voice import VoiceModel
         from app.schemas.chapter import SegmentTakeResponse
 
@@ -2524,13 +2664,16 @@ class ChapterService:
             segments=[surgical_seg],
         )
 
-        preferred_model = getattr(payload, "preferred_tts_model", None) or (
-            getattr(user_obj, "preferred_tts_model", None) if user_obj else None
-        ) or "qwen3-tts"
+        preferred_model = (
+            getattr(payload, "preferred_tts_model", None)
+            or (getattr(user_obj, "preferred_tts_model", None) if user_obj else None)
+            or "qwen3-tts"
+        )
 
         # 3. Dispatch Kaggle GPU worker with 1-segment workload (terminates immediately upon completion)
         dispatch_res = await KaggleWorkerService.dispatch_worker(
-            user=user_obj or UserModel(id=user_id or "system", email="", password_hash="", handle=""),
+            user=user_obj
+            or UserModel(id=user_id or "system", email="", password_hash="", handle=""),
             account=target_account,
             project=project,
             chapter=surgical_chapter,
@@ -2551,7 +2694,11 @@ class ChapterService:
         take_storage_key = receipt.get("storage_key") if receipt else None
         duration_ms = receipt.get("duration_ms", 1000) if receipt else 1000
         receipt_seed = receipt.get("generation_seed", resolved_seed) if receipt else resolved_seed
-        sample_rate = receipt.get("sample_rate") if receipt else (22050 if preferred_model == "indextts-2.5" else 24000)
+        sample_rate = (
+            receipt.get("sample_rate")
+            if receipt
+            else (22050 if preferred_model == "indextts-2.5" else 24000)
+        )
         num_samples = receipt.get("num_samples") if receipt else None
 
         if not take_storage_key:
@@ -2567,14 +2714,18 @@ class ChapterService:
                     .where(SegmentTakeModel.segment_id == segment.id)
                     .order_by(SegmentTakeModel.take_number.desc())
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         )
         next_take_number = (existing_takes[0].take_number + 1) if existing_takes else 1
         for prev in existing_takes:
             prev.is_active = False
 
         voice_ref_digest = (
-            compute_voice_reference_digest(resolved_voice.audio_storage_key, resolved_voice.updated_at)
+            compute_voice_reference_digest(
+                resolved_voice.audio_storage_key, resolved_voice.updated_at
+            )
             if resolved_voice
             else None
         )
@@ -2697,7 +2848,7 @@ class ChapterService:
         db: AsyncSession,
     ) -> "SegmentTakeListResponse":
         """List all immutable audio takes for a script segment."""
-        from app.models.segment_take import SegmentTakeEditRevisionModel, SegmentTakeModel
+        from app.models.segment_take import SegmentTakeModel
         from app.schemas.chapter import SegmentTakeListResponse, SegmentTakeResponse
 
         seg_stmt = (
@@ -2716,7 +2867,9 @@ class ChapterService:
                     .where(SegmentTakeModel.segment_id == segment_id)
                     .order_by(SegmentTakeModel.take_number.desc())
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         )
         return SegmentTakeListResponse(
             segment_id=segment.id,
@@ -2732,7 +2885,7 @@ class ChapterService:
         db: AsyncSession,
     ) -> "SegmentTakeResponse":
         """Switch a segment's active audio to a prior immutable take."""
-        from app.models.segment_take import SegmentTakeEditRevisionModel, SegmentTakeModel
+        from app.models.segment_take import SegmentTakeModel
         from app.schemas.chapter import SegmentTakeResponse
 
         seg_stmt = (
@@ -2749,7 +2902,9 @@ class ChapterService:
                 await db.execute(
                     select(SegmentTakeModel).where(SegmentTakeModel.segment_id == segment_id)
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         )
         target = next((t for t in takes if t.id == take_id), None)
         if not target:
@@ -2825,7 +2980,11 @@ class ChapterService:
                 active_ops = list(active_rev.ops_json)
 
         raw_ref = (
-            (target_take.audio_storage_key if target_take and target_take.audio_storage_key else None)
+            (
+                target_take.audio_storage_key
+                if target_take and target_take.audio_storage_key
+                else None
+            )
             or (target_take.audio_url if target_take and target_take.audio_url else None)
             or segment.audio_url
         )
@@ -2840,7 +2999,7 @@ class ChapterService:
                 parsed_path = urlparse(key).path.lstrip("/")
                 bucket_prefix = f"{settings.R2_BUCKET}/"
                 if parsed_path.startswith(bucket_prefix):
-                    key = parsed_path[len(bucket_prefix):]
+                    key = parsed_path[len(bucket_prefix) :]
                 else:
                     key = parsed_path
             candidate_keys = [key, f"projects/{project_id}/audio/takes/{segment_id}.wav"]
@@ -2848,9 +3007,7 @@ class ChapterService:
                 if not k:
                     continue
                 try:
-                    obj = await asyncio.to_thread(
-                        s3.get_object, Bucket=settings.R2_BUCKET, Key=k
-                    )
+                    obj = await asyncio.to_thread(s3.get_object, Bucket=settings.R2_BUCKET, Key=k)
                     data = await asyncio.to_thread(obj["Body"].read)
                     if data:
                         ct = "audio/mpeg" if k.lower().endswith(".mp3") else "audio/wav"
@@ -2883,12 +3040,16 @@ class ChapterService:
         db: AsyncSession,
     ) -> SegmentTakeEditHistoryResponse:
         rows = (
-            await db.execute(
-                select(SegmentTakeEditRevisionModel)
-                .where(SegmentTakeEditRevisionModel.take_id == take.id)
-                .order_by(SegmentTakeEditRevisionModel.revision_number.desc())
+            (
+                await db.execute(
+                    select(SegmentTakeEditRevisionModel)
+                    .where(SegmentTakeEditRevisionModel.take_id == take.id)
+                    .order_by(SegmentTakeEditRevisionModel.revision_number.desc())
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         active_rev = next((r for r in rows if r.is_active), None)
         return SegmentTakeEditHistoryResponse(
             take_id=take.id,
@@ -2925,7 +3086,9 @@ class ChapterService:
         take_id: str,
         db: AsyncSession,
     ) -> SegmentTakeEditHistoryResponse:
-        take = await ChapterService._get_take_for_project_segment(project_id, segment_id, take_id, db)
+        take = await ChapterService._get_take_for_project_segment(
+            project_id, segment_id, take_id, db
+        )
         return await ChapterService._build_take_edit_history(take, db)
 
     @staticmethod
@@ -2936,7 +3099,9 @@ class ChapterService:
         payload: SegmentTakeEditRevisionCreateSchema,
         db: AsyncSession,
     ) -> SegmentTakeEditHistoryResponse:
-        take = await ChapterService._get_take_for_project_segment(project_id, segment_id, take_id, db)
+        take = await ChapterService._get_take_for_project_segment(
+            project_id, segment_id, take_id, db
+        )
 
         # Validate each op's bounds
         cleaned_ops: list[dict[str, Any]] = []
@@ -2954,7 +3119,9 @@ class ChapterService:
                 )
             elif op.op == "insert_silence":
                 if op.at_ms is None or op.duration_ms is None or op.duration_ms <= 0:
-                    raise ValidationError("Insert silence requires valid at_ms >= 0 and duration_ms > 0.")
+                    raise ValidationError(
+                        "Insert silence requires valid at_ms >= 0 and duration_ms > 0."
+                    )
                 cleaned_ops.append(
                     {
                         "op": "insert_silence",
@@ -2965,12 +3132,16 @@ class ChapterService:
                 )
 
         existing = (
-            await db.execute(
-                select(SegmentTakeEditRevisionModel)
-                .where(SegmentTakeEditRevisionModel.take_id == take.id)
-                .order_by(SegmentTakeEditRevisionModel.revision_number.desc())
+            (
+                await db.execute(
+                    select(SegmentTakeEditRevisionModel)
+                    .where(SegmentTakeEditRevisionModel.take_id == take.id)
+                    .order_by(SegmentTakeEditRevisionModel.revision_number.desc())
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         next_rev_num = (existing[0].revision_number + 1) if existing else 1
         for r in existing:
             r.is_active = False
@@ -3014,14 +3185,20 @@ class ChapterService:
         revision_id: str,
         db: AsyncSession,
     ) -> SegmentTakeEditHistoryResponse:
-        take = await ChapterService._get_take_for_project_segment(project_id, segment_id, take_id, db)
+        take = await ChapterService._get_take_for_project_segment(
+            project_id, segment_id, take_id, db
+        )
         rows = (
-            await db.execute(
-                select(SegmentTakeEditRevisionModel).where(
-                    SegmentTakeEditRevisionModel.take_id == take.id
+            (
+                await db.execute(
+                    select(SegmentTakeEditRevisionModel).where(
+                        SegmentTakeEditRevisionModel.take_id == take.id
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         target = next((r for r in rows if r.id == revision_id), None)
         if not target:
             raise NotFoundError(f"Edit revision '{revision_id}' not found for take '{take_id}'")
@@ -3043,15 +3220,21 @@ class ChapterService:
         take_id: str,
         db: AsyncSession,
     ) -> SegmentTakeEditHistoryResponse:
-        take = await ChapterService._get_take_for_project_segment(project_id, segment_id, take_id, db)
+        take = await ChapterService._get_take_for_project_segment(
+            project_id, segment_id, take_id, db
+        )
         rows = (
-            await db.execute(
-                select(SegmentTakeEditRevisionModel).where(
-                    SegmentTakeEditRevisionModel.take_id == take.id,
-                    SegmentTakeEditRevisionModel.is_active == True,  # noqa: E712
+            (
+                await db.execute(
+                    select(SegmentTakeEditRevisionModel).where(
+                        SegmentTakeEditRevisionModel.take_id == take.id,
+                        SegmentTakeEditRevisionModel.is_active == True,  # noqa: E712
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for r in rows:
             r.is_active = False
 
@@ -3071,7 +3254,9 @@ class ChapterService:
     ) -> GenerateBatchAudioResponse:
         """Partition un-synthesized chapters across active Kaggle accounts into concurrent lanes."""
         # Select project
-        project = (await db.execute(select(ProjectModel).where(ProjectModel.id == project_id))).scalar_one_or_none()
+        project = (
+            await db.execute(select(ProjectModel).where(ProjectModel.id == project_id))
+        ).scalar_one_or_none()
         if not project:
             raise NotFoundError(f"Project '{project_id}' not found")
 
@@ -3083,7 +3268,9 @@ class ChapterService:
         )
         all_meta_rows = list((await db.execute(chapters_meta_stmt)).all())
         if not all_meta_rows:
-            raise ValidationError("No chapters found in project. Please parse or add chapters first.")
+            raise ValidationError(
+                "No chapters found in project. Please parse or add chapters first."
+            )
 
         if payload.chapter_ids:
             target_ids = set(payload.chapter_ids)
@@ -3127,12 +3314,15 @@ class ChapterService:
         )
 
         user_id = user.id if user else None
-        available_kaggle, available_colab, exhaustion_reasons, total_configured = (
-            await probe_available_compute_accounts(
-                user_id=user_id,
-                db=db,
-                allow_dev_offline=payload.allow_dev_offline,
-            )
+        (
+            available_kaggle,
+            available_colab,
+            exhaustion_reasons,
+            total_configured,
+        ) = await probe_available_compute_accounts(
+            user_id=user_id,
+            db=db,
+            allow_dev_offline=payload.allow_dev_offline,
         )
 
         if total_configured == 0:
@@ -3161,6 +3351,7 @@ class ChapterService:
 
         # 3. Sync characters from segments to ensure character_id is populated
         from app.services.character import CharacterService
+
         await CharacterService.sync_characters_from_segments(project_id, db)
 
         # 4. Interleave chapters round-robin across ALL unified lanes (30/lane on dual-GPU Kaggle T4 x2, 10/lane on Colab T4)
@@ -3208,6 +3399,7 @@ class ChapterService:
 
         # Dispatch all Wave 1 lanes concurrently so HTTP response stays well under Cloudflare's 100s timeout
         import asyncio as _asyncio
+
         dispatch_results = await _asyncio.gather(
             *(
                 dispatch_single_lane(
@@ -3276,7 +3468,9 @@ class ChapterService:
                     completed_chapters=0,
                     current_chapter_id=lane_chapters[0].id if lane_chapters else None,
                     current_chapter_title=lane_chapters[0].title if lane_chapters else None,
-                    current_chapter_number=lane_chapters[0].chapter_number if lane_chapters else None,
+                    current_chapter_number=lane_chapters[0].chapter_number
+                    if lane_chapters
+                    else None,
                     status="running",
                     chapter_ids=[c.id for c in lane_chapters],
                 )
@@ -3315,8 +3509,8 @@ class ChapterService:
         )
         start_batch_coordinator(coordinator_state)
 
-        kaggle_lanes_n = sum(1 for l in lanes_info if l.provider == "kaggle")
-        colab_lanes_n = sum(1 for l in lanes_info if l.provider == "colab")
+        kaggle_lanes_n = sum(1 for lane in lanes_info if lane.provider == "kaggle")
+        colab_lanes_n = sum(1 for lane in lanes_info if lane.provider == "colab")
         provider_parts = []
         if kaggle_lanes_n:
             provider_parts.append(f"{kaggle_lanes_n} Kaggle")
@@ -3349,7 +3543,9 @@ class ChapterService:
         from app.services.character import CharacterService
         from app.services.kaggle_worker import KaggleWorkerService, build_kaggle_worker_script
 
-        project = (await db.execute(select(ProjectModel).where(ProjectModel.id == project_id))).scalar_one_or_none()
+        project = (
+            await db.execute(select(ProjectModel).where(ProjectModel.id == project_id))
+        ).scalar_one_or_none()
         if not project:
             raise NotFoundError(f"Project '{project_id}' not found")
 
@@ -3463,7 +3659,9 @@ class ChapterService:
         from app.models.colab_account import ColabAccountModel
         from app.services.compute_pool import BATCH_COORDINATOR_STATES
 
-        accs_stmt = select(KaggleAccountModel.id, KaggleAccountModel.username, KaggleAccountModel.status)
+        accs_stmt = select(
+            KaggleAccountModel.id, KaggleAccountModel.username, KaggleAccountModel.status
+        )
         all_kaggle = list((await db.execute(accs_stmt)).all())
         kaggle_by_user = {a[1]: a for a in all_kaggle}
 
@@ -3496,7 +3694,11 @@ class ChapterService:
             is_running = any(c[4] in ("generating", "queued") for c in job_chapters)
             is_failed = any(c[4] == "failed" for c in job_chapters)
 
-            lane_status = "running" if is_running else ("failed" if is_failed and completed == 0 else "complete")
+            lane_status = (
+                "running"
+                if is_running
+                else ("failed" if is_failed and completed == 0 else "complete")
+            )
 
             # Determine currently active chapter (first generating or queued)
             current_ch = next((c for c in job_chapters if c[4] in ("generating", "queued")), None)
@@ -3734,7 +3936,9 @@ class ChapterService:
 
         verified_master = False
         if payload.verify_master and chapter.audio_url and not chapter.mix_signature_sha256:
-            pacing_cfg = (chapter.project.settings or {}).get("audio_pacing") if chapter.project else None
+            pacing_cfg = (
+                (chapter.project.settings or {}).get("audio_pacing") if chapter.project else None
+            )
             recomputed_mix_sig, recomputed_mix_snap = compute_chapter_mix_signature(
                 segments=list(chapter.segments or []),
                 pacing_cfg=pacing_cfg,
@@ -3769,7 +3973,6 @@ class ChapterService:
         db: AsyncSession,
     ) -> ChapterDetailResponse:
         """Stitch all active segment takes in R2 into a complete playable chapter master WAV + alignment_json."""
-        import struct
         import wave
         from array import array
         from urllib.parse import urlparse
@@ -3797,7 +4000,9 @@ class ChapterService:
 
         s3 = get_s3_client()
         if not s3:
-            raise ValidationError("Object storage (R2/S3) is not configured for chapter master assembly.")
+            raise ValidationError(
+                "Object storage (R2/S3) is not configured for chapter master assembly."
+            )
 
         # Load active takes for storage_key resolution
         seg_ids = [s.id for s in sorted_segs]
@@ -3809,7 +4014,9 @@ class ChapterService:
                         SegmentTakeModel.is_active == True,  # noqa: E712
                     )
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         )
         active_takes_by_seg = {t.segment_id: t for t in take_rows}
 
@@ -3818,13 +4025,17 @@ class ChapterService:
         active_edits_by_take_id: dict[str, list[dict[str, Any]]] = {}
         if active_take_ids:
             edit_rows = (
-                await db.execute(
-                    select(SegmentTakeEditRevisionModel).where(
-                        SegmentTakeEditRevisionModel.take_id.in_(active_take_ids),
-                        SegmentTakeEditRevisionModel.is_active == True,  # noqa: E712
+                (
+                    await db.execute(
+                        select(SegmentTakeEditRevisionModel).where(
+                            SegmentTakeEditRevisionModel.take_id.in_(active_take_ids),
+                            SegmentTakeEditRevisionModel.is_active == True,  # noqa: E712
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             active_edits_by_take_id = {
                 r.take_id: list(r.ops_json or []) for r in edit_rows if r.ops_json
             }
@@ -3837,7 +4048,7 @@ class ChapterService:
                 path = urlparse(val).path.lstrip("/")
                 bucket_prefix = f"{settings.R2_BUCKET}/"
                 if path.startswith(bucket_prefix):
-                    return path[len(bucket_prefix):]
+                    return path[len(bucket_prefix) :]
                 return path or None
             return val
 
@@ -3875,7 +4086,9 @@ class ChapterService:
         seg_keys: list[str | None] = []
         for s in sorted_segs:
             t = active_takes_by_seg.get(s.id)
-            k = (t.audio_storage_key if t and t.audio_storage_key else None) or _extract_r2_key(s.audio_url)
+            k = (t.audio_storage_key if t and t.audio_storage_key else None) or _extract_r2_key(
+                s.audio_url
+            )
             if not k:
                 k = f"projects/{project_id}/audio/takes/{s.id}.wav"
             seg_keys.append(k)
@@ -3895,7 +4108,9 @@ class ChapterService:
                     target_sr = item[1]
                     break
 
-        pacing_cfg = (chapter.project.settings or {}).get("audio_pacing") if chapter.project else None
+        pacing_cfg = (
+            (chapter.project.settings or {}).get("audio_pacing") if chapter.project else None
+        )
         master_pcm = array("h")
         alignments: list[dict[str, Any]] = []
 
@@ -3928,7 +4143,10 @@ class ChapterService:
             )
             title_pause_ms = resolve_pause_after_ms(
                 {"is_chapter_title": True, "speaker": "Narrator"},
-                {"speaker": sorted_segs[0].speaker, "continuation_type": sorted_segs[0].continuation_type},
+                {
+                    "speaker": sorted_segs[0].speaker,
+                    "continuation_type": sorted_segs[0].continuation_type,
+                },
                 pacing_cfg,
             )
             master_pcm.extend([0] * int(round(title_pause_ms * target_sr / 1000.0)))
@@ -3942,7 +4160,9 @@ class ChapterService:
             active_take = active_takes_by_seg.get(s.id)
             edit_ops = active_edits_by_take_id.get(active_take.id) if active_take else None
             if edit_ops:
-                s_samples = apply_non_destructive_edits_pcm16(s_samples, s_sr or target_sr, edit_ops)
+                s_samples = apply_non_destructive_edits_pcm16(
+                    s_samples, s_sr or target_sr, edit_ops
+                )
             loaded_count += 1
             start_s = len(master_pcm)
             master_pcm.extend(s_samples)
@@ -4035,4 +4255,3 @@ class ChapterService:
         await ProjectService.recompute_project_status(project_id, db)
         await db.commit()
         return await ChapterService.get_chapter_detail(project_id, chapter_id, db)
-

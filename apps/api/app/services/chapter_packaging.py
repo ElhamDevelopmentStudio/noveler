@@ -2,7 +2,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.chapter import ChapterModel, ScriptSegmentModel
-from app.models.character import CharacterModel
 from app.models.project import ProjectModel
 from app.services.llm_client import StructuredLLMClient
 from novelova_core.exceptions import NotFoundError, ValidationError
@@ -15,11 +14,26 @@ logger = setup_logger("novelova.chapter_packaging")
 
 
 class ChapterPackagingMetadataSchema(BaseModel):
-    episode_title: str = Field(..., min_length=3, max_length=150, description="Compelling YouTube/podcast episode title")
-    short_recap: str = Field(..., min_length=10, max_length=600, description="2-3 sentence spoiler-safe episode hook/recap")
-    youtube_description: str = Field(..., min_length=20, description="Formatted YouTube/podcast description with intro & hashtags")
-    content_warnings: list[str] = Field(default_factory=list, description="Concise content warnings if applicable, else empty list")
-    mood_tags: list[str] = Field(default_factory=list, description="3-6 genre/mood tags for discovery")
+    episode_title: str = Field(
+        ..., min_length=3, max_length=150, description="Compelling YouTube/podcast episode title"
+    )
+    short_recap: str = Field(
+        ...,
+        min_length=10,
+        max_length=600,
+        description="2-3 sentence spoiler-safe episode hook/recap",
+    )
+    youtube_description: str = Field(
+        ...,
+        min_length=20,
+        description="Formatted YouTube/podcast description with intro & hashtags",
+    )
+    content_warnings: list[str] = Field(
+        default_factory=list, description="Concise content warnings if applicable, else empty list"
+    )
+    mood_tags: list[str] = Field(
+        default_factory=list, description="3-6 genre/mood tags for discovery"
+    )
 
 
 PACKAGING_SYSTEM_PROMPT = """You are an audiobook & YouTube/podcast producer writing release packaging metadata for a novel chapter.
@@ -77,7 +91,9 @@ class ChapterPackagingService:
                 dict.fromkeys(
                     r.speaker
                     for r in rows
-                    if r.speaker and r.speaker not in {"Narrator", "System / Interface", "General Male", "General Female"}
+                    if r.speaker
+                    and r.speaker
+                    not in {"Narrator", "System / Interface", "General Male", "General Female"}
                 )
             )[:12]
             chapter_text = "\n".join(r.text for r in rows if r.text)[:9000]

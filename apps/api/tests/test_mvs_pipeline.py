@@ -59,7 +59,9 @@ def test_bracketed_litrpg_notifications_vs_telepathy():
         "[3/7 Pieces of human flesh has been consumed by Ghoul Peter Chuck]",
     ]
     for line in litrpg_lines:
-        assert ManuscriptParserService.is_short_bracket_system_prompt(line), f"Expected system prompt: {line}"
+        assert ManuscriptParserService.is_short_bracket_system_prompt(line), (
+            f"Expected system prompt: {line}"
+        )
         assert not StageBTaggingService.has_dialogue_quotes(line), f"Should not be dialogue: {line}"
 
     # Conversational telepathy in brackets must still be preserved as dialogue
@@ -72,10 +74,13 @@ def test_bracketed_litrpg_notifications_vs_telepathy():
         "[Let us speak of your task. You have completed the task given to you by me, Aphrodite, and I hope this serves you well.]",
     ]
     for line in telepathy_lines:
-        assert not ManuscriptParserService.is_short_bracket_system_prompt(line), f"Should remain telepathy: {line}"
+        assert not ManuscriptParserService.is_short_bracket_system_prompt(line), (
+            f"Should remain telepathy: {line}"
+        )
 
     # Articles/conjunctions must never pass as character names
     from novelova_core.linguistics import is_invalid_character_name
+
     assert is_invalid_character_name("The")
     assert is_invalid_character_name("If")
 
@@ -87,10 +92,18 @@ def test_mixed_dash_scene_breaks():
 
 
 def test_system_speech_tag_and_number_formatting():
-    assert StageBTaggingService.find_textual_speaker_tag("'Oh, will you relax!' The system said.") == "System / Interface"
+    assert (
+        StageBTaggingService.find_textual_speaker_tag("'Oh, will you relax!' The system said.")
+        == "System / Interface"
+    )
     assert ManuscriptParserService.speak_unambiguous_numbers("<HP 10/10>") == "<HP ten out of ten>"
-    assert ManuscriptParserService.speak_unambiguous_numbers("[All stats +3]") == "[All stats plus three]"
-    assert ManuscriptParserService.speak_unambiguous_numbers("Date: 12/04/2024") == "Date: 12/04/2024"
+    assert (
+        ManuscriptParserService.speak_unambiguous_numbers("[All stats +3]")
+        == "[All stats plus three]"
+    )
+    assert (
+        ManuscriptParserService.speak_unambiguous_numbers("Date: 12/04/2024") == "Date: 12/04/2024"
+    )
 
 
 def test_worker_indextts_sanitization_strips_angle_brackets_and_preserves_cmu():
@@ -99,4 +112,7 @@ def test_worker_indextts_sanitization_strips_angle_brackets_and_preserves_cmu():
     assert sanitize_text_for_indextts25("<Strength: 10>") == "Strength: ten"
     assert sanitize_text_for_indextts25("[All stats +3]") == "[All stats plus three]"
     # Pronunciation CMU markup must remain intact
-    assert sanitize_text_for_indextts25("Quinn met <Dalki|D AO1 L K IY0>.") == "Quinn met <Dalki|D AO1 L K IY0>."
+    assert (
+        sanitize_text_for_indextts25("Quinn met <Dalki|D AO1 L K IY0>.")
+        == "Quinn met <Dalki|D AO1 L K IY0>."
+    )

@@ -63,7 +63,9 @@ class TelegramService:
             response = await client.get(url)
             data = response.json()
         except httpx.TimeoutException:
-            raise AppError("Connection to Telegram timed out. Please check your network.", "TELEGRAM_TIMEOUT")
+            raise AppError(
+                "Connection to Telegram timed out. Please check your network.", "TELEGRAM_TIMEOUT"
+            )
         except httpx.RequestError as exc:
             raise AppError(f"Network error contacting Telegram: {exc}", "TELEGRAM_NETWORK_ERROR")
 
@@ -199,11 +201,15 @@ class TelegramService:
         except httpx.TimeoutException:
             raise AppError("Audio upload to Telegram timed out.", "TELEGRAM_TIMEOUT")
         except httpx.RequestError as exc:
-            raise AppError(f"Network error sending audio to Telegram: {exc}", "TELEGRAM_NETWORK_ERROR")
+            raise AppError(
+                f"Network error sending audio to Telegram: {exc}", "TELEGRAM_NETWORK_ERROR"
+            )
 
         if not res_data.get("ok"):
             description = res_data.get("description", "Failed to upload audio to Telegram.")
-            raise AppError(f"Telegram audio delivery failed: {description}", "TELEGRAM_UPLOAD_FAILED")
+            raise AppError(
+                f"Telegram audio delivery failed: {description}", "TELEGRAM_UPLOAD_FAILED"
+            )
 
         return res_data.get("result", {})
 
@@ -242,7 +248,11 @@ class TelegramService:
                 if cached_file.exists() and cached_file.stat().st_size > 0:
                     audio_bytes = cached_file.read_bytes()
                     filename = cached_filename
-                    logger.info("Using pre-cached tagged MP3 for Telegram delivery: %s (%d bytes)", cached_filename, len(audio_bytes))
+                    logger.info(
+                        "Using pre-cached tagged MP3 for Telegram delivery: %s (%d bytes)",
+                        cached_filename,
+                        len(audio_bytes),
+                    )
             except Exception as cache_err:
                 logger.warning("Could not check local packaged MP3 cache: %s", cache_err)
 
@@ -254,14 +264,25 @@ class TelegramService:
 
                     factory = get_session_factory()
                     async with factory() as session:
-                        audio_bytes, filename, _dur = await AudioPackagingService.package_single_chapter_mp3(
+                        (
+                            audio_bytes,
+                            filename,
+                            _dur,
+                        ) = await AudioPackagingService.package_single_chapter_mp3(
                             project_id=project.id,
                             chapter_id=chapter.id,
                             db=session,
                         )
-                        logger.info("Packaged MP3 on-the-fly for Telegram delivery: %s (%d bytes)", filename, len(audio_bytes))
+                        logger.info(
+                            "Packaged MP3 on-the-fly for Telegram delivery: %s (%d bytes)",
+                            filename,
+                            len(audio_bytes),
+                        )
                 except Exception as pkg_err:
-                    logger.warning("Could not auto-package MP3 for Telegram: %s, falling back to raw URL", pkg_err)
+                    logger.warning(
+                        "Could not auto-package MP3 for Telegram: %s, falling back to raw URL",
+                        pkg_err,
+                    )
 
         if not audio_bytes and chapter.audio_url and not force_preview:
             url_str = chapter.audio_url.strip()
@@ -275,6 +296,7 @@ class TelegramService:
                     logger.warning("Failed to fetch chapter audio from %s: %s", url_str, exc)
             else:
                 from pathlib import Path
+
                 local_path = Path(url_str)
                 if local_path.exists():
                     audio_bytes = local_path.read_bytes()
@@ -293,6 +315,7 @@ class TelegramService:
                 preview_text += f" {first_seg_text}"
             try:
                 from app.services.speech import generate_segment_take_wav
+
                 audio_bytes, dur_ms = generate_segment_take_wav(
                     preview_text,
                     gender="female",
@@ -313,7 +336,10 @@ class TelegramService:
         if project.thumbnail_attachment:
             try:
                 from app.services.attachment import AttachmentService
-                thumbnail_bytes = await AttachmentService.get_attachment_bytes(project.thumbnail_attachment)
+
+                thumbnail_bytes = await AttachmentService.get_attachment_bytes(
+                    project.thumbnail_attachment
+                )
             except Exception as exc:
                 logger.warning("Could not load thumbnail attachment for Telegram: %s", exc)
 
@@ -396,7 +422,9 @@ class TelegramService:
                         .where(ChapterModel.id == ch_id, ChapterModel.project_id == project_id)
                         .options(
                             selectinload(ChapterModel.segments),
-                            selectinload(ChapterModel.project).selectinload(ProjectModel.thumbnail_attachment),
+                            selectinload(ChapterModel.project).selectinload(
+                                ProjectModel.thumbnail_attachment
+                            ),
                         )
                     )
                     chapter = (await session.execute(stmt)).scalar_one_or_none()
@@ -410,7 +438,12 @@ class TelegramService:
                         force_preview=force_preview,
                     )
                     delivered += 1
-                    logger.info("Delivered chapter %d/%d (%s) to Telegram", idx, len(chapter_ids), chapter.title)
+                    logger.info(
+                        "Delivered chapter %d/%d (%s) to Telegram",
+                        idx,
+                        len(chapter_ids),
+                        chapter.title,
+                    )
             except Exception as exc:
                 logger.warning("Batch Telegram drop failed for chapter %s: %s", ch_id, exc)
                 failed += 1
@@ -420,7 +453,11 @@ class TelegramService:
                 await asyncio.sleep(1.5)
 
         # Send batch completion summary notification
-        if getattr(user, "telegram_bot_token", None) and getattr(user, "telegram_chat_id", None) and delivered > 1:
+        if (
+            getattr(user, "telegram_bot_token", None)
+            and getattr(user, "telegram_chat_id", None)
+            and delivered > 1
+        ):
             try:
                 summary_msg = (
                     f"🎉 <b>Batch Delivery Complete!</b>\n\n"
@@ -429,6 +466,8 @@ class TelegramService:
                     f"• <b>Failed:</b> {failed}\n\n"
                     f"Enjoy your audiobook listening on Telegram! 🎧"
                 )
-                await cls.send_message(user.telegram_bot_token.strip(), user.telegram_chat_id.strip(), summary_msg)
+                await cls.send_message(
+                    user.telegram_bot_token.strip(), user.telegram_chat_id.strip(), summary_msg
+                )
             except Exception as notify_err:
                 logger.warning("Could not send Telegram batch summary message: %s", notify_err)

@@ -39,13 +39,15 @@ STRIP_VOLUME_PREFIX_RE = re.compile(
 )
 
 PROTECTED_NUMBER_RE = re.compile(
-    r"(?:^[ \t]*(?:[#=\-~*_]{1,6}\s*)?(?:" + _VOLUME_PREFIX_SRC + r")?(?:Chapter\b|Ch\.?(?:\s|\d)|Episode\b|Ep\.?(?:\s|\d)|Prologue\b|Epilogue\b|Side\s+Story\b)[^\n]*|"  # chapter heading lines
-    r"\[\d+\]|"                                # bracketed footnote markers like [1], [2]
-    r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|"      # dates like 12/04/2024
-    r"[$€£]\s?\d[\d,]*(?:\.\d+)?|"             # currencies with symbol
-    r"\b\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP)\b|" # currencies with code
-    r"\b(?:1\d{3}|20\d{2}|21\d{2})\b|"         # 4-digit years like 1998, 2024
-    r"\b\d+(?:\.\d+)?\s*[-–—]\s*\d+(?:\.\d+)?\b|" # numeric ranges
+    r"(?:^[ \t]*(?:[#=\-~*_]{1,6}\s*)?(?:"
+    + _VOLUME_PREFIX_SRC
+    + r")?(?:Chapter\b|Ch\.?(?:\s|\d)|Episode\b|Ep\.?(?:\s|\d)|Prologue\b|Epilogue\b|Side\s+Story\b)[^\n]*|"  # chapter heading lines
+    r"\[\d+\]|"  # bracketed footnote markers like [1], [2]
+    r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|"  # dates like 12/04/2024
+    r"[$€£]\s?\d[\d,]*(?:\.\d+)?|"  # currencies with symbol
+    r"\b\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP)\b|"  # currencies with code
+    r"\b(?:1\d{3}|20\d{2}|21\d{2})\b|"  # 4-digit years like 1998, 2024
+    r"\b\d+(?:\.\d+)?\s*[-–—]\s*\d+(?:\.\d+)?\b|"  # numeric ranges
     r"\b\d+(?:\.\d+)?\s*(?:km|cm|mm|kg|mg|m|ft|mph|kph|Hz|kHz|MHz|GHz)\b|"  # measurements
     r"\b(?:Chapter|Section|Book|Volume|Part|Side\s+Story)\s+\d+\b)",  # chapter & section references
     re.IGNORECASE | re.MULTILINE,
@@ -55,11 +57,23 @@ UNAMBIGUOUS_NUMBER_RE = re.compile(
 )
 
 # Reverential / deity pronouns wrapped in quotation marks (e.g. "He", "His", "Him", "They" in LOTM / fantasy)
-DEITY_PRONOUNS: frozenset[str] = frozenset({
-    "he", "his", "him", "himself",
-    "she", "her", "hers", "herself",
-    "they", "them", "their", "theirs", "themselves",
-})
+DEITY_PRONOUNS: frozenset[str] = frozenset(
+    {
+        "he",
+        "his",
+        "him",
+        "himself",
+        "she",
+        "her",
+        "hers",
+        "herself",
+        "they",
+        "them",
+        "their",
+        "theirs",
+        "themselves",
+    }
+)
 
 SENTENCE_BOUNDARY = re.compile(
     r"(?<=[.!?])(?P<closing>[\"'\u201d\u2019\]\)]*)\s+(?=[A-Z0-9\u201c\"'\[(])"
@@ -91,12 +105,12 @@ QUOTE_SPAN_RE = re.compile(
 
 SCENE_BREAK_RE = re.compile(
     r"^(?:"
-    r"(?:\*\s*){1,10}\*?|"       # * or * * * or *** or *****
-    r"(?:•\s*){1,10}•?|"         # • or • • • or ••••••
-    r"(?:·\s*){1,10}·?|"         # · or · · ·
+    r"(?:\*\s*){1,10}\*?|"  # * or * * * or *** or *****
+    r"(?:•\s*){1,10}•?|"  # • or • • • or ••••••
+    r"(?:·\s*){1,10}·?|"  # · or · · ·
     r"(?:[—–\-]\s*){2,10}[—–\-]?|"  # ---, ——, ——-, ———-, - - -
-    r"(?:_\s*){2,10}_?|"         # ___
-    r"(?:~\s*){2,10}~?"          # ~~~
+    r"(?:_\s*){2,10}_?|"  # ___
+    r"(?:~\s*){2,10}~?"  # ~~~
     r")$"
 )
 
@@ -295,11 +309,8 @@ class ManuscriptParserService:
         if not text:
             return ""
 
-        protected_spans = [
-            (m.start(), m.end()) for m in PROTECTED_NUMBER_RE.finditer(text)
-        ] + [
-            (m.start(), m.end())
-            for m in re.finditer(r"\b\d+-[A-Z]{2,}[A-Z0-9]*\b", text)
+        protected_spans = [(m.start(), m.end()) for m in PROTECTED_NUMBER_RE.finditer(text)] + [
+            (m.start(), m.end()) for m in re.finditer(r"\b\d+-[A-Z]{2,}[A-Z0-9]*\b", text)
         ]
 
         def _number_token_to_words(token: str) -> str:
@@ -326,11 +337,8 @@ class ManuscriptParserService:
                 return match.group(0)
 
         def _recompute_protected_spans(src: str) -> list[tuple[int, int]]:
-            return [
-                (m.start(), m.end()) for m in PROTECTED_NUMBER_RE.finditer(src)
-            ] + [
-                (m.start(), m.end())
-                for m in re.finditer(r"\b\d+-[A-Z]{2,}[A-Z0-9]*\b", src)
+            return [(m.start(), m.end()) for m in PROTECTED_NUMBER_RE.finditer(src)] + [
+                (m.start(), m.end()) for m in re.finditer(r"\b\d+-[A-Z]{2,}[A-Z0-9]*\b", src)
             ]
 
         # Normalize `Lv. 0` / `Lv.10` -> `Level 0` / `Level 10` (strictly when followed by digits)
@@ -367,7 +375,11 @@ class ManuscriptParserService:
             except Exception:
                 return match.group(0)
 
-        text = re.sub(r"(?<![\w])(\d{1,9}(?:\.\d+)?)\s*~\s*(\d{1,9}(?:\.\d+)?)(?![\w])", replace_tilde_range, text)
+        text = re.sub(
+            r"(?<![\w])(\d{1,9}(?:\.\d+)?)\s*~\s*(\d{1,9}(?:\.\d+)?)(?![\w])",
+            replace_tilde_range,
+            text,
+        )
         protected_spans = _recompute_protected_spans(text)
 
         # Convert per-second rates (e.g. `1.1/s`, `20/s`) -> `one point one per second`
@@ -394,7 +406,17 @@ class ManuscriptParserService:
             except Exception:
                 return match.group(0)
 
-        text = re.sub(r"(?<![\w\]])(\+?)(\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.(\d+))?%", lambda m: replace_percent(m) if not m.group(3) else (f"{'plus ' if m.group(1) == '+' else ''}{_number_token_to_words(f'{m.group(2)}.{m.group(3)}')} percent"), text)
+        text = re.sub(
+            r"(?<![\w\]])(\+?)(\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.(\d+))?%",
+            lambda m: (
+                replace_percent(m)
+                if not m.group(3)
+                else (
+                    f"{'plus ' if m.group(1) == '+' else ''}{_number_token_to_words(f'{m.group(2)}.{m.group(3)}')} percent"
+                )
+            ),
+            text,
+        )
         protected_spans = _recompute_protected_spans(text)
 
         # Convert LitRPG stat fractions (e.g. 10/10, 0/100, 14/ 30) to spoken "X out of Y"
@@ -596,7 +618,7 @@ class ManuscriptParserService:
                     parts.append(curr)
             return parts
 
-        raw_lines = [l.strip() for l in cleaned.splitlines() if l.strip()]
+        raw_lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
         atomic_lines: list[str] = []
         for rl in raw_lines:
             atomic_lines.extend(_split_long_line(rl))
@@ -700,7 +722,11 @@ class ManuscriptParserService:
                         root = ET.fromstring(opf_data)
                         manifest: dict[str, str] = {}
                         for item in root.iter():
-                            if item.tag.endswith("item") and "id" in item.attrib and "href" in item.attrib:
+                            if (
+                                item.tag.endswith("item")
+                                and "id" in item.attrib
+                                and "href" in item.attrib
+                            ):
                                 href = item.attrib["href"]
                                 full_href = f"{opf_dir}/{href}".lstrip("/") if opf_dir else href
                                 manifest[item.attrib["id"]] = full_href
@@ -710,12 +736,14 @@ class ManuscriptParserService:
                                 if idref in manifest and manifest[idref] in epub_zip.namelist():
                                     ordered_files.append(manifest[idref])
                 except Exception as opf_err:
-                    logger.debug("Could not parse EPUB spine, falling back to sorted files: %s", opf_err)
+                    logger.debug(
+                        "Could not parse EPUB spine, falling back to sorted files: %s", opf_err
+                    )
 
                 if not ordered_files:
-                    ordered_files = sorted([
-                        f for f in epub_zip.namelist() if f.endswith((".xhtml", ".html", ".htm"))
-                    ])
+                    ordered_files = sorted(
+                        [f for f in epub_zip.namelist() if f.endswith((".xhtml", ".html", ".htm"))]
+                    )
 
                 extracted_parts: list[str] = []
                 for html_file in ordered_files:
@@ -740,7 +768,9 @@ class ManuscriptParserService:
                     # 4. Unescape HTML entities (&amp;, &quot;, &#39;, &lt;, &gt;, etc.)
                     cleaned = html.unescape(cleaned)
                     # 5. Clean whitespace on each line while preserving paragraph breaks
-                    lines = [re.sub(r"[ \t\u00a0]+", " ", line).strip() for line in cleaned.splitlines()]
+                    lines = [
+                        re.sub(r"[ \t\u00a0]+", " ", line).strip() for line in cleaned.splitlines()
+                    ]
                     text = "\n".join(lines)
                     text = re.sub(r"\n{3,}", "\n\n", text).strip()
                     if text:
@@ -848,7 +878,7 @@ class ManuscriptParserService:
         if not inner or not re.search(r"\w", inner):
             return False
         # ASCII hyphen bullet list items without terminal punctuation (e.g. "- Magic resonance", "- Fast casting")
-        if t.startswith("-") and not t.endswith((".", "!", "?", "\"", "”", "’", "'")):
+        if t.startswith("-") and not t.endswith((".", "!", "?", '"', "”", "’", "'")):
             return False
         return True
 
@@ -888,7 +918,9 @@ class ManuscriptParserService:
         if (t.startswith("「") and t.endswith("」")) or (t.startswith("『") and t.endswith("』")):
             return False
 
-        is_enclosed = (t.startswith("[") and t.endswith("]")) or (t.startswith("【") and t.endswith("】"))
+        is_enclosed = (t.startswith("[") and t.endswith("]")) or (
+            t.startswith("【") and t.endswith("】")
+        )
         if not is_enclosed:
             return False
 
@@ -902,14 +934,16 @@ class ManuscriptParserService:
         inner = t[1:-1].strip()
 
         # Item / Memory card description pattern: e.g. [Silver Bell: a small memento...] or [Where is my eye?] Enchantment
-        if re.search(r"^(?:[A-Za-z0-9\s'-]+:\s*(?:a|an|the|this|crafted|forged|once|borne|helps)\b)", inner, re.IGNORECASE):
+        if re.search(
+            r"^(?:[A-Za-z0-9\s'-]+:\s*(?:a|an|the|this|crafted|forged|once|borne|helps)\b)",
+            inner,
+            re.IGNORECASE,
+        ):
             return True
 
         # Explicit LitRPG system notification sentences/stat lines (even if they contain "you" or end with "."),
         # but never hijack first-person telepathy/divine speech ("I", "me", "my", "we", "us", "our").
-        has_first_person = bool(
-            re.search(r"\b(?:I|I['’](?:m|ll|ve|d)|my|me|we|us|our)\b", inner)
-        )
+        has_first_person = bool(re.search(r"\b(?:I|I['’](?:m|ll|ve|d)|my|me|we|us|our)\b", inner))
         if not has_first_person and LITRPG_NOTIFICATION_RE.search(inner):
             return True
         # Game/LitRPG appraisal or NPC combat-strength commentary inside standalone [...]
@@ -920,31 +954,75 @@ class ManuscriptParserService:
         ):
             return True
         # Telepathic or conversational dialogue contains conversational clauses, questions, exclamations, or terminal periods
-        if inner.endswith(("?", "!", ".", "~", "…")) or "..." in inner or "…" in inner or "~" in inner or re.search(r"[.!?]\s+[A-Z]", inner):
+        if (
+            inner.endswith(("?", "!", ".", "~", "…"))
+            or "..." in inner
+            or "…" in inner
+            or "~" in inner
+            or re.search(r"[.!?]\s+[A-Z]", inner)
+        ):
             return False
         # If it contains conversational pronouns or contractions (e.g. [Wait, I'm here], [Help me], [Are you ready]), it's speech
-        if re.search(r"\b(?:I|you|he|she|we|they|me|my|your|us|them|can't|don't|won't|let's|please)\b", inner, re.IGNORECASE):
+        if re.search(
+            r"\b(?:I|you|he|she|we|they|me|my|your|us|them|can't|don't|won't|let's|please)\b",
+            inner,
+            re.IGNORECASE,
+        ):
             return False
 
         # Conversational / vocal interjections or movement commands directed at characters
         first_word = re.sub(r"[^\w]", "", inner.split()[0]).lower() if inner.split() else ""
         if first_word in {
-            "oh", "ohh", "ohhh", "ah", "ahh", "ahhh", "eh", "ehh", "ehhh",
-            "uh", "uhm", "um", "umm", "hmm", "hm", "geez", "huh", "yeah",
-            "kyaa", "kyaaa", "kyaaaa", "heuk", "keuk", "whoa", "wow",
+            "oh",
+            "ohh",
+            "ohhh",
+            "ah",
+            "ahh",
+            "ahhh",
+            "eh",
+            "ehh",
+            "ehhh",
+            "uh",
+            "uhm",
+            "um",
+            "umm",
+            "hmm",
+            "hm",
+            "geez",
+            "huh",
+            "yeah",
+            "kyaa",
+            "kyaaa",
+            "kyaaaa",
+            "heuk",
+            "keuk",
+            "whoa",
+            "wow",
         }:
             return False
         if inner.lower() in {"run away", "stop", "wait", "look out", "come here"}:
             return False
 
         # Numerical stat adjustments (e.g. [Store Currency + five], [Level: 3], [HP: 100/100])
-        if re.search(r"\b(?:Level|Rank|Tier|HP|MP|EXP|Cost|Damage|Bonus|Currency)\s*[:=+\-]\s*\d+", inner, re.IGNORECASE):
+        if re.search(
+            r"\b(?:Level|Rank|Tier|HP|MP|EXP|Cost|Damage|Bonus|Currency)\s*[:=+\-]\s*\d+",
+            inner,
+            re.IGNORECASE,
+        ):
             return True
-        if re.search(r"^[A-Za-z0-9\s]+(?:\s*[+\-]\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten))\s*$", inner, re.IGNORECASE):
+        if re.search(
+            r"^[A-Za-z0-9\s]+(?:\s*[+\-]\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten))\s*$",
+            inner,
+            re.IGNORECASE,
+        ):
             return True
 
         # Explicit stat tags or condition badges (e.g. [Condition: Poisoned], [Status: Normal], [Title: Wolf Slayer])
-        if re.search(r"\b(?:Status|Condition|Buff|Debuff|Title|Trait|Effect|Resistance|Affinity)\s*:", inner, re.IGNORECASE):
+        if re.search(
+            r"\b(?:Status|Condition|Buff|Debuff|Title|Trait|Effect|Resistance|Affinity)\s*:",
+            inner,
+            re.IGNORECASE,
+        ):
             return True
 
         # Standalone skill names or game tags of up to 4 words without sentence punctuation (e.g. [Flash], [Heavy Strike], [Inspect])
@@ -968,7 +1046,7 @@ class ManuscriptParserService:
         prefix = text[:start].rstrip()
         suffix = text[end:].lstrip()
 
-        is_mid_sentence_prefix = bool(prefix) and prefix[-1] not in ".!?\n\r\"“"
+        is_mid_sentence_prefix = bool(prefix) and prefix[-1] not in '.!?\n\r"“'
         prefix_ends_dialogue_intro = bool(prefix) and prefix[-1] in ",:"
         words = inner_stripped.split()
 
@@ -1002,7 +1080,7 @@ class ManuscriptParserService:
             suffix[0].islower()
             or suffix.startswith((",", ";", ":", "—", "–", "...", "-"))
             or (suffix[0] in ".!?" and is_mid_sentence_prefix)
-            or (inner_stripped.endswith(",") and suffix.startswith(('“', '"', '‘', "'")))
+            or (inner_stripped.endswith(",") and suffix.startswith(("“", '"', "‘", "'")))
         )
 
         has_connective = bool(INLINE_CONNECTIVE_RE.search(prefix))
@@ -1027,7 +1105,7 @@ class ManuscriptParserService:
 
         def repl(m: re.Match[str]) -> str:
             if cls.is_inline_quote(text, m.start(), m.end(), m.group(2)):
-                key = f"\uE002{len(mapping)}\uE003"
+                key = f"\ue002{len(mapping)}\ue003"
                 mapping[key] = m.group(0)
                 return key
             return m.group(0)
@@ -1061,7 +1139,11 @@ class ManuscriptParserService:
             return False
 
         # If it explicitly matches system prompt header syntax with a colon or multi-word header (System:, Notice:, Quest:), do not treat as inline
-        if re.search(r"^(?:System|Notice|Alert|Quest|Warning|Notification|Status|Mission)\s*[:：]", inner_stripped, re.IGNORECASE):
+        if re.search(
+            r"^(?:System|Notice|Alert|Quest|Warning|Notification|Status|Mission)\s*[:：]",
+            inner_stripped,
+            re.IGNORECASE,
+        ):
             return False
 
         # If it matches translator notes, do not treat as inline bracket
@@ -1083,7 +1165,7 @@ class ManuscriptParserService:
         if len(words) > 10:
             return False
 
-        is_mid_sentence_prefix = bool(prefix) and prefix[-1] not in ".!?\n\r\"“"
+        is_mid_sentence_prefix = bool(prefix) and prefix[-1] not in '.!?\n\r"“'
         is_mid_sentence_suffix = bool(suffix) and (
             suffix[0].islower()
             or suffix.startswith((",", ";", ":", "—", "–", "...", "-"))
@@ -1113,7 +1195,7 @@ class ManuscriptParserService:
 
         def repl(m: re.Match[str]) -> str:
             if cls.is_inline_bracket(text, m.start(), m.end(), m.group(2)):
-                key = f"\uE004{len(mapping)}\uE005"
+                key = f"\ue004{len(mapping)}\ue005"
                 mapping[key] = m.group(0)
                 return key
             return m.group(0)
@@ -1164,7 +1246,7 @@ class ManuscriptParserService:
         mapping: dict[str, str] = {}
 
         def repl(match: re.Match[str]) -> str:
-            key = f"\uE000{len(mapping)}\uE001"
+            key = f"\ue000{len(mapping)}\ue001"
             mapping[key] = match.group(0)
             return key
 
@@ -1203,9 +1285,13 @@ class ManuscriptParserService:
                 # Lookahead 1: curr + bracket term + lowercase continuation
                 if i + 1 < n and BRACKET_ONLY_RE.match(paragraphs[i + 1].strip()):
                     next_p = paragraphs[i + 1].strip()
-                    if i + 2 < n and paragraphs[i + 2].strip() and (
-                        paragraphs[i + 2].strip()[0].islower()
-                        or paragraphs[i + 2].strip().startswith((",", ";", "—", "–"))
+                    if (
+                        i + 2 < n
+                        and paragraphs[i + 2].strip()
+                        and (
+                            paragraphs[i + 2].strip()[0].islower()
+                            or paragraphs[i + 2].strip().startswith((",", ";", "—", "–"))
+                        )
                     ):
                         third_p = paragraphs[i + 2].strip()
                         curr = f"{curr} {next_p} {third_p}"
@@ -1308,9 +1394,8 @@ class ManuscriptParserService:
                 seg_text = seg.text.strip()
                 seg_words = len(seg_text.split())
                 seg_chars = len(seg_text)
-                would_exceed = (
-                    (cluster_words + seg_words > max_words)
-                    or (cluster_chars + (1 if current_sys_cluster else 0) + seg_chars > max_chars)
+                would_exceed = (cluster_words + seg_words > max_words) or (
+                    cluster_chars + (1 if current_sys_cluster else 0) + seg_chars > max_chars
                 )
                 if current_sys_cluster and would_exceed:
                     consolidated.extend(flush_cluster(current_sys_cluster))
@@ -1352,9 +1437,11 @@ class ManuscriptParserService:
 
         expanded_paragraphs: list[str] = []
         for raw_p in paragraphs:
-            is_bracket_enclosed = (raw_p.startswith(("[", "【")) and raw_p.endswith(("]", "】")))
+            is_bracket_enclosed = raw_p.startswith(("[", "【")) and raw_p.endswith(("]", "】"))
             if not is_bracket_enclosed and "\n" in raw_p and re.search(r"\n\s*[─—–\-]", raw_p):
-                sub_lines = [l.strip() for l in re.split(r"\n\s*(?=[─—–\-])", raw_p) if l.strip()]
+                sub_lines = [
+                    ln.strip() for ln in re.split(r"\n\s*(?=[─—–\-])", raw_p) if ln.strip()
+                ]
                 expanded_paragraphs.extend(sub_lines)
             else:
                 expanded_paragraphs.append(raw_p)
@@ -1405,13 +1492,18 @@ class ManuscriptParserService:
                 or cls.is_angle_bracket_system_prompt(para)
             ) and not is_start_dialogue
 
-            is_para_sys = is_desc_header or is_stat_start or is_sys_start or (
-                not has_speech_marks
-                and (
-                    bool(SYSTEM_PROMPT_RE.search(para))
-                    or cls.is_short_bracket_system_prompt(para)
-                    or cls.is_angle_bracket_system_prompt(para)
-                    or bool(GAME_STAT_LINE_RE.search(para))
+            is_para_sys = (
+                is_desc_header
+                or is_stat_start
+                or is_sys_start
+                or (
+                    not has_speech_marks
+                    and (
+                        bool(SYSTEM_PROMPT_RE.search(para))
+                        or cls.is_short_bracket_system_prompt(para)
+                        or cls.is_angle_bracket_system_prompt(para)
+                        or bool(GAME_STAT_LINE_RE.search(para))
+                    )
                 )
             )
             if is_para_sys:
@@ -1449,7 +1541,9 @@ class ManuscriptParserService:
                     ParsedSegment(
                         text=para,
                         is_dialogue=is_diag,
-                        delivery_type="internal_thought" if is_thought else ("dialogue" if is_diag else "narration"),
+                        delivery_type="internal_thought"
+                        if is_thought
+                        else ("dialogue" if is_diag else "narration"),
                         is_internal_thought=is_thought,
                         speaker="Narrator" if not is_diag else None,
                         speaker_gender="neutral" if not is_diag else None,
@@ -1459,7 +1553,9 @@ class ManuscriptParserService:
 
             # Split paragraph into dialogue parts (quoted) and narration parts
             protected_contractions, mapping_contractions = cls.protect_contractions(para)
-            protected_quotes, mapping_inline = cls.protect_inline_single_quotes(protected_contractions)
+            protected_quotes, mapping_inline = cls.protect_inline_single_quotes(
+                protected_contractions
+            )
             protected, mapping_brackets = cls.protect_inline_brackets(protected_quotes)
             parts = QUOTE_SPAN_RE.split(protected)
             para_segments: list[ParsedSegment] = []
@@ -1482,8 +1578,14 @@ class ManuscriptParserService:
                     continue
 
                 if is_quoted:
-                    is_sys = bool(SYSTEM_PROMPT_RE.search(clean_part)) or cls.is_short_bracket_system_prompt(clean_part) or bool(GAME_STAT_LINE_RE.search(clean_part))
-                    is_tn = bool(TRANSLATOR_NOTE_RE.search(clean_part)) or bool(FOOTNOTE_MARKER_RE.match(clean_part))
+                    is_sys = (
+                        bool(SYSTEM_PROMPT_RE.search(clean_part))
+                        or cls.is_short_bracket_system_prompt(clean_part)
+                        or bool(GAME_STAT_LINE_RE.search(clean_part))
+                    )
+                    is_tn = bool(TRANSLATOR_NOTE_RE.search(clean_part)) or bool(
+                        FOOTNOTE_MARKER_RE.match(clean_part)
+                    )
                     is_single_quote = bool(
                         re.match(r"^['‘\u2018].+['’\u2019][.?!]?$", clean_part)
                         or re.match(r"^['‘\u2018].+[.?!]['’\u2019]$", clean_part)
@@ -1539,10 +1641,16 @@ class ManuscriptParserService:
                         raw_before, raw_tail = unclosed_split
                         clean_part = cls.restore_inline_brackets(raw_before, mapping_brackets)
                         clean_part = cls.restore_inline_single_quotes(clean_part, mapping_inline)
-                        clean_part = cls.restore_contractions(clean_part, mapping_contractions).strip()
+                        clean_part = cls.restore_contractions(
+                            clean_part, mapping_contractions
+                        ).strip()
                         tail_restored = cls.restore_inline_brackets(raw_tail, mapping_brackets)
-                        tail_restored = cls.restore_inline_single_quotes(tail_restored, mapping_inline)
-                        tail_restored = cls.restore_contractions(tail_restored, mapping_contractions).strip()
+                        tail_restored = cls.restore_inline_single_quotes(
+                            tail_restored, mapping_inline
+                        )
+                        tail_restored = cls.restore_contractions(
+                            tail_restored, mapping_contractions
+                        ).strip()
                         if tail_restored and re.search(r"\w", tail_restored):
                             unclosed_dialogue_tail = tail_restored
 
@@ -1561,7 +1669,9 @@ class ManuscriptParserService:
                             or bool(GAME_STAT_LINE_RE.search(s_clean))
                         )
                         is_tn = bool(TRANSLATOR_NOTE_RE.search(s_clean))
-                        is_dash_diag = cls.is_dash_dialogue(s_clean) or (cls.is_dash_dialogue(para) and not bool(QUOTE_SPAN_RE.search(para)))
+                        is_dash_diag = cls.is_dash_dialogue(s_clean) or (
+                            cls.is_dash_dialogue(para) and not bool(QUOTE_SPAN_RE.search(para))
+                        )
 
                         if is_tn:
                             para_segments.append(
@@ -1743,14 +1853,24 @@ class ManuscriptParserService:
             r"^[ \t]*"
             r"(?:[#=\-~*_]{1,6}\s*)?"  # Leading decorators like ===, ###, ---, ***, ~~~
             r"(?:"
-                r"(?:" + _VOLUME_PREFIX_SRC + r")?(?:\[|【|\()?\s*Chapter\s+(?:[0-9IVXLCDM]+|[A-Za-z]+)(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\(.*?\))?(?:\s*(?:\]|】|\)))?"
-                r"|(?:" + _VOLUME_PREFIX_SRC + r")?(?:\[|【|\()?\s*Ch\.?\s*[0-9]+(?:\s*[:\-–—\.]\s*[^\n]{1,150})?(?:\s*(?:\]|】|\)))?"
-                r"|(?:" + _VOLUME_PREFIX_SRC + r")?Episode\s+[0-9]+(?:\s*[:\-–—\.]\s*[^\n]{1,150})?"
-                r"|(?:" + _VOLUME_PREFIX_SRC + r")?Prologue(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\[.*?\]|\s*\(.*?\))?"
-                r"|(?:" + _VOLUME_PREFIX_SRC + r")?Epilogue(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\[.*?\]|\s*\(.*?\))?"
-                r"|Front\s+Matter"
-                r"|(?:" + _VOLUME_PREFIX_SRC + r")?(?:\[|【|\()?\s*Side\s+Story\s+(?:[0-9IVXLCDM]+|[A-Za-z]+)(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\(.*?\))?(?:\s*(?:\]|】|\)))?"
-                r"|(?<!\[)\b[0-9]{1,3}\.\s+[A-Z][^\n]{1,150}"
+            r"(?:"
+            + _VOLUME_PREFIX_SRC
+            + r")?(?:\[|【|\()?\s*Chapter\s+(?:[0-9IVXLCDM]+|[A-Za-z]+)(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\(.*?\))?(?:\s*(?:\]|】|\)))?"
+            r"|(?:"
+            + _VOLUME_PREFIX_SRC
+            + r")?(?:\[|【|\()?\s*Ch\.?\s*[0-9]+(?:\s*[:\-–—\.]\s*[^\n]{1,150})?(?:\s*(?:\]|】|\)))?"
+            r"|(?:" + _VOLUME_PREFIX_SRC + r")?Episode\s+[0-9]+(?:\s*[:\-–—\.]\s*[^\n]{1,150})?"
+            r"|(?:"
+            + _VOLUME_PREFIX_SRC
+            + r")?Prologue(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\[.*?\]|\s*\(.*?\))?"
+            r"|(?:"
+            + _VOLUME_PREFIX_SRC
+            + r")?Epilogue(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\[.*?\]|\s*\(.*?\))?"
+            r"|Front\s+Matter"
+            r"|(?:"
+            + _VOLUME_PREFIX_SRC
+            + r")?(?:\[|【|\()?\s*Side\s+Story\s+(?:[0-9IVXLCDM]+|[A-Za-z]+)(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\(.*?\))?(?:\s*(?:\]|】|\)))?"
+            r"|(?<!\[)\b[0-9]{1,3}\.\s+[A-Z][^\n]{1,150}"
             r")"
             r"(?:\s*[#=\-~*_]{1,6})?"  # Trailing decorators like ===, ---, ***
             r"[ \t]*$",

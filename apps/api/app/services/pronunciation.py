@@ -128,9 +128,7 @@ class PronunciationService:
         for segment, chapter in rows:
             if pattern.search(segment.text):
                 # Target word bolded in current text
-                current_highlighted = pattern.sub(
-                    lambda m: f"**{m.group(0)}**", segment.text
-                )
+                current_highlighted = pattern.sub(lambda m: f"**{m.group(0)}**", segment.text)
                 # Preview text with replacement substituted
                 preview_replaced = pattern.sub(dto.replacement or dto.word, segment.text)
 
@@ -339,7 +337,9 @@ class PronunciationService:
             rule
             for rule in rules
             if rule.is_active
-            and not (chapter_id and rule.scope and rule.scope not in ("project", "global", chapter_id))
+            and not (
+                chapter_id and rule.scope and rule.scope not in ("project", "global", chapter_id)
+            )
             and not (segment_id and segment_id in (rule.excluded_segment_ids or ()))
             and rule.phrase
         ]

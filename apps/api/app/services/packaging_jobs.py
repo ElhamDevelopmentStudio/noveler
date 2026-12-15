@@ -151,7 +151,9 @@ def partition_chapters_by_max_duration(
 
 def compute_volume_content_hash(
     *,
-    chapter_entries: list[dict[str, Any]],  # [{chapter_id, chapter_number, chapter_title, source_audio_hash}]
+    chapter_entries: list[
+        dict[str, Any]
+    ],  # [{chapter_id, chapter_number, chapter_title, source_audio_hash}]
     project_title: str,
     author: str | None,
     narrator: str | None,
@@ -201,7 +203,7 @@ async def _run_subprocess(cmd: list[str], timeout_sec: int = 1800) -> tuple[int,
     )
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_sec)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         proc.kill()
         await proc.wait()
         raise RuntimeError(f"Command timed out after {timeout_sec}s: {cmd[0]}")
@@ -224,7 +226,9 @@ async def probe_audio_duration_ms(audio_path: Path) -> int:
         timeout_sec=60,
     )
     if rc != 0:
-        raise RuntimeError(f"ffprobe failed on {audio_path.name}: {stderr.decode(errors='ignore')[:300]}")
+        raise RuntimeError(
+            f"ffprobe failed on {audio_path.name}: {stderr.decode(errors='ignore')[:300]}"
+        )
     info = json.loads(stdout.decode("utf-8"))
     dur_sec = float(info.get("format", {}).get("duration", 0.0) or 0.0)
     return max(0, int(round(dur_sec * 1000.0)))
@@ -258,7 +262,9 @@ async def verify_m4b_chapters_ffprobe(
 
     data = json.loads(stdout.decode("utf-8"))
     probed_chapters = data.get("chapters") or []
-    probed_duration_ms = int(round(float(data.get("format", {}).get("duration", 0.0) or 0.0) * 1000.0))
+    probed_duration_ms = int(
+        round(float(data.get("format", {}).get("duration", 0.0) or 0.0) * 1000.0)
+    )
 
     errors: list[str] = []
     boundary_deltas: list[dict[str, Any]] = []
@@ -295,9 +301,13 @@ async def verify_m4b_chapters_ffprobe(
         if got_start_ms > got_end_ms:
             errors.append(f"Chapter {idx} has non-monotonic range {got_start_ms} > {got_end_ms}")
         if prev_end_ms is not None and abs(got_start_ms - prev_end_ms) > 5:
-            errors.append(f"Chapter {idx} gap/overlap: prev_end={prev_end_ms}, start={got_start_ms}")
+            errors.append(
+                f"Chapter {idx} gap/overlap: prev_end={prev_end_ms}, start={got_start_ms}"
+            )
         if abs(s_err) > start_tolerance_ms:
-            errors.append(f"Chapter {idx} start_ms offset {s_err}ms exceeds ±{start_tolerance_ms}ms")
+            errors.append(
+                f"Chapter {idx} start_ms offset {s_err}ms exceeds ±{start_tolerance_ms}ms"
+            )
         if abs(e_err) > end_tolerance_ms:
             errors.append(f"Chapter {idx} end_ms offset {e_err}ms exceeds ±{end_tolerance_ms}ms")
         prev_end_ms = got_end_ms
@@ -599,7 +609,9 @@ class PackagingJobService:
                 ch = chapters_by_id.get(cid)
                 if not ch:
                     raise ValidationError(f"Chapter '{cid}' missing from project.")
-                raw_bytes, src_fmt = await AudioPackagingService.fetch_chapter_raw_audio(ch, project.id)
+                raw_bytes, src_fmt = await AudioPackagingService.fetch_chapter_raw_audio(
+                    ch, project.id
+                )
                 src_hash = hashlib.sha256(raw_bytes).hexdigest()
                 raw_path = vol_tmp / f"src_{idx_c:04d}.{src_fmt}"
                 raw_path.write_bytes(raw_bytes)
@@ -719,7 +731,11 @@ class PackagingJobService:
                 total_ms += await probe_audio_duration_ms(rec["raw_path"])
                 await asyncio.sleep(0)
 
-        return total_ms, {"verified": True, "format": "mp3_zip", "chapter_count": len(chapter_records)}
+        return total_ms, {
+            "verified": True,
+            "format": "mp3_zip",
+            "chapter_count": len(chapter_records),
+        }
 
     @classmethod
     async def _encode_and_verify_m4b_volume(
@@ -873,14 +889,18 @@ class PackagingJobService:
                 timeout_sec=300,
             )
             if rc2 != 0:
-                raise RuntimeError(f"FFmpeg M4B Pass 2 (cover) failed: {e2.decode(errors='ignore')[-400:]}")
+                raise RuntimeError(
+                    f"FFmpeg M4B Pass 2 (cover) failed: {e2.decode(errors='ignore')[-400:]}"
+                )
         else:
             os.replace(pass1_m4b, out_part_path)
 
         # 4. Verify EVERY chapter boundary in encoded M4B via ffprobe
         vol.status = "verifying"
         vol.expected_duration_ms = cursor_ms
-        job.current_step = f"Volume {vol.volume_index}/{job.total_volumes}: verifying M4B chapter timestamps..."
+        job.current_step = (
+            f"Volume {vol.volume_index}/{job.total_volumes}: verifying M4B chapter timestamps..."
+        )
         await db.commit()
 
         report = await verify_m4b_chapters_ffprobe(out_part_path, expected_chapters)
@@ -961,10 +981,14 @@ class PackagingJobService:
         if not vol:
             raise NotFoundError(f"Volume '{volume_id}' not found in job '{job_id}'")
         if vol.status != "completed" or not vol.storage_key:
-            raise ValidationError(f"Volume {vol.volume_index} is not ready for download (status={vol.status}).")
+            raise ValidationError(
+                f"Volume {vol.volume_index} is not ready for download (status={vol.status})."
+            )
         file_path = cls._packaging_root() / vol.storage_key
         if not file_path.is_file():
-            raise NotFoundError("Packaged volume file is missing on disk; resume the job to rebuild it.")
+            raise NotFoundError(
+                "Packaged volume file is missing on disk; resume the job to rebuild it."
+            )
         media_type = "audio/mp4" if job.format == "m4b" else "application/zip"
         return file_path, vol.filename, media_type
 
@@ -972,7 +996,9 @@ class PackagingJobService:
     async def _prune_old_jobs(cls, project_id: str, db: AsyncSession) -> None:
         stmt = (
             select(PackagingJobModel)
-            .where(PackagingJobModel.project_id == project_id, PackagingJobModel.status == "completed")
+            .where(
+                PackagingJobModel.project_id == project_id, PackagingJobModel.status == "completed"
+            )
             .options(selectinload(PackagingJobModel.volumes))
             .order_by(PackagingJobModel.created_at.desc())
         )

@@ -27,11 +27,25 @@ logger = logging.getLogger("setup_kaggle")
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Noveler Kaggle Account Bootstrap & Dataset Initializer")
-    parser.add_argument("--username", default=os.getenv("KAGGLE_USERNAME", ""), help="Kaggle Username")
-    parser.add_argument("--key", default=os.getenv("KAGGLE_KEY") or os.getenv("KAGGLE_API_TOKEN", ""), help="Kaggle API Key or KGAT token")
-    parser.add_argument("--init-dataset", action="store_true", help="Automatically create noveler-models dataset if missing")
-    parser.add_argument("--force-recreate", action="store_true", help="Force re-creation of dataset metadata")
+    parser = argparse.ArgumentParser(
+        description="Noveler Kaggle Account Bootstrap & Dataset Initializer"
+    )
+    parser.add_argument(
+        "--username", default=os.getenv("KAGGLE_USERNAME", ""), help="Kaggle Username"
+    )
+    parser.add_argument(
+        "--key",
+        default=os.getenv("KAGGLE_KEY") or os.getenv("KAGGLE_API_TOKEN", ""),
+        help="Kaggle API Key or KGAT token",
+    )
+    parser.add_argument(
+        "--init-dataset",
+        action="store_true",
+        help="Automatically create noveler-models dataset if missing",
+    )
+    parser.add_argument(
+        "--force-recreate", action="store_true", help="Force re-creation of dataset metadata"
+    )
     return parser.parse_args()
 
 
@@ -52,7 +66,9 @@ def main() -> int:
     key = args.key.strip()
 
     if not username and not key.startswith("KGAT_"):
-        logger.error("Please supply --username and --key, or configure KAGGLE_USERNAME and KAGGLE_KEY in your environment.")
+        logger.error(
+            "Please supply --username and --key, or configure KAGGLE_USERNAME and KAGGLE_KEY in your environment."
+        )
         return 1
 
     logger.info("=====================================================")
@@ -64,11 +80,14 @@ def main() -> int:
 
     try:
         from kaggle.api.kaggle_api_extended import KaggleApi
+
         api = KaggleApi()
         api.authenticate()
         logger.info("✓ Kaggle API authentication successful!")
     except ImportError:
-        logger.error("Kaggle Python SDK not found. Install via 'uv pip install kaggle' or 'pip install kaggle'.")
+        logger.error(
+            "Kaggle Python SDK not found. Install via 'uv pip install kaggle' or 'pip install kaggle'."
+        )
         return 1
     except Exception as exc:
         logger.error("✗ Kaggle API authentication failed: %s", exc)
@@ -93,7 +112,9 @@ def main() -> int:
 
     if dataset_found:
         logger.info("✓ Pre-mounted dataset verified: @%s", dataset_ref)
-        logger.info("  Kaggle workers with this account will achieve instant cold-starts in <2 seconds!")
+        logger.info(
+            "  Kaggle workers with this account will achieve instant cold-starts in <2 seconds!"
+        )
     else:
         logger.warning("! Pre-mounted dataset 'noveler-models' not found on @%s.", username)
         if args.init_dataset:
@@ -122,7 +143,9 @@ def main() -> int:
                         dir_mode="zip",
                         quiet=True,
                     )
-                logger.info("✓ Successfully created pre-mounted dataset: @%s/noveler-models", username)
+                logger.info(
+                    "✓ Successfully created pre-mounted dataset: @%s/noveler-models", username
+                )
             except Exception as exc:
                 if "already exists" in str(exc).lower():
                     logger.info("✓ Dataset @%s/noveler-models already exists on Kaggle.", username)
@@ -130,7 +153,9 @@ def main() -> int:
                     logger.error("✗ Failed to create dataset: %s", exc)
                     return 1
         else:
-            logger.info("Tip: Re-run with '--init-dataset' or use the Noveler Web UI Settings to initialize the dataset automatically.")
+            logger.info(
+                "Tip: Re-run with '--init-dataset' or use the Noveler Web UI Settings to initialize the dataset automatically."
+            )
 
     logger.info("=====================================================")
     logger.info("Account is ready for Noveler Studio GPU synthesis!")

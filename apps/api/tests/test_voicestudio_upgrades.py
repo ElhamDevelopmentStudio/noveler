@@ -10,7 +10,6 @@ import wave
 from array import array
 from types import SimpleNamespace
 
-import pytest
 from app.core.audio_cpp_probe import (
     HardwareDeviceInfo,
     HardwareProbeReport,
@@ -238,7 +237,9 @@ def test_mlx_audio_hybrid_routing_guardrails():
     small_route = select_execution_runtime(segment_count=4, model_id="qwen3-tts", probe=mac_probe)
     assert small_route.target == "mlx_audio_local"
 
-    chapter_route = select_execution_runtime(segment_count=80, model_id="qwen3-tts", probe=mac_probe)
+    chapter_route = select_execution_runtime(
+        segment_count=80, model_id="qwen3-tts", probe=mac_probe
+    )
     assert chapter_route.target == "colab_python_batched"
 
     disabled_route = select_execution_runtime(
@@ -268,7 +269,9 @@ def test_audio_io_fast_path_and_ffmpeg_fallback():
             check=True,
         )
         mp3_bytes = proc.stdout
-        decoded = decode_audio_to_pcm16_wav(mp3_bytes, filename="memo.mp3", target_sr=24000, mono=True)
+        decoded = decode_audio_to_pcm16_wav(
+            mp3_bytes, filename="memo.mp3", target_sr=24000, mono=True
+        )
         assert decoded.used_ffmpeg_fallback is True
         assert decoded.sample_rate == 24000
         assert decoded.channels == 1
@@ -290,9 +293,9 @@ def test_worker_script_compiles_cleanly():
             r2_bucket="novelova",
         )
         compile(script, f"kaggle_worker_{model_id}.py", "exec")
-        assert f'_normalize_engine_tags_worker' in script
-        assert f'_parse_ssml_lite_worker' in script
-        assert f'_apply_prosody_hints_worker' in script
+        assert "_normalize_engine_tags_worker" in script
+        assert "_parse_ssml_lite_worker" in script
+        assert "_apply_prosody_hints_worker" in script
 
 
 def test_structured_prosody_hints_guardrails_and_application():

@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import wave
 from typing import Any
+
 from novelova_core.logging import setup_logger
 
 logger = setup_logger("novelova.audio_effects")
@@ -45,7 +46,9 @@ def clean_text_for_foley_replacement(text: str, sfx_cues: list[dict[str, Any]] |
             target = cue.get("target_text", "").strip()
             if target:
                 # Remove word/phrase with optional surrounding punctuation
-                pattern = re.compile(rf"(?:\b|(?<!\w)){re.escape(target)}(?:\b|(?!\w))[!?.,;:—\-]*", re.IGNORECASE)
+                pattern = re.compile(
+                    rf"(?:\b|(?<!\w)){re.escape(target)}(?:\b|(?!\w))[!?.,;:—\-]*", re.IGNORECASE
+                )
                 result = pattern.sub("", result)
 
     # Clean up double spaces and dangling punctuation
@@ -81,7 +84,9 @@ def split_text_for_inline_foley(
         if not tgt:
             matches.append((0, 0, cue))
             continue
-        pattern = re.compile(rf"(?:\b|(?<!\w)){re.escape(tgt)}(?:\b|(?!\w))[!?.,;:—\-]*", re.IGNORECASE)
+        pattern = re.compile(
+            rf"(?:\b|(?<!\w)){re.escape(tgt)}(?:\b|(?!\w))[!?.,;:—\-]*", re.IGNORECASE
+        )
         m = pattern.search(text)
         if m:
             matches.append((m.start(), m.end(), cue))
@@ -135,7 +140,7 @@ def apply_voice_filter_wav(
     sample_rate: int = 24000,
 ) -> bytes:
     """Apply DSP voice filter preset to a 16-bit mono WAV audio stream.
-    
+
     Uses host FFmpeg when available, or pure-Python digital signal processing fallback.
     """
     if not voice_filter_id or voice_filter_id not in VOICE_FILTER_FFMPEG_MAP:
@@ -156,11 +161,16 @@ def apply_voice_filter_wav(
             cmd = [
                 ffmpeg_bin,
                 "-y",
-                "-i", in_path,
-                "-af", filter_desc,
-                "-ar", str(sample_rate),
-                "-ac", "1",
-                "-c:a", "pcm_s16le",
+                "-i",
+                in_path,
+                "-af",
+                filter_desc,
+                "-ar",
+                str(sample_rate),
+                "-ac",
+                "1",
+                "-c:a",
+                "pcm_s16le",
                 out_path,
             ]
             res = subprocess.run(cmd, capture_output=True, timeout=10)
@@ -169,7 +179,11 @@ def apply_voice_filter_wav(
                     filtered_bytes = f.read()
                 return filtered_bytes
             else:
-                logger.warning("FFmpeg filter failed (%s): %s", voice_filter_id, res.stderr.decode("utf-8", errors="ignore")[:200])
+                logger.warning(
+                    "FFmpeg filter failed (%s): %s",
+                    voice_filter_id,
+                    res.stderr.decode("utf-8", errors="ignore")[:200],
+                )
         except Exception as exc:
             logger.warning("Error running FFmpeg voice filter %s: %s", voice_filter_id, exc)
         finally:
@@ -182,7 +196,9 @@ def apply_voice_filter_wav(
     return apply_python_dsp_filter(wav_bytes, voice_filter_id, sample_rate)
 
 
-def apply_python_dsp_filter(wav_bytes: bytes, voice_filter_id: str, sample_rate: int = 24000) -> bytes:
+def apply_python_dsp_filter(
+    wav_bytes: bytes, voice_filter_id: str, sample_rate: int = 24000
+) -> bytes:
     """Lightweight pure-Python PCM audio DSP fallback when FFmpeg is not installed."""
     try:
         in_buf = io.BytesIO(wav_bytes)
@@ -196,7 +212,7 @@ def apply_python_dsp_filter(wav_bytes: bytes, voice_filter_id: str, sample_rate:
         if sampwidth != 2:
             return wav_bytes
 
-        samples = list(struct.unpack(f"<{len(frames)//2}h", frames))
+        samples = list(struct.unpack(f"<{len(frames) // 2}h", frames))
         out_samples = list(samples)
         num_samples = len(samples)
 
@@ -267,7 +283,27 @@ def _synthesize_telecom_samples(
     sample_rate: int,
 ) -> list[int] | None:
     """Synthesize exact ITU-T DTMF keypad and US/UK telephone tones (dial, ring, busy, off-hook)."""
-    if not any(k in name_lower for k in ("dtmf", "telephone", "phone_ring", "phone ring", "phone_dial", "phone dial", "dial tone", "dial_tone", "busy signal", "busy_signal", "phone_busy", "phone busy", "offhook", "off_hook", "off-hook", "keypad")):
+    if not any(
+        k in name_lower
+        for k in (
+            "dtmf",
+            "telephone",
+            "phone_ring",
+            "phone ring",
+            "phone_dial",
+            "phone dial",
+            "dial tone",
+            "dial_tone",
+            "busy signal",
+            "busy_signal",
+            "phone_busy",
+            "phone busy",
+            "offhook",
+            "off_hook",
+            "off-hook",
+            "keypad",
+        )
+    ):
         return None
 
     is_uk = "uk" in name_lower
@@ -302,11 +338,18 @@ def _synthesize_telecom_samples(
     if "ring" in name_lower:
         if is_uk:
             # UK double-ring cadence: 0.4s on, 0.2s off, 0.4s on, 2.0s off (3.0s cycle)
-            return _dual_tone((400.0, 450.0), lambda t: ((t % 3.0) < 0.4) or (0.6 <= (t % 3.0) < 1.0))
+            return _dual_tone(
+                (400.0, 450.0), lambda t: ((t % 3.0) < 0.4) or (0.6 <= (t % 3.0) < 1.0)
+            )
         # US ring cadence: 2.0s on, 3.0s off (5.0s cycle)
         return _dual_tone((440.0, 480.0), lambda t: (t % 5.0) < 2.0)
 
-    if "keypad" in name_lower or ("dial" in name_lower and "tone" not in name_lower and "us_dial" not in name_lower and "uk_dial" not in name_lower):
+    if "keypad" in name_lower or (
+        "dial" in name_lower
+        and "tone" not in name_lower
+        and "us_dial" not in name_lower
+        and "uk_dial" not in name_lower
+    ):
         # Short 3-digit DTMF dialing burst (5-5-5, 150ms tone + 100ms gap)
         seq = [(770.0, 1336.0), (852.0, 1209.0), (697.0, 1477.0)]
         out: list[int] = []
@@ -372,7 +415,7 @@ def generate_synthesized_foley_wav(
             t = i / float(sample_rate)
             # Bell curve envelope
             envelope = math.sin(math.pi * (t / (duration_ms / 1000.0)))
-            noise = (math.sin(i * 997.3) % 1.0 - 0.5)
+            noise = math.sin(i * 997.3) % 1.0 - 0.5
             val = int(14000 * volume * envelope * noise)
             samples.append(max(-32768, min(32767, val)))
 
@@ -412,7 +455,7 @@ def generate_synthesized_atmosphere_wav(
         for i in range(num_samples):
             t = i / float(sample_rate)
             swell = (math.sin(2.0 * math.pi * t / period) + 1.0) / 2.0
-            noise = (math.sin(i * 311.7) % 1.0 - 0.5)
+            noise = math.sin(i * 311.7) % 1.0 - 0.5
             val = int(18000 * volume * (0.3 + 0.7 * swell) * noise)
             samples.append(max(-32768, min(32767, val)))
 
@@ -420,7 +463,7 @@ def generate_synthesized_atmosphere_wav(
         # Dense pitter-patter rain noise with low-frequency rumble
         for i in range(num_samples):
             t = i / float(sample_rate)
-            noise = (math.sin(i * 123.456) % 1.0 - 0.5)
+            noise = math.sin(i * 123.456) % 1.0 - 0.5
             rumble = 0.3 * math.sin(2.0 * math.pi * 32.0 * t)
             val = int(16000 * volume * (noise * 0.7 + rumble * 0.3))
             samples.append(max(-32768, min(32767, val)))
@@ -429,7 +472,9 @@ def generate_synthesized_atmosphere_wav(
         # Subtle gentle room tone / wind
         for i in range(num_samples):
             t = i / float(sample_rate)
-            hum = 0.5 * math.sin(2.0 * math.pi * 55.0 * t) + 0.5 * math.sin(2.0 * math.pi * 110.0 * t)
+            hum = 0.5 * math.sin(2.0 * math.pi * 55.0 * t) + 0.5 * math.sin(
+                2.0 * math.pi * 110.0 * t
+            )
             val = int(10000 * volume * hum)
             samples.append(max(-32768, min(32767, val)))
 
@@ -447,7 +492,7 @@ def read_pcm16_samples(wav_bytes: bytes) -> tuple[list[int], int]:
     with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
         framerate = wf.getframerate()
         frames = wf.readframes(wf.getnframes())
-        samples = list(struct.unpack(f"<{len(frames)//2}h", frames))
+        samples = list(struct.unpack(f"<{len(frames) // 2}h", frames))
     return samples, framerate
 
 
@@ -564,9 +609,13 @@ def overlay_atmosphere_to_master(
         atmo_wav = sfx_map.get(atmo_id)
         if not atmo_wav:
             # Generate at unity gain (volume=1.0) so loop_and_fade_pcm applies volume once
-            atmo_wav = generate_synthesized_atmosphere_wav(atmo_name, duration_ms=dur_ms, volume=1.0, sample_rate=framerate)
+            atmo_wav = generate_synthesized_atmosphere_wav(
+                atmo_name, duration_ms=dur_ms, volume=1.0, sample_rate=framerate
+            )
 
-        ambient_samples = loop_and_fade_pcm(atmo_wav, target_duration_ms=dur_ms, volume=volume, fade_ms=500, sample_rate=framerate)
+        ambient_samples = loop_and_fade_pcm(
+            atmo_wav, target_duration_ms=dur_ms, volume=volume, fade_ms=500, sample_rate=framerate
+        )
 
         # Mix with saturation arithmetic
         mix_len = min(len(ambient_samples), total_samples - start_idx)

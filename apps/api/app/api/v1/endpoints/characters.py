@@ -110,7 +110,6 @@ async def delete_character(
     )
 
 
-
 @router.post(
     "/projects/{project_id}/characters/set-defaults-by-gender",
     response_model=ApiResponse[list[CharacterResponseSchema]],
@@ -233,7 +232,9 @@ async def merge_characters(
 async def preview_character_merge(
     project_id: str,
     source_character_id: str = Query(..., description="ID of source character to merge from"),
-    target_character_id: str | None = Query(default=None, description="Optional ID of target character to merge into"),
+    target_character_id: str | None = Query(
+        default=None, description="Optional ID of target character to merge into"
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: UserModel = Depends(get_current_user),
 ):
@@ -293,4 +294,3 @@ async def get_character_lines(
         data=data,
         message=f"Retrieved {len(data.lines)} lines for character '{data.character_name}'",
     )
-

@@ -46,7 +46,7 @@ from app.core.audio_cpp_probe import (
 def build_colab_benchmark_script(pack_id: str = "litrpg_fantasy") -> str:
     """Generate a self-contained Google Colab T4/L4 6-metric benchmark script."""
     pack = ARENA_EVAL_PACKS.get(pack_id) or ARENA_EVAL_PACKS["litrpg_fantasy"]
-    lines_json = json.dumps([l.text for l in pack.lines], indent=2)
+    lines_json = json.dumps([ln.text for ln in pack.lines], indent=2)
     return f'''#!/usr/bin/env python3
 """Novelova Phase 4: Google Colab 6-Metric Benchmark Gate (Python Batching vs audio.cpp).
 
@@ -119,7 +119,7 @@ def run_local_cli_benchmark(cli_binary: str, model_path: str, backend: str, out_
         tmp_dir = Path(tmp)
         req_path = tmp_dir / "requests_4.json"
         req_path.write_text(
-            json.dumps([{"input": l.text, "stitch_decode": True} for l in pack.lines], indent=2),
+            json.dumps([{"input": ln.text, "stitch_decode": True} for ln in pack.lines], indent=2),
             encoding="utf-8",
         )
         t0 = time.perf_counter()
@@ -158,8 +158,12 @@ def run_local_cli_benchmark(cli_binary: str, model_path: str, backend: str, out_
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Novelova Phase 4 audio.cpp 6-Metric Benchmark Gate")
-    parser.add_argument("--mode", choices=["probe", "colab-script", "local", "demo-gate"], default="probe")
+    parser = argparse.ArgumentParser(
+        description="Novelova Phase 4 audio.cpp 6-Metric Benchmark Gate"
+    )
+    parser.add_argument(
+        "--mode", choices=["probe", "colab-script", "local", "demo-gate"], default="probe"
+    )
     parser.add_argument("--cli-binary", default="audiocpp_cli")
     parser.add_argument("--model-path", default="")
     parser.add_argument("--backend", default="metal")

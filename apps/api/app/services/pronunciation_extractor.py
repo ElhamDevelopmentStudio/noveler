@@ -18,9 +18,13 @@ logger = setup_logger("novelova.pronunciation_extractor")
 
 class LLMPronunciationSuggestion(BaseModel):
     phrase: str = Field(..., min_length=2, max_length=255)
-    replacement: str = Field(..., min_length=2, max_length=255, description="Phonetic English respelling for TTS")
+    replacement: str = Field(
+        ..., min_length=2, max_length=255, description="Phonetic English respelling for TTS"
+    )
     match_case: bool = Field(default=True)
-    reason: str = Field(default="", description="Why TTS needs help (e.g., Korean romanization, fantasy spell)")
+    reason: str = Field(
+        default="", description="Why TTS needs help (e.g., Korean romanization, fantasy spell)"
+    )
 
 
 class LLMPronunciationGlossary(BaseModel):
@@ -60,7 +64,9 @@ class PronunciationExtractorService:
         existing_rules = list(
             (
                 await db.execute(
-                    select(PronunciationRuleModel).where(PronunciationRuleModel.project_id == project_id)
+                    select(PronunciationRuleModel).where(
+                        PronunciationRuleModel.project_id == project_id
+                    )
                 )
             )
             .scalars()
@@ -88,7 +94,7 @@ class PronunciationExtractorService:
         character_terms = []
         for c in chars:
             character_terms.append(c.name)
-            for alias in (c.aliases or []):
+            for alias in c.aliases or []:
                 if alias:
                     character_terms.append(alias)
 
@@ -114,7 +120,9 @@ class PronunciationExtractorService:
             )
             seg_texts = [t for t in (await db.execute(seg_stmt)).scalars().all() if t]
             if seg_texts:
-                excerpts.append(f"[Chapter {ch.chapter_number}: {ch.title}]\n" + " ".join(seg_texts)[:2200])
+                excerpts.append(
+                    f"[Chapter {ch.chapter_number}: {ch.title}]\n" + " ".join(seg_texts)[:2200]
+                )
 
         glossary_obj, usage = await StructuredLLMClient.complete_json(
             system_prompt=PRONUNCIATION_SYSTEM_PROMPT,

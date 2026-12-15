@@ -1,7 +1,4 @@
 from app.core.config import settings
-from app.models.chapter import ChapterModel, ScriptSegmentModel
-from app.models.character import CharacterModel
-from app.models.project import ProjectModel
 from app.services.pronunciation import PronunciationService
 from fastapi.testclient import TestClient
 
@@ -116,7 +113,7 @@ def test_pronunciation_rules_and_non_destructive_audio_replacement(client: TestC
         headers=headers,
     )
     assert save_resp.status_code == 200
-    rule_id = save_resp.json()["data"]["id"]
+    assert save_resp.json()["data"]["id"]
 
     # List rules
     list_resp = client.get(
@@ -128,6 +125,7 @@ def test_pronunciation_rules_and_non_destructive_audio_replacement(client: TestC
 
     # Verify in-memory replacement non-destructively
     from app.models.pronunciation import PronunciationRuleModel
+
     rule = PronunciationRuleModel(
         phrase="Llywelyn",
         replacement="loo-EL-in",
@@ -184,7 +182,6 @@ Jeon Myeong-hoon took another sip of tea.
     chapters = parse_resp.json()["data"]["chapters"]
     assert len(chapters) == 2
     ch1_id = chapters[0]["id"]
-    ch2_id = chapters[1]["id"]
 
     # 3. Test find occurrences scoped to Chapter 1
     find_ch1_resp = client.post(

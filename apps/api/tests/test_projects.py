@@ -335,7 +335,9 @@ def test_export_project_raw_archive(client: TestClient):
 
     # Check chapter files
     assert any(name.startswith("chapters/chapter-") and name.endswith(".md") for name in namelist)
-    assert any(name.startswith("chapters/chapter-") and name.endswith(".jsonl") for name in namelist)
+    assert any(
+        name.startswith("chapters/chapter-") and name.endswith(".jsonl") for name in namelist
+    )
 
     # Check source file attachment
     assert "source/novel.txt" in namelist
@@ -514,6 +516,3 @@ def test_async_delete_project_purges_chapters_and_segments(client: TestClient):
         time.sleep(0.05)
 
     assert counts_tuple == (0, 0, 0), f"Expected all project rows purged, got {counts_tuple}"
-
-
-

@@ -10,7 +10,9 @@ class SfxDesignItemInput(BaseModel):
         description="Client/planner key used to link newly generated SFX to pending script cues",
     )
     name: str = Field(..., min_length=1, max_length=255)
-    prompt: str = Field(..., min_length=3, max_length=1000, description="TangoFlux text-to-audio prompt")
+    prompt: str = Field(
+        ..., min_length=3, max_length=1000, description="TangoFlux text-to-audio prompt"
+    )
     category: Literal["foley", "atmosphere"] = "foley"
     duration_seconds: float = Field(default=3.0, ge=1.0, le=30.0)
     default_volume: float = Field(default=0.85, ge=0.0, le=1.0)

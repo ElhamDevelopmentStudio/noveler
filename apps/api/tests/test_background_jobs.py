@@ -22,9 +22,7 @@ def test_async_raw_export_job_lifecycle_and_download(client: TestClient):
 
     # 1. Create & parse a project
     manuscript = (
-        "Chapter 1: Dawn\n\n"
-        "The sun rose over the quiet hills.\n\n"
-        '"Good morning," said Alice.\n'
+        'Chapter 1: Dawn\n\nThe sun rose over the quiet hills.\n\n"Good morning," said Alice.\n'
     )
     up = client.post(
         f"{settings.API_V1_STR}/attachments/upload",

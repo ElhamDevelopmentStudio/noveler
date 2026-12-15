@@ -55,7 +55,9 @@ logger = setup_logger("novelova.arena")
 DEV_ARENA_DIR = Path(tempfile.gettempdir()) / "novelova_arena_dev"
 
 
-def _synthesize_dev_offline_wav(seed_text: str, pitch_hz: float, duration_sec: float = 1.6) -> bytes:
+def _synthesize_dev_offline_wav(
+    seed_text: str, pitch_hz: float, duration_sec: float = 1.6
+) -> bytes:
     """Create a pleasant, distinct sine-envelope WAV clip for offline Arena UI testing."""
     sr = 24000
     n = max(1200, int(round(duration_sec * sr)))
@@ -72,9 +74,14 @@ def _synthesize_dev_offline_wav(seed_text: str, pitch_hz: float, duration_sec: f
             env = (n - i) / float(fade)
         # Gentle harmonic tone with subtle syllable amplitude modulation
         mod = 0.65 + 0.35 * math.sin(2.0 * math.pi * 3.5 * i / sr)
-        sample = 0.22 * env * mod * (
-            math.sin(2.0 * math.pi * freq * i / sr)
-            + 0.35 * math.sin(2.0 * math.pi * (freq * 1.5) * i / sr)
+        sample = (
+            0.22
+            * env
+            * mod
+            * (
+                math.sin(2.0 * math.pi * freq * i / sr)
+                + 0.35 * math.sin(2.0 * math.pi * (freq * 1.5) * i / sr)
+            )
         )
         pcm.append(max(-32767, min(32767, int(round(sample * 32767.0)))))
 
@@ -98,9 +105,9 @@ class ArenaService:
                 description=p.description,
                 lines=[
                     ArenaEvalLineSchema(
-                        id=l.id, role=l.role, label=l.label, text=l.text, emotion=l.emotion
+                        id=ln.id, role=ln.role, label=ln.label, text=ln.text, emotion=ln.emotion
                     )
-                    for l in p.lines
+                    for ln in p.lines
                 ],
             )
             for p in ARENA_EVAL_PACKS.values()
@@ -154,13 +161,13 @@ class ArenaService:
 
         lines = [
             ArenaEvalLineSchema(
-                id=str(l.get("id", f"line_{i+1}")),
-                role=str(l.get("role", "narration")),
-                label=str(l.get("label", f"Line {i+1}")),
-                text=str(l.get("text", "")),
-                emotion=l.get("emotion"),
+                id=str(ln.get("id", f"line_{i + 1}")),
+                role=str(ln.get("role", "narration")),
+                label=str(ln.get("label", f"Line {i + 1}")),
+                text=str(ln.get("text", "")),
+                emotion=ln.get("emotion"),
             )
-            for i, l in enumerate(session.lines_json or [])
+            for i, ln in enumerate(session.lines_json or [])
         ]
 
         return ArenaSessionResponse(
@@ -175,7 +182,9 @@ class ArenaService:
             winner_candidate_id=session.winner_candidate_id,
             candidates=candidates,
             votes=[ArenaVoteResponse.model_validate(v) for v in (session.votes or [])],
-            estimated_wait_seconds=180 if any(c.status in ("queued", "running") for c in candidates) else 0,
+            estimated_wait_seconds=180
+            if any(c.status in ("queued", "running") for c in candidates)
+            else 0,
             created_at=session.created_at,
             updated_at=session.updated_at,
         )
@@ -189,7 +198,7 @@ class ArenaService:
     ) -> ArenaSessionResponse:
         # Resolve evaluation lines from pack or custom_lines
         if payload.pack_id == "custom" and payload.custom_lines:
-            lines_data = [l.model_dump() for l in payload.custom_lines]
+            lines_data = [ln.model_dump() for ln in payload.custom_lines]
             pack_title = "Custom Audition"
         else:
             pack = ARENA_EVAL_PACKS.get(payload.pack_id)
@@ -197,13 +206,13 @@ class ArenaService:
                 raise ValidationError(f"Unknown evaluation pack '{payload.pack_id}'")
             lines_data = [
                 {
-                    "id": l.id,
-                    "role": l.role,
-                    "label": l.label,
-                    "text": l.text,
-                    "emotion": l.emotion,
+                    "id": ln.id,
+                    "role": ln.role,
+                    "label": ln.label,
+                    "text": ln.text,
+                    "emotion": ln.emotion,
                 }
-                for l in pack.lines
+                for ln in pack.lines
             ]
             pack_title = pack.name
 
@@ -256,7 +265,9 @@ class ArenaService:
                             ColabAccountModel.is_active == True,  # noqa: E712
                         )
                     )
-                ).scalars().all()
+                )
+                .scalars()
+                .all()
             )
             if not colab_accounts:
                 raise ValidationError(
@@ -295,7 +306,9 @@ class ArenaService:
                 for line in lines_data:
                     dur_sec = max(1.1, min(3.2, len(line["text"].split()) * 0.14))
                     wav_bytes = _synthesize_dev_offline_wav(
-                        f"{cand.id}:{line['text']}", pitch_hz=pitches[idx % len(pitches)], duration_sec=dur_sec
+                        f"{cand.id}:{line['text']}",
+                        pitch_hz=pitches[idx % len(pitches)],
+                        duration_sec=dur_sec,
                     )
                     rel_key = f"dev_arena/{session_id}/{cand.id}/{line['id']}.wav"
                     local_file = DEV_ARENA_DIR / f"{session_id}_{cand.id}_{line['id']}.wav"
@@ -495,7 +508,9 @@ class ArenaService:
                 session.status = "ready"
             elif statuses and all(s == "failed" for s in statuses):
                 session.status = "failed"
-            elif any(s == "ready" for s in statuses) and all(s in ("ready", "failed") for s in statuses):
+            elif any(s == "ready" for s in statuses) and all(
+                s in ("ready", "failed") for s in statuses
+            ):
                 session.status = "ready"
             await db.commit()
             await db.refresh(session)
@@ -508,13 +523,17 @@ class ArenaService:
         limit: int = 20,
     ) -> list[ArenaSessionResponse]:
         rows = (
-            await db.execute(
-                select(ArenaSessionModel)
-                .where(ArenaSessionModel.user_id == user_id)
-                .order_by(ArenaSessionModel.created_at.desc())
-                .limit(limit)
+            (
+                await db.execute(
+                    select(ArenaSessionModel)
+                    .where(ArenaSessionModel.user_id == user_id)
+                    .order_by(ArenaSessionModel.created_at.desc())
+                    .limit(limit)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         return [cls._serialize_session(r) for r in rows]
 
     @classmethod
@@ -571,8 +590,12 @@ class ArenaService:
             if local_file.is_file():
                 return local_file.read_bytes(), "audio/wav"
             # Regenerate deterministically if /tmp was cleaned
-            line_obj = next((l for l in (session.lines_json or []) if l.get("id") == line_id), None)
-            wav = _synthesize_dev_offline_wav(f"{candidate_id}:{(line_obj or {}).get('text', line_id)}", 260.0)
+            line_obj = next(
+                (ln for ln in (session.lines_json or []) if ln.get("id") == line_id), None
+            )
+            wav = _synthesize_dev_offline_wav(
+                f"{candidate_id}:{(line_obj or {}).get('text', line_id)}", 260.0
+            )
             return wav, "audio/wav"
 
         s3 = get_s3_client()
@@ -660,10 +683,14 @@ class ArenaService:
         db: AsyncSession,
     ) -> ArenaLeaderboardResponse:
         sessions = (
-            await db.execute(
-                select(ArenaSessionModel).where(ArenaSessionModel.user_id == user_id)
+            (
+                await db.execute(
+                    select(ArenaSessionModel).where(ArenaSessionModel.user_id == user_id)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
         stats: dict[str, dict[str, Any]] = {}
 
@@ -708,9 +735,7 @@ class ArenaService:
         for st in stats.values():
             tv = st["wins"] + st["losses"] + st["ties"]
             win_rate = round((st["wins"] + 0.5 * st["ties"]) / tv, 4) if tv > 0 else 0.0
-            avg_rtf = (
-                round(sum(st["rtfs"]) / len(st["rtfs"]), 3) if st["rtfs"] else None
-            )
+            avg_rtf = round(sum(st["rtfs"]) / len(st["rtfs"]), 3) if st["rtfs"] else None
             entries.append(
                 ArenaLeaderboardEntrySchema(
                     tts_model=st["tts_model"],

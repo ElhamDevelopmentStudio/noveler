@@ -44,5 +44,7 @@ def test_scheduler_job_pause_resume(client):
 
 
 def test_scheduler_job_not_found(client):
-    res = client.post("/api/v1/scheduler/jobs/non_existent_job/pause", headers=_admin_headers(client))
+    res = client.post(
+        "/api/v1/scheduler/jobs/non_existent_job/pause", headers=_admin_headers(client)
+    )
     assert res.status_code == 404

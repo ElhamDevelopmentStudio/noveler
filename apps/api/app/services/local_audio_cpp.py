@@ -216,9 +216,14 @@ def _synthesize_pcm16_chunk(
             env = (n - i) / float(fade)
         t = (chunk_idx * n + i) / float(sample_rate)
         mod = 0.7 + 0.3 * math.sin(2.0 * math.pi * 4.0 * t)
-        val = 0.22 * env * mod * (
-            math.sin(2.0 * math.pi * base_hz * t)
-            + 0.3 * math.sin(2.0 * math.pi * (base_hz * 1.5) * t)
+        val = (
+            0.22
+            * env
+            * mod
+            * (
+                math.sin(2.0 * math.pi * base_hz * t)
+                + 0.3 * math.sin(2.0 * math.pi * (base_hz * 1.5) * t)
+            )
         )
         pcm.append(max(-32767, min(32767, int(round(val * 32767.0)))))
     return pcm.tobytes()

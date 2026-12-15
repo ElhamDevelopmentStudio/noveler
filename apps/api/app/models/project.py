@@ -2,7 +2,6 @@ import copy
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
-
 from typing import Any
 
 from app.core.audio_pacing import DEFAULT_AUDIO_PACING

@@ -309,7 +309,11 @@ async def test_export_preview_and_import_project_archive(client: TestClient):
     )
     assert chars_resp.status_code == 200
     new_chars_data = chars_resp.json()["data"]
-    char_list = new_chars_data.get("characters", new_chars_data) if isinstance(new_chars_data, dict) else new_chars_data
+    char_list = (
+        new_chars_data.get("characters", new_chars_data)
+        if isinstance(new_chars_data, dict)
+        else new_chars_data
+    )
     assert len(char_list) == 1
     assert char_list[0]["name"] == "Deculein"
     assert char_list[0]["id"] != char_id  # Remapped to new UUID

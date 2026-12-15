@@ -50,7 +50,11 @@ def compute_voice_reference_digest(
     """Deterministic digest matching ChapterService's voice reference fingerprint."""
     if not audio_storage_key:
         return None
-    ts = updated_at.isoformat() if hasattr(updated_at, "isoformat") else (str(updated_at) if updated_at else "")
+    ts = (
+        updated_at.isoformat()
+        if hasattr(updated_at, "isoformat")
+        else (str(updated_at) if updated_at else "")
+    )
     return hashlib.sha256(f"{audio_storage_key}|{ts}".encode()).hexdigest()
 
 
@@ -107,14 +111,14 @@ def diff_speech_signature_snapshots(
         reasons.append("Character voice changed")
     elif take_snapshot.get("voice_audio_sha256") != live_snapshot.get("voice_audio_sha256"):
         reasons.append("Voice reference audio updated")
-    if (
-        take_snapshot.get("tts_model") != live_snapshot.get("tts_model")
-        or take_snapshot.get("tts_model_version") != live_snapshot.get("tts_model_version")
-    ):
+    if take_snapshot.get("tts_model") != live_snapshot.get("tts_model") or take_snapshot.get(
+        "tts_model_version"
+    ) != live_snapshot.get("tts_model_version"):
         reasons.append("TTS model or version changed")
     if (
         take_snapshot.get("emotion") != live_snapshot.get("emotion")
-        or take_snapshot.get("emotion_profile_sha256") != live_snapshot.get("emotion_profile_sha256")
+        or take_snapshot.get("emotion_profile_sha256")
+        != live_snapshot.get("emotion_profile_sha256")
         or take_snapshot.get("delivery_type") != live_snapshot.get("delivery_type")
         or take_snapshot.get("instruction_text") != live_snapshot.get("instruction_text")
     ):
@@ -157,7 +161,9 @@ def compute_chapter_mix_signature(
         {
             "segment_id": s.id,
             "active_take_id": getattr(s, "active_take_id", None),
-            "audio_url": getattr(s, "audio_url", None) if not getattr(s, "active_take_id", None) else None,
+            "audio_url": getattr(s, "audio_url", None)
+            if not getattr(s, "active_take_id", None)
+            else None,
             "duration_ms": getattr(s, "duration_ms", None),
         }
         for s in sorted_segs
@@ -170,8 +176,7 @@ def compute_chapter_mix_signature(
         ],
     }
     foley_payload = [
-        {"segment_id": s.id, "sfx_cues": getattr(s, "sfx_cues", None) or []}
-        for s in sorted_segs
+        {"segment_id": s.id, "sfx_cues": getattr(s, "sfx_cues", None) or []} for s in sorted_segs
     ]
     atmosphere_payload = [
         {
@@ -284,7 +289,9 @@ def build_chapter_production_status(
         recommended_action = "none"
     elif is_failed:
         overall_state = "failed"
-        recommended_action = "generate_missing_and_stale" if (missing_count + stale_count) > 0 else "generate_all"
+        recommended_action = (
+            "generate_missing_and_stale" if (missing_count + stale_count) > 0 else "generate_all"
+        )
     elif total == 0:
         overall_state = "empty"
         recommended_action = "none"

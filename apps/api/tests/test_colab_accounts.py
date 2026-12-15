@@ -21,11 +21,12 @@ SAMPLE_CREDS = {
 
 
 def _auth_headers(client) -> dict[str, str]:
+    import asyncio
+
     from app.core.security import create_access_token
     from app.db import session as db_session
     from app.models.user import UserModel
     from sqlalchemy import select
-    import asyncio
 
     async def _get_admin_id() -> str:
         async with db_session.get_session_factory()() as db:
@@ -38,7 +39,9 @@ def _auth_headers(client) -> dict[str, str]:
 
 
 def test_strip_xssi_and_parse_and_mask():
-    assert strip_colab_xssi_prefix(")]}'\n{\"currentBalance\": 181.5}") == '{"currentBalance": 181.5}'
+    assert (
+        strip_colab_xssi_prefix(')]}\'\n{"currentBalance": 181.5}') == '{"currentBalance": 181.5}'
+    )
     assert strip_colab_xssi_prefix('{"ok": true}') == '{"ok": true}'
 
     parsed = parse_colab_credentials(json.dumps(SAMPLE_CREDS))
@@ -145,7 +148,7 @@ async def test_colab_worker_provision_upload_and_unassign():
         status="available",
     )
 
-    get_xsrf_resp = MagicMock(status_code=200, text=")]}'\n{\"token\": \"xsrf-123\"}")
+    get_xsrf_resp = MagicMock(status_code=200, text=')]}\'\n{"token": "xsrf-123"}')
     post_assign_resp = MagicMock(
         status_code=200,
         text=")]}'\n"
@@ -172,7 +175,10 @@ async def test_colab_worker_provision_upload_and_unassign():
     mock_client.put.return_value = put_contents_resp
 
     with (
-        patch("app.services.colab_worker.refresh_colab_access_token", AsyncMock(return_value="ya29.tok")),
+        patch(
+            "app.services.colab_worker.refresh_colab_access_token",
+            AsyncMock(return_value="ya29.tok"),
+        ),
         patch("app.services.colab_worker.httpx.AsyncClient", return_value=mock_client),
         patch.object(
             ColabWorkerService,

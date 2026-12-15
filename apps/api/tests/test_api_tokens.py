@@ -1,12 +1,5 @@
-from datetime import UTC, datetime, timedelta
-
 from app.core.config import settings
-from app.core.security import hash_api_token
-from app.models.api_token import ApiTokenModel
-from app.models.user import UserModel
 from fastapi.testclient import TestClient
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def get_jwt_headers(client: TestClient) -> dict[str, str]:

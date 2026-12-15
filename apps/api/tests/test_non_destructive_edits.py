@@ -57,7 +57,9 @@ def test_cut_with_micro_crossfade_eliminates_click_discontinuity():
 
     # Maximum sample-to-sample jump across the entire edited buffer must be smooth (<< 1.6 hard jump)
     max_step = max(abs(edited[i] - edited[i - 1]) for i in range(1, len(edited)))
-    assert max_step < 0.05, f"Expected smooth micro-crossfade without click, got max_step={max_step}"
+    assert max_step < 0.05, (
+        f"Expected smooth micro-crossfade without click, got max_step={max_step}"
+    )
 
 
 def test_insert_silence_and_wav_roundtrip():
@@ -135,7 +137,9 @@ async def test_take_edit_revision_history_undo_redo_and_revert():
                 seg_id,
                 take_id,
                 SegmentTakeEditRevisionCreateSchema(
-                    ops=[SegmentTakeEditOpSchema(op="cut", start_ms=100, end_ms=300, crossfade_ms=4)],
+                    ops=[
+                        SegmentTakeEditOpSchema(op="cut", start_ms=100, end_ms=300, crossfade_ms=4)
+                    ],
                     resulting_duration_ms=1800,
                 ),
                 db,
@@ -159,7 +163,9 @@ async def test_take_edit_revision_history_undo_redo_and_revert():
                 SegmentTakeEditRevisionCreateSchema(
                     ops=[
                         SegmentTakeEditOpSchema(op="cut", start_ms=100, end_ms=300, crossfade_ms=4),
-                        SegmentTakeEditOpSchema(op="insert_silence", at_ms=500, duration_ms=250, crossfade_ms=4),
+                        SegmentTakeEditOpSchema(
+                            op="insert_silence", at_ms=500, duration_ms=250, crossfade_ms=4
+                        ),
                     ],
                     resulting_duration_ms=2050,
                 ),
@@ -171,12 +177,16 @@ async def test_take_edit_revision_history_undo_redo_and_revert():
             assert len(h2.active_ops) == 2
 
             # Undo: activate Rev 1
-            h_undo = await ChapterService.activate_take_edit_revision(proj_id, seg_id, take_id, rev1_id, db)
+            h_undo = await ChapterService.activate_take_edit_revision(
+                proj_id, seg_id, take_id, rev1_id, db
+            )
             assert h_undo.active_revision_id == rev1_id
             assert len(h_undo.active_ops) == 1
 
             # Redo: activate Rev 2
-            h_redo = await ChapterService.activate_take_edit_revision(proj_id, seg_id, take_id, rev2_id, db)
+            h_redo = await ChapterService.activate_take_edit_revision(
+                proj_id, seg_id, take_id, rev2_id, db
+            )
             assert h_redo.active_revision_id == rev2_id
             assert len(h_redo.active_ops) == 2
 

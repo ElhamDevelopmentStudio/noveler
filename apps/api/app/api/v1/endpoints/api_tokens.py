@@ -76,7 +76,9 @@ async def update_hf_token(
             has_token=bool(current_user.hf_token_encrypted),
             token_masked=_mask_hf_token(current_user.hf_token_encrypted),
         ),
-        message="Hugging Face token saved successfully" if current_user.hf_token_encrypted else "Hugging Face token cleared",
+        message="Hugging Face token saved successfully"
+        if current_user.hf_token_encrypted
+        else "Hugging Face token cleared",
     )
 
 
@@ -114,7 +116,9 @@ async def list_api_tokens(
     )
 
 
-@router.post("", response_model=ApiResponse[ApiTokenCreatedResponse], status_code=status.HTTP_201_CREATED)
+@router.post(
+    "", response_model=ApiResponse[ApiTokenCreatedResponse], status_code=status.HTTP_201_CREATED
+)
 async def create_api_token(
     payload: ApiTokenCreateRequest,
     current_user: UserModel = Depends(get_current_user),

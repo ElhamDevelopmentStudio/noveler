@@ -7,7 +7,7 @@ from typing import Any
 
 from app.db.base import Base
 from novelova_core.models import utc_now
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, JSON, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -36,7 +36,9 @@ class SfxCreationJobModel(Base):
     sampling_params_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     seeds_json: Mapped[list[int]] = mapped_column(JSON, default=list, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="running", nullable=False, index=True)
-    variations_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    variations_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
     auto_drafted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     colab_account_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)

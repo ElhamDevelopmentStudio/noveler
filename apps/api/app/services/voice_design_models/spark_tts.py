@@ -17,11 +17,35 @@ def extract_spark_attributes_from_prompt(prompt: str) -> dict[str, str]:
 
     # Gender
     female_hits = sum(
-        1 for k in ("female", "woman", "girl", "lady", "mother", "grandmother", "she ", "her ", "soprano", "alto")
+        1
+        for k in (
+            "female",
+            "woman",
+            "girl",
+            "lady",
+            "mother",
+            "grandmother",
+            "she ",
+            "her ",
+            "soprano",
+            "alto",
+        )
         if k in low
     )
     male_hits = sum(
-        1 for k in ("male", "man", "boy", "gentleman", "father", "grandfather", "he ", "his ", "baritone", "bass")
+        1
+        for k in (
+            "male",
+            "man",
+            "boy",
+            "gentleman",
+            "father",
+            "grandfather",
+            "he ",
+            "his ",
+            "baritone",
+            "bass",
+        )
         if k in low
     )
     gender = "female" if female_hits > male_hits else "male"
@@ -139,7 +163,17 @@ sr = 16000
             preview_text=preview_text,
             sampling_params=enriched_params,
             seeds=seeds,
-            pip_packages=["transformers", "accelerate", "einops", "einx", "omegaconf", "huggingface_hub", "safetensors", "soundfile", "boto3"],
+            pip_packages=[
+                "transformers",
+                "accelerate",
+                "einops",
+                "einx",
+                "omegaconf",
+                "huggingface_hub",
+                "safetensors",
+                "soundfile",
+                "boto3",
+            ],
             no_deps_packages=["spark-tts-lib"],
             load_model_code=load_code,
             generate_variation_code=gen_code,

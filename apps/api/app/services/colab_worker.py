@@ -108,13 +108,17 @@ class ColabWorkerService:
                     get_data = json.loads(strip_colab_xssi_prefix(get_resp.text))
                     xsrf_token = get_data.get("token")
                     if not xsrf_token:
-                        raise ValidationError("Colab assign response did not include an XSRF token.")
+                        raise ValidationError(
+                            "Colab assign response did not include an XSRF token."
+                        )
 
                     # 2. POST to provision runtime
                     post_resp = await client.post(
                         assign_url,
                         params=params,
-                        headers=cls._colab_headers(access_token, {"X-Goog-Colab-Token": xsrf_token}),
+                        headers=cls._colab_headers(
+                            access_token, {"X-Goog-Colab-Token": xsrf_token}
+                        ),
                     )
                     if post_resp.status_code == 412 and attempt < 3:
                         # HTTP 412 on Colab /tun/m/assign typically means an existing runtime is still
@@ -181,7 +185,9 @@ class ColabWorkerService:
         proxy_url = proxy_info.get("url")
         proxy_token = proxy_info.get("token")
         if not endpoint or not proxy_url or not proxy_token:
-            raise ValidationError(f"Incomplete Colab runtime assignment payload: {list(assign_data.keys())}")
+            raise ValidationError(
+                f"Incomplete Colab runtime assignment payload: {list(assign_data.keys())}"
+            )
 
         logger.info(
             "Provisioned Colab %s runtime '%s' for account '%s'",
@@ -353,7 +359,9 @@ class ColabWorkerService:
                         if content.get("status") == "error":
                             ename = content.get("ename", "Error")
                             evalue = content.get("evalue", "")
-                            raise ValidationError(f"Colab kernel execute_reply error ({ename}): {evalue}")
+                            raise ValidationError(
+                                f"Colab kernel execute_reply error ({ename}): {evalue}"
+                            )
                         return
 
             await asyncio.wait_for(_wait_for_reply(), timeout=timeout_seconds)
@@ -398,7 +406,9 @@ class ColabWorkerService:
                         )
                         if post_r.status_code == 200:
                             released += 1
-                            logger.info("Released stale Colab runtime '%s' after HTTP 412", endpoint)
+                            logger.info(
+                                "Released stale Colab runtime '%s' after HTTP 412", endpoint
+                            )
         except Exception as exc:
             logger.warning("Could not release active Colab assignments: %s", exc)
         return released
@@ -428,7 +438,9 @@ class ColabWorkerService:
                             headers=cls._colab_headers(access_token, {"X-Goog-Colab-Token": tok}),
                         )
                         logger.info(
-                            "Unassigned Colab runtime '%s' (HTTP %d)", endpoint, post_resp.status_code
+                            "Unassigned Colab runtime '%s' (HTTP %d)",
+                            endpoint,
+                            post_resp.status_code,
                         )
                         return post_resp.status_code == 200
         except Exception as exc:

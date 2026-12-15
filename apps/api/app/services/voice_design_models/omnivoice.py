@@ -67,10 +67,14 @@ def map_prompt_to_omnivoice_instruct(prompt: str) -> str:
 
     # 1. Gender
     female_hits = len(
-        re.findall(r"\b(female|woman|women|girl|lady|mother|grandmother|soprano|alto|she|her)\b", low)
+        re.findall(
+            r"\b(female|woman|women|girl|lady|mother|grandmother|soprano|alto|she|her)\b", low
+        )
     )
     male_hits = len(
-        re.findall(r"\b(male|man|men|boy|gentleman|father|grandfather|baritone|bass|he|him|his)\b", low)
+        re.findall(
+            r"\b(male|man|men|boy|gentleman|father|grandfather|baritone|bass|he|him|his)\b", low
+        )
     )
     if female_hits > male_hits:
         tokens.append("female")
@@ -82,7 +86,9 @@ def map_prompt_to_omnivoice_instruct(prompt: str) -> str:
         tokens.append("child")
     elif _has_word(r"\b(teen|teenager|teenage|adolescent)\b"):
         tokens.append("teenager")
-    elif _has_word(r"\b(elderly|old|older|aged|senior|grandmother|grandfather|ancient|60s|70s|80s)\b"):
+    elif _has_word(
+        r"\b(elderly|old|older|aged|senior|grandmother|grandfather|ancient|60s|70s|80s)\b"
+    ):
         tokens.append("elderly")
     elif _has_word(r"\b(middle[- ]aged|40s|50s|late 30s|mature)\b"):
         tokens.append("middle-aged")
@@ -92,7 +98,9 @@ def map_prompt_to_omnivoice_instruct(prompt: str) -> str:
     # 3. Pitch
     if _has_word(r"\b(very low|very deep|booming|rumbling|sub[- ]bass|bass)\b"):
         tokens.append("very low pitch")
-    elif _has_word(r"\b(low pitch|low register|low voice|low[- ]pitched|deep|baritone|gravelly|velvety low|raspy)\b"):
+    elif _has_word(
+        r"\b(low pitch|low register|low voice|low[- ]pitched|deep|baritone|gravelly|velvety low|raspy)\b"
+    ):
         tokens.append("low pitch")
     elif _has_word(r"\b(very high|shrill|squeaky)\b"):
         tokens.append("very high pitch")
@@ -103,7 +111,10 @@ def map_prompt_to_omnivoice_instruct(prompt: str) -> str:
 
     # 4. Accent
     accent_rules = [
-        (r"\b(british|uk|english accent|london|cockney|posh|received pronunciation)\b", "british accent"),
+        (
+            r"\b(british|uk|english accent|london|cockney|posh|received pronunciation)\b",
+            "british accent",
+        ),
         (r"\b(australian|aussie)\b", "australian accent"),
         (r"\b(canadian)\b", "canadian accent"),
         (r"\b(indian|hindi)\b", "indian accent"),

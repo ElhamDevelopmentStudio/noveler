@@ -177,6 +177,7 @@ class CharacterService:
         - female -> Project default female voice (or Female General)
         """
         from app.models.project import ProjectModel
+
         proj = await db.get(ProjectModel, project_id)
         settings_dict = proj.settings or {} if proj else {}
 
@@ -186,7 +187,8 @@ class CharacterService:
         }
         female_def = {
             "id": settings_dict.get("default_female_voice_id") or DEFAULT_VOICES["female"]["id"],
-            "name": settings_dict.get("default_female_voice_name") or DEFAULT_VOICES["female"]["name"],
+            "name": settings_dict.get("default_female_voice_name")
+            or DEFAULT_VOICES["female"]["name"],
         }
         narrator_def = DEFAULT_VOICES["narrator"]
         system_def = DEFAULT_VOICES["system"]
@@ -296,7 +298,9 @@ class CharacterService:
                     func.coalesce(
                         func.sum(
                             func.array_length(
-                                func.regexp_split_to_array(func.trim(ScriptSegmentModel.text), r"\s+"),
+                                func.regexp_split_to_array(
+                                    func.trim(ScriptSegmentModel.text), r"\s+"
+                                ),
                                 1,
                             )
                         ),
@@ -375,12 +379,19 @@ class CharacterService:
                 continue
             spk_clean = spk.strip()
             raw_clean = raw_tag.strip()
-            if spk_clean.lower() in ("general male", "general female", "narrator", "system / interface", "system"):
+            if spk_clean.lower() in (
+                "general male",
+                "general female",
+                "narrator",
+                "system / interface",
+                "system",
+            ):
                 continue
             if raw_clean.lower() != spk_clean.lower() and not is_invalid_character_name(raw_clean):
                 aliases_by_speaker.setdefault(spk, set()).add(raw_clean)
 
         from app.models.project import ProjectModel
+
         proj = await db.get(ProjectModel, project_id)
         proj_settings = proj.settings or {} if proj else {}
         def_male_id = proj_settings.get("default_male_voice_id")
@@ -389,7 +400,11 @@ class CharacterService:
         def_female_name = proj_settings.get("default_female_voice_name")
 
         for name, stats in speaker_stats.items():
-            if not name or name.lower() in ("narrator", "system / interface", "system") or is_invalid_character_name(name):
+            if (
+                not name
+                or name.lower() in ("narrator", "system / interface", "system")
+                or is_invalid_character_name(name)
+            ):
                 continue
             ch_list = sorted(stats["chapters"])
             span = (
@@ -401,7 +416,10 @@ class CharacterService:
             g_counts = stats.get("gender_counts", {})
             if g_counts:
                 # If character has female lines, prioritize female; otherwise majority vote
-                if g_counts.get("female", 0) > 0 and g_counts.get("female", 0) >= g_counts.get("male", 0) * 0.2:
+                if (
+                    g_counts.get("female", 0) > 0
+                    and g_counts.get("female", 0) >= g_counts.get("male", 0) * 0.2
+                ):
                     resolved_gender = "female"
                 else:
                     resolved_gender = max(g_counts.items(), key=lambda kv: kv[1])[0]
@@ -521,7 +539,9 @@ class CharacterService:
         invalid_ids = [
             c.id
             for c in existing
-            if not c.is_system and c.name.lower() != "narrator" and is_invalid_character_name(c.name)
+            if not c.is_system
+            and c.name.lower() != "narrator"
+            and is_invalid_character_name(c.name)
         ]
         if invalid_ids:
             await db.execute(
@@ -547,17 +567,21 @@ class CharacterService:
 
         source = await db.get(CharacterModel, payload.source_character_id)
         if not source or source.project_id != project_id:
-            raise NotFoundError(f"Source character '{payload.source_character_id}' not found in project")
+            raise NotFoundError(
+                f"Source character '{payload.source_character_id}' not found in project"
+            )
 
         target = await db.get(CharacterModel, payload.target_character_id)
         if not target or target.project_id != project_id:
-            raise NotFoundError(f"Target character '{payload.target_character_id}' not found in project")
+            raise NotFoundError(
+                f"Target character '{payload.target_character_id}' not found in project"
+            )
 
         # 1. Accumulate aliases onto target
         target_aliases = list(target.aliases or [])
         if source.name not in target_aliases:
             target_aliases.append(source.name)
-        for alias in (source.aliases or []):
+        for alias in source.aliases or []:
             if alias not in target_aliases:
                 target_aliases.append(alias)
         target.aliases = target_aliases
@@ -635,7 +659,9 @@ class CharacterService:
                 raise ValidationError("Cannot merge a character into itself")
             target = await db.get(CharacterModel, target_character_id)
             if not target or target.project_id != project_id:
-                raise NotFoundError(f"Target character '{target_character_id}' not found in project")
+                raise NotFoundError(
+                    f"Target character '{target_character_id}' not found in project"
+                )
 
         # Query all segments belonging to source character in this project
         stmt = (
@@ -696,7 +722,9 @@ class CharacterService:
 
         warnings: list[str] = []
         if total_segments == 0:
-            warnings.append(f"Character '{source.name}' currently has 0 detected spoken lines in this project.")
+            warnings.append(
+                f"Character '{source.name}' currently has 0 detected spoken lines in this project."
+            )
 
         if target:
             src_g = (source.gender or "").strip().lower()
@@ -738,10 +766,33 @@ class CharacterService:
             return []
 
         TITLES = {
-            "director", "chief", "section chief", "elder", "brother", "senior brother",
-            "junior brother", "sister", "senior sister", "master", "patriarch",
-            "doctor", "dr.", "dr", "mr.", "mr", "mrs.", "mrs", "miss", "ms.", "ms",
-            "captain", "general", "lieutenant", "sergeant", "lord", "lady"
+            "director",
+            "chief",
+            "section chief",
+            "elder",
+            "brother",
+            "senior brother",
+            "junior brother",
+            "sister",
+            "senior sister",
+            "master",
+            "patriarch",
+            "doctor",
+            "dr.",
+            "dr",
+            "mr.",
+            "mr",
+            "mrs.",
+            "mrs",
+            "miss",
+            "ms.",
+            "ms",
+            "captain",
+            "general",
+            "lieutenant",
+            "sergeant",
+            "lord",
+            "lady",
         }
 
         suggestions: list[CharacterAliasSuggestionSchema] = []
@@ -772,7 +823,9 @@ class CharacterService:
 
                 common_tokens = tokens1.intersection(tokens2)
                 # Whole-token containment (e.g. "John" in "John Doe"), but NOT arbitrary substring matches (e.g. "Dan" in "Daniel")
-                is_token_subset = (tokens1.issubset(tokens2) or tokens2.issubset(tokens1)) and bool(tokens1 and tokens2)
+                is_token_subset = (tokens1.issubset(tokens2) or tokens2.issubset(tokens1)) and bool(
+                    tokens1 and tokens2
+                )
 
                 if common_tokens or is_token_subset:
                     # Decide canonical target: title prefix is source/alias, clean name is canonical target
@@ -783,7 +836,9 @@ class CharacterService:
                     elif has_title2 and not has_title1:
                         source, target = c2, c1
                     elif c1.dialogue_count != c2.dialogue_count:
-                        source, target = (c2, c1) if c1.dialogue_count > c2.dialogue_count else (c1, c2)
+                        source, target = (
+                            (c2, c1) if c1.dialogue_count > c2.dialogue_count else (c1, c2)
+                        )
                     elif len(tokens1) != len(tokens2):
                         source, target = (c2, c1) if len(tokens1) > len(tokens2) else (c1, c2)
                     else:
@@ -792,10 +847,10 @@ class CharacterService:
                     pair_key = (source.id, target.id)
                     if pair_key not in seen_pairs:
                         seen_pairs.add(pair_key)
-                        matched_words = sorted(common_tokens or (tokens1 if tokens1.issubset(tokens2) else tokens2))
-                        reason = (
-                            f"'{source.name}' shares name token ({', '.join(matched_words)}) with '{target.name}'"
+                        matched_words = sorted(
+                            common_tokens or (tokens1 if tokens1.issubset(tokens2) else tokens2)
                         )
+                        reason = f"'{source.name}' shares name token ({', '.join(matched_words)}) with '{target.name}'"
                         suggestions.append(
                             CharacterAliasSuggestionSchema(
                                 source_character_id=source.id,

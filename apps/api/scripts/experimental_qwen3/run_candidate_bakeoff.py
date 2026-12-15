@@ -65,10 +65,21 @@ def _extract_speaker_embedding(base_model: Any, wav_np: Any, sr: int, device: st
         wav_np = librosa.resample(wav_np.astype(np.float32), orig_sr=sr, target_sr=24000)
     wav_t = torch.from_numpy(wav_np.astype(np.float32)).unsqueeze(0)
     with torch.no_grad():
-        mels = mel_spectrogram(
-            wav_t, n_fft=1024, num_mels=128, sampling_rate=24000,
-            hop_size=256, win_size=1024, fmin=0, fmax=12000,
-        ).transpose(1, 2).to(device).to(dtype)
+        mels = (
+            mel_spectrogram(
+                wav_t,
+                n_fft=1024,
+                num_mels=128,
+                sampling_rate=24000,
+                hop_size=256,
+                win_size=1024,
+                fmin=0,
+                fmax=12000,
+            )
+            .transpose(1, 2)
+            .to(device)
+            .to(dtype)
+        )
         emb = base_model.model.speaker_encoder(mels).detach().float()
         return emb / (emb.norm(dim=-1, keepdim=True) + 1e-8)
 
@@ -113,7 +124,7 @@ def _run_suite_and_score(
 
         # Audio hygiene / artifacts
         peak = float(np.max(np.abs(wav))) if len(wav) else 0.0
-        rms = float(np.sqrt(np.mean(wav ** 2))) if len(wav) else 0.0
+        rms = float(np.sqrt(np.mean(wav**2))) if len(wav) else 0.0
         rms_db = 20.0 * np.log10(max(rms, 1e-9))
         if peak >= 0.995 or rms_db < -45.0 or dur <= 0.05:
             artifact_count += 1
@@ -141,7 +152,9 @@ def _run_suite_and_score(
     peak_vram_mb = torch.cuda.max_memory_allocated() / (1024 * 1024)
     prosody_sep = 0.0
     if calm_rms and intense_rms:
-        prosody_sep = float(abs(np.mean(intense_rms) - np.mean(calm_rms)) / (np.mean(calm_rms) + 1e-6))
+        prosody_sep = float(
+            abs(np.mean(intense_rms) - np.mean(calm_rms)) / (np.mean(calm_rms) + 1e-6)
+        )
 
     return CandidateMetrics(
         name=name,
@@ -160,10 +173,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Spec 5B Experimental Bake-Off Runner")
     parser.add_argument("--ref-audio", required=True)
     parser.add_argument("--ref-text", default="")
-    parser.add_argument("--candidates", default="baseline,candidate_b", help="Comma-separated: baseline,candidate_b,candidate_c,candidate_a")
+    parser.add_argument(
+        "--candidates",
+        default="baseline,candidate_b",
+        help="Comma-separated: baseline,candidate_b,candidate_c,candidate_a",
+    )
     parser.add_argument("--sft-checkpoint", default=None)
     parser.add_argument("--lora-adapter", default=None)
-    parser.add_argument("--limit-lines", type=int, default=100, help="Use 100 for full eval, or smaller for smoke test")
+    parser.add_argument(
+        "--limit-lines",
+        type=int,
+        default=100,
+        help="Use 100 for full eval, or smaller for smoke test",
+    )
     parser.add_argument("--output-dir", default="qwen3_bakeoff_out")
     args = parser.parse_args()
 
@@ -183,7 +205,9 @@ def main() -> None:
     selected = [c.strip().lower() for c in args.candidates.split(",") if c.strip()]
 
     print(f"Loading Base model & Whisper tiny.en on {torch.cuda.get_device_name(0)} ({dtype})...")
-    base_model = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-Base", device_map=device, dtype=dtype)
+    base_model = Qwen3TTSModel.from_pretrained(
+        "Qwen/Qwen3-TTS-12Hz-1.7B-Base", device_map=device, dtype=dtype
+    )
     whisper_model = whisper.load_model("tiny.en", device="cpu")
 
     ref_wav, ref_sr = sf.read(args.ref_audio, dtype="float32")
@@ -197,7 +221,9 @@ def main() -> None:
         prompt = (
             base_model.create_voice_clone_prompt(ref_audio=args.ref_audio, ref_text=args.ref_text)
             if args.ref_text.strip()
-            else base_model.create_voice_clone_prompt(ref_audio=args.ref_audio, x_vector_only_mode=True)
+            else base_model.create_voice_clone_prompt(
+                ref_audio=args.ref_audio, x_vector_only_mode=True
+            )
         )
 
         def _synth_base(line: BenchmarkLine):
@@ -208,19 +234,29 @@ def main() -> None:
             return wavs[0], sr
 
         results["baseline"] = _run_suite_and_score(
-            name="baseline", synth_fn=_synth_base, lines=lines,
-            base_model=base_model, ref_emb=ref_emb, whisper_model=whisper_model,
-            out_dir=out_dir, device=device, dtype=dtype,
+            name="baseline",
+            synth_fn=_synth_base,
+            lines=lines,
+            base_model=base_model,
+            ref_emb=ref_emb,
+            whisper_model=whisper_model,
+            out_dir=out_dir,
+            device=device,
+            dtype=dtype,
         )
 
     if "candidate_b" in selected:
         print("Testing Candidate B: Base x-vector -> CustomVoice instruct_ids (zero training)...")
-        cv_model = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", device_map=device, dtype=dtype)
+        cv_model = Qwen3TTSModel.from_pretrained(
+            "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", device_map=device, dtype=dtype
+        )
         xvec = ref_emb.to(device=device, dtype=dtype).squeeze(0)
 
         def _synth_b(line: BenchmarkLine):
             text_ids = cv_model._tokenize_texts([cv_model._build_assistant_text(line.text)])
-            inst_ids = [cv_model._tokenize_texts([cv_model._build_instruct_text(line.vocal_direction)])[0]]
+            inst_ids = [
+                cv_model._tokenize_texts([cv_model._build_instruct_text(line.vocal_direction)])[0]
+            ]
             v_prompt = {
                 "ref_code": [None],
                 "ref_spk_embedding": [xvec],
@@ -241,19 +277,29 @@ def main() -> None:
             return wavs[0], sr
 
         results["candidate_b"] = _run_suite_and_score(
-            name="candidate_b", synth_fn=_synth_b, lines=lines,
-            base_model=base_model, ref_emb=ref_emb, whisper_model=whisper_model,
-            out_dir=out_dir, device=device, dtype=dtype,
+            name="candidate_b",
+            synth_fn=_synth_b,
+            lines=lines,
+            base_model=base_model,
+            ref_emb=ref_emb,
+            whisper_model=whisper_model,
+            out_dir=out_dir,
+            device=device,
+            dtype=dtype,
         )
 
     if "candidate_a" in selected and args.lora_adapter:
         from peft import PeftModel
 
         print(f"Testing Candidate A: Base + PEFT LoRA ({args.lora_adapter}) + instruct_ids...")
-        base_model.model.talker = PeftModel.from_pretrained(base_model.model.talker, args.lora_adapter)
+        base_model.model.talker = PeftModel.from_pretrained(
+            base_model.model.talker, args.lora_adapter
+        )
         base_model.model.talker.eval()
         lora_prompt = base_model.create_voice_clone_prompt(
-            ref_audio=args.ref_audio, ref_text=args.ref_text or "Reference.", x_vector_only_mode=True
+            ref_audio=args.ref_audio,
+            ref_text=args.ref_text or "Reference.",
+            x_vector_only_mode=True,
         )
 
         def _synth_a(line: BenchmarkLine):
@@ -261,24 +307,39 @@ def main() -> None:
             inst_ids = base_model._tokenize_texts([inst])
             with torch.inference_mode():
                 wavs, sr = base_model.generate_voice_clone(
-                    text=line.text, voice_clone_prompt=lora_prompt,
-                    instruct_ids=inst_ids, non_streaming_mode=True,
+                    text=line.text,
+                    voice_clone_prompt=lora_prompt,
+                    instruct_ids=inst_ids,
+                    non_streaming_mode=True,
                 )
             return wavs[0], sr
 
         results["candidate_a"] = _run_suite_and_score(
-            name="candidate_a", synth_fn=_synth_a, lines=lines,
-            base_model=base_model, ref_emb=ref_emb, whisper_model=whisper_model,
-            out_dir=out_dir, device=device, dtype=dtype,
+            name="candidate_a",
+            synth_fn=_synth_a,
+            lines=lines,
+            base_model=base_model,
+            ref_emb=ref_emb,
+            whisper_model=whisper_model,
+            out_dir=out_dir,
+            device=device,
+            dtype=dtype,
         )
 
-    scorecard: dict[str, Any] = {"metrics": {k: vars(v) for k, v in results.items()}, "evaluations": {}}
+    scorecard: dict[str, Any] = {
+        "metrics": {k: vars(v) for k, v in results.items()},
+        "evaluations": {},
+    }
     if "baseline" in results:
         for k, m in results.items():
             if k != "baseline":
-                scorecard["evaluations"][k] = evaluate_candidate_against_baseline(results["baseline"], m)
+                scorecard["evaluations"][k] = evaluate_candidate_against_baseline(
+                    results["baseline"], m
+                )
 
-    (out_dir / "bakeoff_scorecard.json").write_text(json.dumps(scorecard, indent=2), encoding="utf-8")
+    (out_dir / "bakeoff_scorecard.json").write_text(
+        json.dumps(scorecard, indent=2), encoding="utf-8"
+    )
     print(json.dumps(scorecard, indent=2))
 
 

@@ -16,7 +16,7 @@ import json
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from app.db.session import get_session_factory
 from app.models.attachment import AttachmentModel
@@ -95,9 +95,7 @@ def _state_to_response(state: dict[str, Any]) -> PreflightJobStatusResponse:
         eta = round(max(1.0, elapsed * (100 - pct) / float(pct)), 1)
 
     report = (
-        PreflightReportResponse.model_validate(state["report"])
-        if state.get("report")
-        else None
+        PreflightReportResponse.model_validate(state["report"]) if state.get("report") else None
     )
     apply_res = (
         PreflightApplyResponse.model_validate(state["apply_result"])
@@ -270,7 +268,9 @@ class PreflightJobManager:
         run_ai_diagnosis: bool,
     ) -> None:
         try:
-            cls._update_progress(job_id, 5, "fetching_file", "Loading full uploaded manuscript from storage…")
+            cls._update_progress(
+                job_id, 5, "fetching_file", "Loading full uploaded manuscript from storage…"
+            )
             factory = get_session_factory()
             async with factory() as db:
                 attachment = await AttachmentService.get_attachment_by_id(attachment_id, db)
@@ -303,7 +303,9 @@ class PreflightJobManager:
             st["status"] = "completed"
             st["progress_percent"] = 100
             st["stage"] = "completed"
-            st["stage_label"] = f"Pre-flight complete ({report.stats.estimated_final_chapters:,} clean chapters ready)"
+            st["stage_label"] = (
+                f"Pre-flight complete ({report.stats.estimated_final_chapters:,} clean chapters ready)"
+            )
             st["finished_at"] = time.time()
             st["report"] = report.model_dump(mode="json")
             _write_state(job_id, st)

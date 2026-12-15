@@ -1,6 +1,6 @@
-from datetime import UTC, datetime, timedelta
 import hashlib
 import secrets
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 import jwt
@@ -101,6 +101,7 @@ def _fallback_decrypt(cipher_text: str, secret_key: str) -> str:
 def get_fernet():
     import base64
     import hashlib
+
     from cryptography.fernet import Fernet
 
     key_bytes = hashlib.sha256(settings.SECRET_KEY.encode()).digest()

@@ -1,17 +1,15 @@
 import asyncio
-import os
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-import uuid
-
-from sqlalchemy import select
-from sqlalchemy.orm.attributes import flag_modified
 
 from app.db.session import get_session_factory
 from app.models.character import CharacterModel
 from app.models.project import ProjectModel
 from app.models.voice import VoiceModel
 from app.services.voice import VoiceService
+from sqlalchemy import select
+from sqlalchemy.orm.attributes import flag_modified
 
 PROJECT_ID = "5e21e6ce-e526-4360-af10-f334537d7bde"
 USER_ID = "252922e5-f62d-4ca9-933c-6fae717b18f4"
@@ -125,57 +123,46 @@ CHARACTER_ASSIGNMENTS = {
     "System / Interface": "System / Interface",
     "General Female": "Female General",
     "General Male": "Male General",
-
     # Major & Supporting Females
     "Sophien": "Female Adult",
     "Primienne": "Female Adult",
     "Louina": "Female Adult",
     "Josephine": "Female Adult",
-
     "Yeriel": "Female Companion",
     "Sylvia": "Female Companion",
     "Reylie": "Female Companion",
     "Lia": "Female Companion",
-
     "Epherene": "Female Energetic",
     "Ganesha": "Female Energetic",
     "Adrienne": "Female Energetic",
-
     "Julie": "Female Heartbroken & Sad",
-
     # Minor Females (<20 lines) -> Female General
     "Marone": "Female General",
     "Ellie": "Female General",
     "Julia": "Female General",
-
     # Mature & Elder Males
     "Ihelm": "Male Mature",
     "Chairman": "Male Mature",
     "Gindalf": "Male Mature",
-
     # Deep, Intense, Solemn Males
     "Keiron": "Male Deep & Intense",
     "Rohakan": "Male Deep & Intense",
     "Zeit": "Male Deep & Intense",
-
     # Youth / Teenage Males
     "Allen": "Male Teenage",
     "Kreto": "Male Teenage",
     "Prince Kreto": "Male Teenage",
     "Drent": "Male Teenage",
     "Leo": "Male Teenage",
-
     # Storyteller / Theatrical Males
     "Idnik": "Male Storyteller",
     "Relin": "Male Storyteller",
     "Carla": "Male Storyteller",
     "Hesrock": "Male Storyteller",
-
     # Adult Males (Servants/Staff)
     "Ren": "Male Adult",
     "Butler Ren": "Male Adult",
     "Secretary Ren": "Male Adult",
-
     # Minor Males (<20 lines) -> Male General
     "Jolang": "Male General",
     "Lexil": "Male General",
@@ -206,7 +193,7 @@ async def main():
 
         # 1. Upload/register voices
         created_voices: dict[str, VoiceModel] = {}
-        
+
         # Check existing voices for this user
         existing_voices_res = await session.execute(
             select(VoiceModel).where(VoiceModel.user_id == USER_ID)
@@ -221,7 +208,9 @@ async def main():
 
             voice_name = spec["name"]
             if voice_name in existing_by_name:
-                print(f"Voice '{voice_name}' already exists (ID: {existing_by_name[voice_name].id}), skipping upload.")
+                print(
+                    f"Voice '{voice_name}' already exists (ID: {existing_by_name[voice_name].id}), skipping upload."
+                )
                 created_voices[voice_name] = existing_by_name[voice_name]
                 continue
 
@@ -247,7 +236,9 @@ async def main():
             )
             session.add(voice)
             created_voices[voice_name] = voice
-            print(f"Uploaded voice: '{voice_name}' -> R2: {storage_key} ({duration}s, ID: {voice_id})")
+            print(
+                f"Uploaded voice: '{voice_name}' -> R2: {storage_key} ({duration}s, ID: {voice_id})"
+            )
 
         await session.flush()
 
@@ -262,7 +253,9 @@ async def main():
 
         proj.settings = settings_dict
         flag_modified(proj, "settings")
-        print(f"Updated project settings defaults: male={settings_dict.get('default_male_voice_name')}, female={settings_dict.get('default_female_voice_name')}")
+        print(
+            f"Updated project settings defaults: male={settings_dict.get('default_male_voice_name')}, female={settings_dict.get('default_female_voice_name')}"
+        )
 
         # 3. Assign voices to characters
         chars_res = await session.execute(
@@ -287,12 +280,18 @@ async def main():
                 char.assigned_voice_name = target_voice.name
                 char.updated_at = datetime.now(UTC)
                 assigned_count += 1
-                print(f"  [{char.gender:6}] {char.name:20} -> {target_voice.name} ({target_voice.gender})")
+                print(
+                    f"  [{char.gender:6}] {char.name:20} -> {target_voice.name} ({target_voice.gender})"
+                )
             else:
-                print(f"  Warning: Target voice '{target_voice_name}' not resolved for '{char.name}'")
+                print(
+                    f"  Warning: Target voice '{target_voice_name}' not resolved for '{char.name}'"
+                )
 
         await session.commit()
-        print(f"\nSuccessfully committed changes! Assigned voices to {assigned_count}/{len(characters)} characters.")
+        print(
+            f"\nSuccessfully committed changes! Assigned voices to {assigned_count}/{len(characters)} characters."
+        )
 
 
 if __name__ == "__main__":

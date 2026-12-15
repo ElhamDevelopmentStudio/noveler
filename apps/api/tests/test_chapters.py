@@ -1,3 +1,4 @@
+import pytest
 from app.core.config import settings
 from fastapi.testclient import TestClient
 
@@ -14,7 +15,6 @@ def get_auth_headers(client: TestClient) -> dict[str, str]:
     token = login_resp.json()["data"]["access_token"]
     return {"Authorization": f"Bearer {token}"}
 
-import pytest
 
 @pytest.fixture(autouse=True)
 def clean_kaggle_accounts_fixture(client: TestClient):
@@ -22,13 +22,16 @@ def clean_kaggle_accounts_fixture(client: TestClient):
     res = client.get(f"{settings.API_V1_STR}/profile/kaggle/accounts", headers=headers)
     if res.status_code == 200:
         for acc in res.json().get("data", []):
-            client.delete(f"{settings.API_V1_STR}/profile/kaggle/accounts/{acc['id']}", headers=headers)
+            client.delete(
+                f"{settings.API_V1_STR}/profile/kaggle/accounts/{acc['id']}", headers=headers
+            )
     yield
     res = client.get(f"{settings.API_V1_STR}/profile/kaggle/accounts", headers=headers)
     if res.status_code == 200:
         for acc in res.json().get("data", []):
-            client.delete(f"{settings.API_V1_STR}/profile/kaggle/accounts/{acc['id']}", headers=headers)
-
+            client.delete(
+                f"{settings.API_V1_STR}/profile/kaggle/accounts/{acc['id']}", headers=headers
+            )
 
 
 def test_parse_project_and_fetch_chapters(client: TestClient):
@@ -201,12 +204,14 @@ def test_split_segment_continuation_and_delivery_reclassification(client: TestCl
     assert create_resp.status_code == 201
     project_id = create_resp.json()["data"]["id"]
 
+    import uuid
+
     from app.db.session import get_session_factory
     from app.models.chapter import ChapterModel, ScriptSegmentModel
-    import uuid
 
     factory = get_session_factory()
     turn_id = str(uuid.uuid4())
+
     async def seed():
         async with factory() as db:
             ch = ChapterModel(
@@ -238,6 +243,7 @@ def test_split_segment_continuation_and_delivery_reclassification(client: TestCl
             return seg.id
 
     import asyncio
+
     seg_id = asyncio.run(seed())
 
     # Split between `"I will find him,"` (len 19) and `Mara whispered softly.`
@@ -465,7 +471,7 @@ def test_get_chapter_audio_stream(client: TestClient):
     save_text_resp = client.post(
         f"{settings.API_V1_STR}/projects/{project_id}/chapters/{chap_id}/text",
         json={
-            "text": "I am an Earthling from a civilized society.\n\"Oh dear, Mr. Seo. My mother sent this for you.\"\n\"Thank you.\""
+            "text": 'I am an Earthling from a civilized society.\n"Oh dear, Mr. Seo. My mother sent this for you."\n"Thank you."'
         },
         headers=headers,
     )
@@ -588,7 +594,7 @@ def test_regenerate_segment_audio_surgical_retake(client: TestClient):
     # Save chapter script
     client.post(
         f"{settings.API_V1_STR}/projects/{p_id}/chapters/{c_id}/text",
-        json={"text": "Alice sighed.\n\"We must press forward,\" she whispered.\nBob nodded."},
+        json={"text": 'Alice sighed.\n"We must press forward," she whispered.\nBob nodded.'},
         headers=headers,
     )
 
@@ -613,7 +619,10 @@ def test_regenerate_segment_audio_surgical_retake(client: TestClient):
     retake_data = retake_resp.json()["data"]
     assert retake_data["chapter_id"] == c_id
     assert retake_data["audio_url"] is not None
-    assert retake_data["audio_url"].startswith("http") or "/api/v1/attachments/" in retake_data["audio_url"]
+    assert (
+        retake_data["audio_url"].startswith("http")
+        or "/api/v1/attachments/" in retake_data["audio_url"]
+    )
     assert retake_data["duration_ms"] > 0
     assert retake_data["segment"]["audio_status"] == "complete"
     assert retake_data["segment"]["audio_url"] == retake_data["audio_url"]
@@ -687,7 +696,9 @@ def test_batch_audio_lane_dispatcher_and_cancellation(client: TestClient):
         c_id = c_resp.json()["data"]["id"]
         client.post(
             f"{settings.API_V1_STR}/projects/{p_id}/chapters/{c_id}/text",
-            json={"text": f"Chapter {i} begins here.\n\"Are we ready?\" asked Mara.\n\"Yes,\" replied June."},
+            json={
+                "text": f'Chapter {i} begins here.\n"Are we ready?" asked Mara.\n"Yes," replied June.'
+            },
             headers=headers,
         )
 
@@ -713,7 +724,7 @@ def test_batch_audio_lane_dispatcher_and_cancellation(client: TestClient):
     assert lane_0["lane_index"] == 0
     assert lane_1["lane_index"] == 1
     assert lane_0["status"] == "running"
-    assert sum(len(l["chapter_ids"]) for l in batch_data["lanes"]) == 3
+    assert sum(len(lane["chapter_ids"]) for lane in batch_data["lanes"]) == 3
 
     # 4. Check batch audio status endpoint
     status_resp = client.get(
@@ -733,7 +744,10 @@ def test_batch_audio_lane_dispatcher_and_cancellation(client: TestClient):
     assert cancel_resp.status_code == 200
     cancel_data = cancel_resp.json()["data"]
     assert cancel_data["success"] is True
-    assert "cancelled" in cancel_data["message"].lower() or "no active" in cancel_data["message"].lower()
+    assert (
+        "cancelled" in cancel_data["message"].lower()
+        or "no active" in cancel_data["message"].lower()
+    )
 
     # 6. Verify chapters reset
     status_resp_after = client.get(
@@ -800,15 +814,9 @@ def test_preflight_chapter_audio(client: TestClient):
     assert pf_cb_data["size_mb"] >= 1000
 
 
-
-
-
-
-
-
-
 def test_background_parse_and_status(client: TestClient):
     import time
+
     headers = get_auth_headers(client)
 
     manuscript = b"Chapter 1\nFirst line of chapter 1.\nChapter 2\nFirst line of chapter 2.\nChapter 3\nFirst line of chapter 3.\n"
@@ -910,7 +918,7 @@ def test_batch_audio_two_gpu_slots_per_account(client: TestClient):
         c_id = c_resp.json()["data"]["id"]
         client.post(
             f"{settings.API_V1_STR}/projects/{p_id}/chapters/{c_id}/text",
-            json={"text": f"Chapter {i} starts.\n\"We continue,\" he said.\n\"Agreed.\""},
+            json={"text": f'Chapter {i} starts.\n"We continue," he said.\n"Agreed."'},
             headers=headers,
         )
 
@@ -950,4 +958,3 @@ def test_batch_audio_two_gpu_slots_per_account(client: TestClient):
     )
     assert cancel_resp.status_code == 200
     assert cancel_resp.json()["data"]["success"] is True
-

@@ -39,8 +39,12 @@ def upgrade() -> None:
         sa.Column("revealed", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("status", sa.String(length=32), nullable=False, server_default="queued"),
         sa.Column("winner_candidate_id", sa.String(length=36), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
+        sa.Column(
+            "updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
     )
     op.create_index("ix_arena_sessions_user_id", "arena_sessions", ["user_id"])
     op.create_index("ix_arena_sessions_project_id", "arena_sessions", ["project_id"])
@@ -68,11 +72,15 @@ def upgrade() -> None:
         sa.Column("audio_duration_ms", sa.Integer(), nullable=True),
         sa.Column("rtf", sa.Float(), nullable=True),
         sa.Column("samples_json", sa.JSON(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
     )
     op.create_index("ix_arena_candidates_session_id", "arena_candidates", ["session_id"])
     op.create_index("ix_arena_candidates_job_id", "arena_candidates", ["job_id"])
-    op.create_index("ix_arena_candidates_session_slot", "arena_candidates", ["session_id", "slot_label"])
+    op.create_index(
+        "ix_arena_candidates_session_slot", "arena_candidates", ["session_id", "slot_label"]
+    )
 
     op.create_table(
         "arena_votes",
@@ -93,7 +101,9 @@ def upgrade() -> None:
         sa.Column("loser_candidate_id", sa.String(length=36), nullable=True),
         sa.Column("criterion", sa.String(length=32), nullable=False, server_default="overall"),
         sa.Column("notes", sa.Text(), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
     )
     op.create_index("ix_arena_votes_session_id", "arena_votes", ["session_id"])
     op.create_index("ix_arena_votes_user_id", "arena_votes", ["user_id"])

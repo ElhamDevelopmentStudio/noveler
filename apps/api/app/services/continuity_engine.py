@@ -26,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -92,7 +92,21 @@ KINSHIP_NORMALIZATION: dict[str, str] = {
 }
 
 INCOMPATIBLE_KINSHIP_GROUPS: tuple[set[str], ...] = (
-    {"mother", "father", "sister", "brother", "daughter", "son", "uncle", "aunt", "grandfather", "grandmother", "cousin", "nephew", "niece"},
+    {
+        "mother",
+        "father",
+        "sister",
+        "brother",
+        "daughter",
+        "son",
+        "uncle",
+        "aunt",
+        "grandfather",
+        "grandmother",
+        "cousin",
+        "nephew",
+        "niece",
+    },
 )
 
 MALE_HONORIFICS_RE = re.compile(
@@ -256,7 +270,7 @@ class ContinuityEngineService:
         char_by_lower_name: dict[str, CharacterModel] = {}
         for c in characters:
             char_by_lower_name[c.name.strip().lower()] = c
-            for alias in (c.aliases or []):
+            for alias in c.aliases or []:
                 if alias and alias.strip():
                     char_by_lower_name.setdefault(alias.strip().lower(), c)
 
@@ -289,7 +303,11 @@ class ContinuityEngineService:
 
         if "identity" in active_categories:
             if progress_cb:
-                progress_cb(18, "identity", "Checking character identities, aliases, and transliterations...")
+                progress_cb(
+                    18,
+                    "identity",
+                    "Checking character identities, aliases, and transliterations...",
+                )
             candidates.extend(
                 await cls._detect_identity_issues(
                     project_id=project_id,
@@ -301,7 +319,11 @@ class ContinuityEngineService:
 
         if "gender" in active_categories:
             if progress_cb:
-                progress_cb(34, "gender", "Checking gender consistency across chapters, narration, and voices...")
+                progress_cb(
+                    34,
+                    "gender",
+                    "Checking gender consistency across chapters, narration, and voices...",
+                )
             candidates.extend(
                 await cls._detect_gender_issues(
                     characters=characters,
@@ -314,7 +336,11 @@ class ContinuityEngineService:
 
         if "attribution" in active_categories:
             if progress_cb:
-                progress_cb(52, "attribution", "Auditing dialogue attribution, ping-pong chains, and scene presence...")
+                progress_cb(
+                    52,
+                    "attribution",
+                    "Auditing dialogue attribution, ping-pong chains, and scene presence...",
+                )
             candidates.extend(
                 cls._detect_attribution_issues(
                     characters=characters,
@@ -327,7 +353,11 @@ class ContinuityEngineService:
 
         if "relationship" in active_categories:
             if progress_cb:
-                progress_cb(68, "relationship", "Cross-checking character dossiers and relationship fact ledger...")
+                progress_cb(
+                    68,
+                    "relationship",
+                    "Cross-checking character dossiers and relationship fact ledger...",
+                )
             candidates.extend(
                 await cls._detect_relationship_issues(
                     project_id=project_id,
@@ -415,7 +445,11 @@ class ContinuityEngineService:
             )
 
         # 2. Fuzzy transliteration drift (e.g., "Yeriel" vs "Yerial", "Deculein" vs "Deculain")
-        eligible = [c for c in characters if not c.is_general and not c.is_system and len(c.name.strip()) >= 5]
+        eligible = [
+            c
+            for c in characters
+            if not c.is_general and not c.is_system and len(c.name.strip()) >= 5
+        ]
         for i, c1 in enumerate(eligible):
             n1 = c1.name.strip().lower()
             for c2 in eligible[i + 1 :]:
@@ -431,10 +465,14 @@ class ContinuityEngineService:
                 ratio = SequenceMatcher(None, n1, n2).ratio()
                 if ratio >= 0.82:
                     seen_pair_ids.add(pair_key)
-                    target, source = (c1, c2) if c1.dialogue_count >= c2.dialogue_count else (c2, c1)
+                    target, source = (
+                        (c1, c2) if c1.dialogue_count >= c2.dialogue_count else (c2, c1)
+                    )
                     issues.append(
                         DetectedIssueCandidate(
-                            fingerprint=make_fingerprint("IDENTITY_TRANSLITERATION_DRIFT", pair_key[0], pair_key[1]),
+                            fingerprint=make_fingerprint(
+                                "IDENTITY_TRANSLITERATION_DRIFT", pair_key[0], pair_key[1]
+                            ),
                             category="identity",
                             severity="warning",
                             rule_code="IDENTITY_TRANSLITERATION_DRIFT",
@@ -478,7 +516,7 @@ class ContinuityEngineService:
         for c in characters:
             if c.is_general or c.is_system:
                 continue
-            for alias in (c.aliases or []):
+            for alias in c.aliases or []:
                 norm = alias.strip().lower()
                 if norm and len(norm) >= 2:
                     alias_owners[norm].append(c)
@@ -492,7 +530,9 @@ class ContinuityEngineService:
             pair_key = tuple(sorted((c_primary.id, c_other.id)))
             issues.append(
                 DetectedIssueCandidate(
-                    fingerprint=make_fingerprint("IDENTITY_ALIAS_COLLISION", alias_norm, pair_key[0], pair_key[1]),
+                    fingerprint=make_fingerprint(
+                        "IDENTITY_ALIAS_COLLISION", alias_norm, pair_key[0], pair_key[1]
+                    ),
                     category="identity",
                     severity="error",
                     rule_code="IDENTITY_ALIAS_COLLISION",
@@ -595,12 +635,17 @@ class ContinuityEngineService:
 
         # 2. Segment speaker_gender conflict vs CharacterModel.gender
         # Track gender votes per character across chapters to detect mid-novel flips
-        gender_conflicts_by_char: dict[str, list[tuple[ChapterModel, ScriptSegmentModel, int, str]]] = defaultdict(list)
-        pronoun_evidence_by_char: dict[str, list[tuple[ChapterModel, ScriptSegmentModel, int, str]]] = defaultdict(list)
+        gender_conflicts_by_char: dict[
+            str, list[tuple[ChapterModel, ScriptSegmentModel, int, str]]
+        ] = defaultdict(list)
+        pronoun_evidence_by_char: dict[
+            str, list[tuple[ChapterModel, ScriptSegmentModel, int, str]]
+        ] = defaultdict(list)
 
         # Build regex patterns for named characters to scan adjacent narration safely
         named_chars = [
-            c for c in characters
+            c
+            for c in characters
             if not c.is_system and not c.is_general and len(c.name.strip()) >= 3
         ]
         all_char_names_lower = {c.name.strip().lower() for c in named_chars}
@@ -617,7 +662,11 @@ class ContinuityEngineService:
                 char_gender = _normalize_gender(char.gender)
                 seg_gender = _normalize_gender(seg.speaker_gender)
 
-                if char_gender in ("male", "female") and seg_gender in ("male", "female") and seg_gender != char_gender:
+                if (
+                    char_gender in ("male", "female")
+                    and seg_gender in ("male", "female")
+                    and seg_gender != char_gender
+                ):
                     gender_conflicts_by_char[char.id].append((chapter, seg, idx, seg_gender))
 
                 # 3. Check ±1 adjacent narration for explicit honorific/pronoun contradiction
@@ -636,7 +685,8 @@ class ContinuityEngineService:
 
                         # Guard: skip narration mentioning multiple different named characters
                         other_names_present = sum(
-                            1 for other_name in all_char_names_lower
+                            1
+                            for other_name in all_char_names_lower
                             if other_name != char.name.strip().lower()
                             and len(other_name) >= 4
                             and other_name in ntext.lower()
@@ -646,9 +696,17 @@ class ContinuityEngineService:
 
                         # Check explicit honorific directly before character name
                         inferred_narration_gender: str | None = None
-                        if re.search(rf"{MALE_HONORIFICS_RE.pattern}{name_escaped}\b", ntext, flags=re.IGNORECASE):
+                        if re.search(
+                            rf"{MALE_HONORIFICS_RE.pattern}{name_escaped}\b",
+                            ntext,
+                            flags=re.IGNORECASE,
+                        ):
                             inferred_narration_gender = "male"
-                        elif re.search(rf"{FEMALE_HONORIFICS_RE.pattern}{name_escaped}\b", ntext, flags=re.IGNORECASE):
+                        elif re.search(
+                            rf"{FEMALE_HONORIFICS_RE.pattern}{name_escaped}\b",
+                            ntext,
+                            flags=re.IGNORECASE,
+                        ):
                             inferred_narration_gender = "female"
                         else:
                             has_male = bool(_MALE_PRONOUN_CUE_RE.search(ntext))
@@ -666,7 +724,9 @@ class ContinuityEngineService:
         # Emit consolidated segment gender conflict issues (one per character + conflicting gender)
         for char_id, hits in gender_conflicts_by_char.items():
             char = char_by_id[char_id]
-            by_gender: dict[str, list[tuple[ChapterModel, ScriptSegmentModel, int]]] = defaultdict(list)
+            by_gender: dict[str, list[tuple[ChapterModel, ScriptSegmentModel, int]]] = defaultdict(
+                list
+            )
             for ch, seg, idx, g in hits:
                 by_gender[g].append((ch, seg, idx))
 
@@ -685,7 +745,9 @@ class ContinuityEngineService:
                 ]
                 issues.append(
                     DetectedIssueCandidate(
-                        fingerprint=make_fingerprint("GENDER_SEGMENT_CONFLICT", char.id, conflicting_gender),
+                        fingerprint=make_fingerprint(
+                            "GENDER_SEGMENT_CONFLICT", char.id, conflicting_gender
+                        ),
                         category="gender",
                         severity="error",
                         rule_code="GENDER_SEGMENT_CONFLICT",
@@ -716,7 +778,9 @@ class ContinuityEngineService:
         # Emit narration pronoun/honorific contradictions (require >= 2 cues or explicit honorific)
         for char_id, hits in pronoun_evidence_by_char.items():
             char = char_by_id[char_id]
-            by_gender_p: dict[str, list[tuple[ChapterModel, ScriptSegmentModel, int]]] = defaultdict(list)
+            by_gender_p: dict[str, list[tuple[ChapterModel, ScriptSegmentModel, int]]] = (
+                defaultdict(list)
+            )
             for ch, seg, idx, g in hits:
                 by_gender_p[g].append((ch, seg, idx))
 
@@ -744,7 +808,9 @@ class ContinuityEngineService:
                 ]
                 issues.append(
                     DetectedIssueCandidate(
-                        fingerprint=make_fingerprint("GENDER_NARRATION_PRONOUN_CONFLICT", char.id, inferred_gender),
+                        fingerprint=make_fingerprint(
+                            "GENDER_NARRATION_PRONOUN_CONFLICT", char.id, inferred_gender
+                        ),
                         category="gender",
                         severity="warning",
                         rule_code="GENDER_NARRATION_PRONOUN_CONFLICT",
@@ -788,7 +854,7 @@ class ContinuityEngineService:
         char_search_terms: dict[str, list[str]] = {}
         for c in characters:
             terms = [c.name.strip().lower()]
-            for a in (c.aliases or []):
+            for a in c.aliases or []:
                 if a and len(a.strip()) >= 3:
                     terms.append(a.strip().lower())
             # Also allow surname/first-name token if >= 4 chars
@@ -803,11 +869,7 @@ class ContinuityEngineService:
                 continue
 
             # Full chapter narration text for ghost-speaker check
-            narration_blob = "\n".join(
-                (s.text or "").lower()
-                for s in segs
-                if not s.is_dialogue
-            )
+            narration_blob = "\n".join((s.text or "").lower() for s in segs if not s.is_dialogue)
             full_chapter_blob = "\n".join((s.text or "").lower() for s in segs)
 
             # Group dialogue chains for ping-pong parity checking
@@ -838,7 +900,9 @@ class ContinuityEngineService:
                                 chapter_number=chapter.chapter_number,
                                 segment_id=seg.id,
                                 evidence_json=[
-                                    _build_excerpt(seg, chapter, segs, idx, label="Spoken dialogue leak")
+                                    _build_excerpt(
+                                        seg, chapter, segs, idx, label="Spoken dialogue leak"
+                                    )
                                 ],
                                 suggested_action_json={
                                     "type": "manual_review",
@@ -853,11 +917,17 @@ class ContinuityEngineService:
                         )
 
                 # 2. Vocative collision: `"Deculein, wait!"` attributed to Deculein
-                if speaker_clean and speaker_low not in ("narrator", "general male", "general female"):
+                if speaker_clean and speaker_low not in (
+                    "narrator",
+                    "general male",
+                    "general female",
+                ):
                     m_voc = _VOCATIVE_START_RE.match(seg.text or "")
                     if m_voc:
                         addressed = m_voc.group(1).strip().lower()
-                        char = char_by_id.get(seg.character_id or "") or char_by_lower_name.get(speaker_low)
+                        char = char_by_id.get(seg.character_id or "") or char_by_lower_name.get(
+                            speaker_low
+                        )
                         speaker_terms = {speaker_low}
                         if char:
                             speaker_terms.update(char_search_terms.get(char.id, []))
@@ -867,7 +937,11 @@ class ContinuityEngineService:
                             prev_char_id = None
                             for back in range(idx - 1, max(-1, idx - 4), -1):
                                 bseg = segs[back]
-                                if bseg.is_dialogue and bseg.speaker and bseg.speaker.strip().lower() != speaker_low:
+                                if (
+                                    bseg.is_dialogue
+                                    and bseg.speaker
+                                    and bseg.speaker.strip().lower() != speaker_low
+                                ):
                                     prev_speaker = bseg.speaker.strip()
                                     prev_char_id = bseg.character_id
                                     break
@@ -891,7 +965,9 @@ class ContinuityEngineService:
                             )
                             issues.append(
                                 DetectedIssueCandidate(
-                                    fingerprint=make_fingerprint("ATTR_VOCATIVE_COLLISION", seg.id, addressed),
+                                    fingerprint=make_fingerprint(
+                                        "ATTR_VOCATIVE_COLLISION", seg.id, addressed
+                                    ),
                                     category="attribution",
                                     severity="warning",
                                     rule_code="ATTR_VOCATIVE_COLLISION",
@@ -905,7 +981,9 @@ class ContinuityEngineService:
                                     chapter_number=chapter.chapter_number,
                                     segment_id=seg.id,
                                     evidence_json=[
-                                        _build_excerpt(seg, chapter, segs, idx, label="Vocative collision")
+                                        _build_excerpt(
+                                            seg, chapter, segs, idx, label="Vocative collision"
+                                        )
                                     ],
                                     suggested_action_json=suggested_action,
                                     needs_llm_verification=True,
@@ -920,9 +998,7 @@ class ContinuityEngineService:
                 if len(chain_items) < 3:
                     continue
                 speakers_in_chain = [
-                    (s.speaker or "").strip()
-                    for _, s in chain_items
-                    if (s.speaker or "").strip()
+                    (s.speaker or "").strip() for _, s in chain_items if (s.speaker or "").strip()
                 ]
                 unique_speakers = list(dict.fromkeys(speakers_in_chain))
                 if len(unique_speakers) != 2:
@@ -938,11 +1014,15 @@ class ContinuityEngineService:
                     curr_sp = (curr_seg.speaker or "").strip()
                     if not prev_sp or prev_sp != curr_sp:
                         continue
-                    other_speaker = unique_speakers[1] if unique_speakers[0] == curr_sp else unique_speakers[0]
+                    other_speaker = (
+                        unique_speakers[1] if unique_speakers[0] == curr_sp else unique_speakers[0]
+                    )
                     other_char = char_by_lower_name.get(other_speaker.lower())
                     issues.append(
                         DetectedIssueCandidate(
-                            fingerprint=make_fingerprint("ATTR_PINGPONG_PARITY", chain_id, curr_seg.id),
+                            fingerprint=make_fingerprint(
+                                "ATTR_PINGPONG_PARITY", chain_id, curr_seg.id
+                            ),
                             category="attribution",
                             severity="warning",
                             rule_code="ATTR_PINGPONG_PARITY",
@@ -957,8 +1037,12 @@ class ContinuityEngineService:
                             chapter_number=chapter.chapter_number,
                             segment_id=curr_seg.id,
                             evidence_json=[
-                                _build_excerpt(prev_seg, chapter, segs, prev_idx, label="Previous turn"),
-                                _build_excerpt(curr_seg, chapter, segs, curr_idx, label="Repeated speaker"),
+                                _build_excerpt(
+                                    prev_seg, chapter, segs, prev_idx, label="Previous turn"
+                                ),
+                                _build_excerpt(
+                                    curr_seg, chapter, segs, curr_idx, label="Repeated speaker"
+                                ),
                             ],
                             suggested_action_json={
                                 "type": "reassign_segment_speaker",
@@ -975,7 +1059,9 @@ class ContinuityEngineService:
 
             # 4. Ghost speaker check (speaker attributed in chapter but never mentioned in chapter text)
             if len(narration_blob) >= 200:
-                chapter_speakers: dict[str, list[tuple[int, ScriptSegmentModel]]] = defaultdict(list)
+                chapter_speakers: dict[str, list[tuple[int, ScriptSegmentModel]]] = defaultdict(
+                    list
+                )
                 for idx, seg in enumerate(segs):
                     if seg.is_dialogue and seg.character_id and seg.character_id in char_by_id:
                         chapter_speakers[seg.character_id].append((idx, seg))
@@ -998,7 +1084,9 @@ class ContinuityEngineService:
                         first_idx, first_seg = char_segs[0]
                         issues.append(
                             DetectedIssueCandidate(
-                                fingerprint=make_fingerprint("ATTR_GHOST_SPEAKER", chapter.id, char.id),
+                                fingerprint=make_fingerprint(
+                                    "ATTR_GHOST_SPEAKER", chapter.id, char.id
+                                ),
                                 category="attribution",
                                 severity="warning",
                                 rule_code="ATTR_GHOST_SPEAKER",
@@ -1013,7 +1101,13 @@ class ContinuityEngineService:
                                 chapter_number=chapter.chapter_number,
                                 segment_id=first_seg.id,
                                 evidence_json=[
-                                    _build_excerpt(first_seg, chapter, segs, first_idx, label="Unmentioned speaker")
+                                    _build_excerpt(
+                                        first_seg,
+                                        chapter,
+                                        segs,
+                                        first_idx,
+                                        label="Unmentioned speaker",
+                                    )
                                 ],
                                 suggested_action_json={
                                     "type": "manual_review",
@@ -1042,7 +1136,9 @@ class ContinuityEngineService:
         issues: list[DetectedIssueCandidate] = []
 
         # 1. Cross-check dossier relationships for incompatible kinship definitions
-        pair_kinship: dict[tuple[str, str], list[tuple[CharacterModel, str, str]]] = defaultdict(list)
+        pair_kinship: dict[tuple[str, str], list[tuple[CharacterModel, str, str]]] = defaultdict(
+            list
+        )
         for char in characters:
             dossier = char.dossier or {}
             rels = dossier.get("relationships") if isinstance(dossier, dict) else None
@@ -1069,7 +1165,9 @@ class ContinuityEngineService:
                 char = entries[0][0]
                 issues.append(
                     DetectedIssueCandidate(
-                        fingerprint=make_fingerprint("REL_DOSSIER_CONTRADICTION", subj_key, obj_key),
+                        fingerprint=make_fingerprint(
+                            "REL_DOSSIER_CONTRADICTION", subj_key, obj_key
+                        ),
                         category="relationship",
                         severity="warning",
                         rule_code="REL_DOSSIER_CONTRADICTION",
@@ -1100,7 +1198,9 @@ class ContinuityEngineService:
         fact_stmt = (
             select(ContinuityFactModel)
             .where(ContinuityFactModel.project_id == project_id)
-            .order_by(ContinuityFactModel.chapter_number.asc(), ContinuityFactModel.created_at.asc())
+            .order_by(
+                ContinuityFactModel.chapter_number.asc(), ContinuityFactModel.created_at.asc()
+            )
         )
         facts = list((await db.execute(fact_stmt)).scalars().all())
         if not facts:
@@ -1131,16 +1231,16 @@ class ContinuityEngineService:
             if len(kin_to_fact) >= 2:
                 kins = list(kin_to_fact.keys())
                 # Check if they belong to the same mutually exclusive kinship group
-                in_conflict = any(
-                    len(set(kins) & grp) >= 2 for grp in INCOMPATIBLE_KINSHIP_GROUPS
-                )
+                in_conflict = any(len(set(kins) & grp) >= 2 for grp in INCOMPATIBLE_KINSHIP_GROUPS)
                 if in_conflict:
                     f1, f2 = kin_to_fact[kins[0]], kin_to_fact[kins[1]]
                     ch1 = chapter_by_id.get(f1.chapter_id or "")
                     ch2 = chapter_by_id.get(f2.chapter_id or "")
                     issues.append(
                         DetectedIssueCandidate(
-                            fingerprint=make_fingerprint("REL_FACT_CONFLICT", subj_key, obj_key, sorted(kins[:2])),
+                            fingerprint=make_fingerprint(
+                                "REL_FACT_CONFLICT", subj_key, obj_key, sorted(kins[:2])
+                            ),
                             category="relationship",
                             severity="warning",
                             rule_code="REL_FACT_CONFLICT",
@@ -1162,7 +1262,8 @@ class ContinuityEngineService:
                                     "chapter_title": ch1.title if ch1 else None,
                                     "segment_id": f1.segment_id,
                                     "label": f"Ch. {f1.chapter_number}: {f1.predicate}",
-                                    "text": f1.evidence_quote or f"{f1.subject_name} {f1.predicate} {f1.object_value}",
+                                    "text": f1.evidence_quote
+                                    or f"{f1.subject_name} {f1.predicate} {f1.object_value}",
                                 },
                                 {
                                     "chapter_id": f2.chapter_id,
@@ -1170,13 +1271,17 @@ class ContinuityEngineService:
                                     "chapter_title": ch2.title if ch2 else None,
                                     "segment_id": f2.segment_id,
                                     "label": f"Ch. {f2.chapter_number}: {f2.predicate}",
-                                    "text": f2.evidence_quote or f"{f2.subject_name} {f2.predicate} {f2.object_value}",
+                                    "text": f2.evidence_quote
+                                    or f"{f2.subject_name} {f2.predicate} {f2.object_value}",
                                 },
                             ],
                             suggested_action_json={
                                 "type": "manual_review",
                                 "label": f"Inspect Ch. {f2.chapter_number}",
-                                "params": {"chapter_id": f2.chapter_id, "segment_id": f2.segment_id},
+                                "params": {
+                                    "chapter_id": f2.chapter_id,
+                                    "segment_id": f2.segment_id,
+                                },
                             },
                             needs_llm_verification=True,
                         )
@@ -1231,10 +1336,13 @@ class ContinuityEngineService:
 
         # Check deceased character speaking in a later chapter
         for subj_key, s_facts in status_facts_by_subj.items():
-            dead_fact = next((f for f in s_facts if f.object_value.strip().lower() in ("deceased", "dead")), None)
+            dead_fact = next(
+                (f for f in s_facts if f.object_value.strip().lower() in ("deceased", "dead")), None
+            )
             alive_after = next(
                 (
-                    f for f in s_facts
+                    f
+                    for f in s_facts
                     if f.object_value.strip().lower() == "alive"
                     and dead_fact is not None
                     and f.chapter_number > dead_fact.chapter_number
@@ -1244,7 +1352,12 @@ class ContinuityEngineService:
             if dead_fact and alive_after:
                 issues.append(
                     DetectedIssueCandidate(
-                        fingerprint=make_fingerprint("REL_STATUS_CONFLICT", subj_key, dead_fact.chapter_number, alive_after.chapter_number),
+                        fingerprint=make_fingerprint(
+                            "REL_STATUS_CONFLICT",
+                            subj_key,
+                            dead_fact.chapter_number,
+                            alive_after.chapter_number,
+                        ),
                         category="relationship",
                         severity="info",
                         rule_code="REL_STATUS_CONFLICT",
@@ -1273,7 +1386,10 @@ class ContinuityEngineService:
                         suggested_action_json={
                             "type": "manual_review",
                             "label": f"Inspect Ch. {alive_after.chapter_number}",
-                            "params": {"chapter_id": alive_after.chapter_id, "segment_id": alive_after.segment_id},
+                            "params": {
+                                "chapter_id": alive_after.chapter_id,
+                                "segment_id": alive_after.segment_id,
+                            },
                         },
                         needs_llm_verification=True,
                     )
@@ -1367,7 +1483,9 @@ class ContinuityEngineService:
                                     "speaker": dec.suggested_speaker,
                                 },
                             }
-                        elif dec.suggested_gender and cand.character_id and cand.category == "gender":
+                        elif (
+                            dec.suggested_gender and cand.character_id and cand.category == "gender"
+                        ):
                             cand.suggested_action_json = {
                                 "type": "update_character_gender",
                                 "label": f"Update gender to '{dec.suggested_gender}'",
@@ -1377,7 +1495,9 @@ class ContinuityEngineService:
                                 },
                             }
             except Exception as exc:
-                logger.warning("Tier 2 adjudication batch %d failed (continuing gracefully): %s", b_idx, exc)
+                logger.warning(
+                    "Tier 2 adjudication batch %d failed (continuing gracefully): %s", b_idx, exc
+                )
 
         usage_total["estimated_cost_usd"] = estimate_llm_cost_usd(usage_total)
         return usage_total
@@ -1395,7 +1515,12 @@ class ContinuityEngineService:
         replace_existing: bool = False,
     ) -> tuple[int, dict[str, int]]:
         """Tier 3: Extract compact continuity facts for a single chapter into `continuity_facts`."""
-        empty_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cached_tokens": 0}
+        empty_usage = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "cached_tokens": 0,
+        }
         if not settings.DEEPSEEK_API_KEY or not segments:
             return 0, empty_usage
 
@@ -1415,7 +1540,7 @@ class ContinuityEngineService:
                 continue
             roster_names.append(c.name)
             char_by_lower[c.name.strip().lower()] = c
-            for alias in (c.aliases or []):
+            for alias in c.aliases or []:
                 if alias and alias.strip():
                     char_by_lower.setdefault(alias.strip().lower(), c)
 

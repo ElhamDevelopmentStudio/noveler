@@ -20,7 +20,7 @@ from app.models.background_job import BackgroundJobModel
 from app.models.continuity import ContinuityAuditRunModel
 from app.models.packaging_job import PackagingJobModel
 from app.models.parse_job import ParseJobModel
-from app.models.project import ProjectModel, ProjectStatus
+from app.models.project import ProjectModel
 from app.models.sfx_cue_job import SfxCueJobModel
 from app.models.sfx_design_job import SfxDesignJobModel
 from app.models.tagging_job import TaggingJobModel
@@ -337,7 +337,11 @@ class BackgroundJobService:
             )
             return {
                 "message": f"Deleted project ({purged_chapters} chapters purged)",
-                "result": {"deleted": True, "project_id": target_id, "purged_chapters": purged_chapters},
+                "result": {
+                    "deleted": True,
+                    "project_id": target_id,
+                    "purged_chapters": purged_chapters,
+                },
             }
 
         if job_type == "account_delete":
@@ -437,10 +441,14 @@ class BackgroundJobService:
                 raise ValidationError("Missing staged archive path")
             staged_path = Path(staged_path_str)
             if not staged_path.exists():
-                raise NotFoundError("Uploaded archive file is no longer available. Please re-upload.")
+                raise NotFoundError(
+                    "Uploaded archive file is no longer available. Please re-upload."
+                )
 
             await cls.update_progress(
-                job_id, progress_percent=25.0, current_step="Extracting and restoring project archive..."
+                job_id,
+                progress_percent=25.0,
+                current_step="Extracting and restoring project archive...",
             )
             zip_bytes = staged_path.read_bytes()
             async with factory() as db:
@@ -529,15 +537,17 @@ class BackgroundJobService:
                 current_step="Mixing per-speaker audio stems and building ZIP...",
             )
             async with factory() as db:
-                tmp_zip_path, zip_filename, _manifest = (
-                    await AudacityStemsExportService.export_chapter_stems_zip(
-                        project_id=project_id,
-                        chapter_id=chapter_id,
-                        db=db,
-                        include_atmosphere=bool(payload.get("include_atmosphere", True)),
-                        include_master=bool(payload.get("include_master", True)),
-                        speaker_gains=payload.get("speaker_gains"),
-                    )
+                (
+                    tmp_zip_path,
+                    zip_filename,
+                    _manifest,
+                ) = await AudacityStemsExportService.export_chapter_stems_zip(
+                    project_id=project_id,
+                    chapter_id=chapter_id,
+                    db=db,
+                    include_atmosphere=bool(payload.get("include_atmosphere", True)),
+                    include_master=bool(payload.get("include_master", True)),
+                    speaker_gains=payload.get("speaker_gains"),
                 )
 
             out_path = cls.get_artifact_dir(job_id) / zip_filename
@@ -862,7 +872,9 @@ class BackgroundJobService:
         items: list[dict[str, Any]] = []
 
         # 1. Unified BackgroundJobModel rows
-        bg_stmt = select(BackgroundJobModel).order_by(desc(BackgroundJobModel.created_at)).limit(limit)
+        bg_stmt = (
+            select(BackgroundJobModel).order_by(desc(BackgroundJobModel.created_at)).limit(limit)
+        )
         if not is_admin:
             bg_stmt = bg_stmt.where(BackgroundJobModel.user_id == user.id)
         bg_jobs = list((await db.execute(bg_stmt)).scalars().all())
@@ -989,7 +1001,9 @@ class BackgroundJobService:
                         "id": j.id,
                         "source": "packaging",
                         "job_type": f"audio_packaging_{j.format}",
-                        "title": f"Packaging ({j.format.upper()}): {ptitle}" if ptitle else "Audio packaging",
+                        "title": f"Packaging ({j.format.upper()}): {ptitle}"
+                        if ptitle
+                        else "Audio packaging",
                         "status": _normalize_status(j.status),
                         "progress_percent": round(pct, 1),
                         "current_step": j.current_step,
@@ -1075,7 +1089,10 @@ class BackgroundJobService:
                 for j in rows:
                     ptitle = project_titles.get(j.project_id)
                     norm = _normalize_status(j.status)
-                    pct = float(getattr(j, "progress_percent", 0.0) or (100.0 if norm == "completed" else 0.0))
+                    pct = float(
+                        getattr(j, "progress_percent", 0.0)
+                        or (100.0 if norm == "completed" else 0.0)
+                    )
                     items.append(
                         {
                             "id": j.id,

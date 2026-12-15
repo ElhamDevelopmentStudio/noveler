@@ -94,8 +94,12 @@ class ApplyFoleyResponseSchema(BaseModel):
 
 
 class AutoSfxCueRequestSchema(BaseModel):
-    chapter_ids: list[str] = Field(..., min_length=1, description="Chapter IDs to analyze for SFX & atmosphere cues")
-    dry_run: bool = Field(default=True, description="Preview cues without mutating segments when True")
+    chapter_ids: list[str] = Field(
+        ..., min_length=1, description="Chapter IDs to analyze for SFX & atmosphere cues"
+    )
+    dry_run: bool = Field(
+        default=True, description="Preview cues without mutating segments when True"
+    )
     include_foley: bool = Field(default=True)
     include_atmosphere: bool = Field(default=True)
     propose_missing_assets: bool = Field(

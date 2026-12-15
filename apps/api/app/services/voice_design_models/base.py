@@ -97,11 +97,11 @@ CFG = json.loads({cfg_json!r})
 JOB_ID = CFG["job_id"]
 MODEL_ID = CFG["hf_repo"]
 MODEL_NAME = CFG["model_name"]
-R2_ENDPOINT = "{r2_endpoint or ''}"
-R2_BUCKET = "{r2_bucket or 'novelova'}"
-R2_ACCESS_KEY = "{r2_access_key or ''}"
-R2_SECRET_KEY = "{r2_secret_key or ''}"
-HF_TOKEN = "{hf_token or ''}"
+R2_ENDPOINT = "{r2_endpoint or ""}"
+R2_BUCKET = "{r2_bucket or "novelova"}"
+R2_ACCESS_KEY = "{r2_access_key or ""}"
+R2_SECRET_KEY = "{r2_secret_key or ""}"
+HF_TOKEN = "{hf_token or ""}"
 
 if HF_TOKEN:
     os.environ["HF_TOKEN"] = HF_TOKEN

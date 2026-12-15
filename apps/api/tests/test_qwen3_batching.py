@@ -1,6 +1,5 @@
 """Tests for Phase 6 (Spec 5A): Qwen3-TTS Order-Preserving Sub-Batching, Token Budget & VRAM Cap."""
 
-import pytest
 from app.core.qwen3_batching import (
     Qwen3BatchItem,
     build_speaker_length_sub_batches,
@@ -20,11 +19,15 @@ class _FakeTokenizer:
 def test_length_sorted_sub_batching_preserves_exact_original_chapter_order():
     """Shuffled speaker-grouped, length-sorted GPU execution MUST reconstruct exact chapter order."""
     original_items = [
-        Qwen3BatchItem("seg_0", 0, 0, "elena", "A very long dramatic speech with many clauses.", 24),
+        Qwen3BatchItem(
+            "seg_0", 0, 0, "elena", "A very long dramatic speech with many clauses.", 24
+        ),
         Qwen3BatchItem("seg_1", 1, 0, "marcus", "Wait.", 2),
         Qwen3BatchItem("seg_2", 2, 0, "elena", "No!", 1),
         Qwen3BatchItem("seg_3", 3, 0, "elena", "Tell me what happened.", 8),
-        Qwen3BatchItem("seg_4", 4, 0, "marcus", "I saw the lantern flicker along the far corridor.", 18),
+        Qwen3BatchItem(
+            "seg_4", 4, 0, "marcus", "I saw the lantern flicker along the far corridor.", 18
+        ),
     ]
 
     sub_batches = build_speaker_length_sub_batches(
@@ -32,14 +35,18 @@ def test_length_sorted_sub_batching_preserves_exact_original_chapter_order():
     )
 
     # Inside Elena's batches, shortest ("No!", 1) executes before longest (24)
-    elena_exec_order = [it.segment_id for sb in sub_batches for it in sb if it.speaker_key == "elena"]
+    elena_exec_order = [
+        it.segment_id for sb in sub_batches for it in sb if it.speaker_key == "elena"
+    ]
     assert elena_exec_order == ["seg_2", "seg_3", "seg_0"]
 
     # Simulate out-of-order GPU execution and reassembly
     results_by_key = {}
     for sb in sub_batches:
         for it in sb:
-            results_by_key[(it.segment_id, it.order_index, it.chunk_index)] = f"audio:{it.segment_id}"
+            results_by_key[(it.segment_id, it.order_index, it.chunk_index)] = (
+                f"audio:{it.segment_id}"
+            )
 
     reconstructed = reassemble_ordered_results(results_by_key, original_items)
     assert reconstructed == [

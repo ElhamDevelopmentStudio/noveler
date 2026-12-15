@@ -39,13 +39,17 @@ def test_kaggle_worker_script_valid_python_and_gpu_optimizations():
         assert 'action") == "alongside"' in script
         assert "np.frombuffer" in script
         # Must flush chapter uploads BEFORE writing chapter completion receipt
-        assert script.index("chapter_upload_futures.clear()") < script.index("ch_{ch_num}_complete.json")
+        assert script.index("chapter_upload_futures.clear()") < script.index(
+            "ch_{ch_num}_complete.json"
+        )
 
 
 def test_audio_effects_no_double_volume_attenuation():
     """Verify procedural atmosphere overlay does not square the volume factor."""
     # 1 second of silence as master WAV
-    silent_master = generate_synthesized_atmosphere_wav("hum", duration_ms=1000, volume=0.0, sample_rate=24000)
+    silent_master = generate_synthesized_atmosphere_wav(
+        "hum", duration_ms=1000, volume=0.0, sample_rate=24000
+    )
     mixed = overlay_atmosphere_to_master(
         silent_master,
         atmosphere_spans=[
@@ -69,6 +73,7 @@ def test_kaggle_auth_lock_restores_env(monkeypatch):
     """Verify kaggle_authenticated_api restores original env vars after exiting."""
     import sys
     import types
+
     from app.core.kaggle_auth import kaggle_authenticated_api
 
     class _DummyApi:

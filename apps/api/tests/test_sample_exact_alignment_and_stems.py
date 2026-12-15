@@ -12,7 +12,9 @@ from app.services.stem_reconstruction import (
 )
 
 
-def _sine_pcm16(freq_hz: float, num_samples: int, sample_rate: int = 24000, amp: float = 0.5) -> array:
+def _sine_pcm16(
+    freq_hz: float, num_samples: int, sample_rate: int = 24000, amp: float = 0.5
+) -> array:
     two_pi_f = 2.0 * math.pi * freq_hz / float(sample_rate)
     scale = amp * 32767.0
     return array("h", (int(math.sin(two_pi_f * i) * scale) for i in range(num_samples)))
@@ -117,12 +119,37 @@ def test_stems_plus_separated_atmosphere_sum_to_pre_master():
     atmo_loop = _sine_pcm16(90.0, sr // 4, sr, amp=0.5)
 
     alignments = [
-        {"segment_id": "__title", "order_index": -1, "speaker": "Narrator", "is_chapter_title": True, "start_sample": 0, "end_sample": sr // 2},
-        {"segment_id": "s1", "order_index": 0, "speaker": "Elena", "start_sample": sr, "end_sample": 2 * sr},
-        {"segment_id": "s2", "order_index": 1, "speaker": "Guard Cameo", "start_sample": int(2.5 * sr), "end_sample": 3 * sr},
+        {
+            "segment_id": "__title",
+            "order_index": -1,
+            "speaker": "Narrator",
+            "is_chapter_title": True,
+            "start_sample": 0,
+            "end_sample": sr // 2,
+        },
+        {
+            "segment_id": "s1",
+            "order_index": 0,
+            "speaker": "Elena",
+            "start_sample": sr,
+            "end_sample": 2 * sr,
+        },
+        {
+            "segment_id": "s2",
+            "order_index": 1,
+            "speaker": "Guard Cameo",
+            "start_sample": int(2.5 * sr),
+            "end_sample": 3 * sr,
+        },
     ]
     atmo_spans = [
-        {"atmosphere_id": "rain_1", "atmosphere_name": "Rain", "volume": 0.2, "start_sample": sr, "end_sample": 3 * sr},
+        {
+            "atmosphere_id": "rain_1",
+            "atmosphere_name": "Rain",
+            "volume": 0.2,
+            "start_sample": sr,
+            "end_sample": 3 * sr,
+        },
     ]
 
     # Build exact pre-master float32 reference

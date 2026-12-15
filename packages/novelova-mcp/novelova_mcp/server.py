@@ -290,7 +290,9 @@ async def find_pronunciation_occurrences(
 ) -> dict[str, Any]:
     """Search manuscript for all occurrences of a word or phrase with contextual preview."""
     client = get_client()
-    return await client.find_pronunciation_occurrences(project_id, word=word, replacement=replacement)
+    return await client.find_pronunciation_occurrences(
+        project_id, word=word, replacement=replacement
+    )
 
 
 # =============================================================================
@@ -838,20 +840,24 @@ async def audit_chapter_qc(
     # Check for ungenerated takes or duration anomalies
     for s in segments:
         if s.get("audio_status") != "complete":
-            issues.append({
-                "segment_id": s["id"],
-                "order_index": s["order_index"],
-                "issue": "Missing or incomplete audio take",
-                "text": s.get("text", "")[:60],
-            })
+            issues.append(
+                {
+                    "segment_id": s["id"],
+                    "order_index": s["order_index"],
+                    "issue": "Missing or incomplete audio take",
+                    "text": s.get("text", "")[:60],
+                }
+            )
         elif s.get("duration_ms", 0) < 300 and len(s.get("text", "").split()) > 2:
-            issues.append({
-                "segment_id": s["id"],
-                "order_index": s["order_index"],
-                "issue": "Suspiciously short take (< 300ms for multi-word segment)",
-                "duration_ms": s.get("duration_ms"),
-                "text": s.get("text", "")[:60],
-            })
+            issues.append(
+                {
+                    "segment_id": s["id"],
+                    "order_index": s["order_index"],
+                    "issue": "Suspiciously short take (< 300ms for multi-word segment)",
+                    "duration_ms": s.get("duration_ms"),
+                    "text": s.get("text", "")[:60],
+                }
+            )
 
     return {
         "chapter_id": chapter_id,
@@ -904,7 +910,6 @@ async def get_audio_package_preview(project_id: str) -> dict[str, Any]:
     """Inspect chapter packaging readiness, total durations, cover art status, and standardized file format."""
     client = get_client()
     return await client.get_package_preview(project_id)
-
 
 
 # =============================================================================

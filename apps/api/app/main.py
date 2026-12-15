@@ -105,6 +105,7 @@ async def lifespan(app: FastAPI):
     yield
     logger.info("Shutting down %s", settings.PROJECT_NAME)
     import asyncio
+
     from app.services.background_jobs import ACTIVE_BACKGROUND_TASKS
     from app.services.project import ACTIVE_DELETE_TASKS
 
@@ -145,6 +146,7 @@ if settings.BACKEND_CORS_ORIGINS:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
 
 class SSEAwareGZipMiddleware:
     """Bypass GZip buffering on Server-Sent Events (/events) routes so chunks flush live."""

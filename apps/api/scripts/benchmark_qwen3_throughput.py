@@ -49,7 +49,9 @@ BENCHMARK_LINES = [
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Benchmark Qwen3-TTS stock vs sub-batched vs compiled codec")
+    parser = argparse.ArgumentParser(
+        description="Benchmark Qwen3-TTS stock vs sub-batched vs compiled codec"
+    )
     parser.add_argument("--model-id", default="Qwen/Qwen3-TTS-12Hz-1.7B-Base")
     parser.add_argument("--ref-audio", required=True)
     parser.add_argument("--ref-text", default="")
@@ -58,6 +60,7 @@ def main() -> None:
     args = parser.parse_args()
 
     import gc
+
     import torch
     from qwen_tts import Qwen3TTSModel
 
@@ -81,6 +84,7 @@ def main() -> None:
     triton_ok = False
     try:
         import triton  # noqa: F401
+
         triton_ok = True
     except ImportError:
         pass

@@ -16,13 +16,9 @@ def utc_now() -> datetime:
 
 class TaggingJobModel(Base):
     __tablename__ = "tagging_jobs"
-    __table_args__ = (
-        Index("ix_tagging_jobs_project_created", "project_id", "created_at"),
-    )
+    __table_args__ = (Index("ix_tagging_jobs_project_created", "project_id", "created_at"),)
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     project_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("projects.id", ondelete="CASCADE"),
@@ -49,12 +45,8 @@ class TaggingJobModel(Base):
     llm_report: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     target_scope: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
-    started_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    completed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )

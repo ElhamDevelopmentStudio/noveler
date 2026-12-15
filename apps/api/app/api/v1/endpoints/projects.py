@@ -92,10 +92,15 @@ async def list_projects(
     rating: int | None = Query(
         default=None, ge=0, le=5, description="Exact star rating (1-5), or 0 for unrated"
     ),
-    min_rating: int | None = Query(default=None, ge=1, le=5, description="Minimum star rating (1-5)"),
-    max_rating: int | None = Query(default=None, ge=1, le=5, description="Maximum star rating (1-5)"),
+    min_rating: int | None = Query(
+        default=None, ge=1, le=5, description="Minimum star rating (1-5)"
+    ),
+    max_rating: int | None = Query(
+        default=None, ge=1, le=5, description="Maximum star rating (1-5)"
+    ),
     sort_by: str = Query(
-        default="updated_at", description="Sort field: updated_at, created_at, title, author, rating"
+        default="updated_at",
+        description="Sort field: updated_at, created_at, title, author, rating",
     ),
     sort_order: str = Query(default="desc", description="Sort order: asc, desc"),
     page: int = Query(default=1, ge=1, description="Page number"),
@@ -199,7 +204,9 @@ async def update_project_settings(
         existing_pacing.update(pacing_updates)
         current_settings["audio_pacing"] = normalize_audio_pacing(existing_pacing)
     if payload.extract_continuity_facts_on_tag is not None:
-        current_settings["extract_continuity_facts_on_tag"] = payload.extract_continuity_facts_on_tag
+        current_settings["extract_continuity_facts_on_tag"] = (
+            payload.extract_continuity_facts_on_tag
+        )
     project.settings = current_settings
     await db.commit()
     await db.refresh(project)
@@ -220,9 +227,7 @@ async def delete_project(
     db: AsyncSession = Depends(get_db),
 ):
     """Queue asynchronous background deletion of a project and all its content."""
-    result = await ProjectService.enqueue_delete_project(
-        project_id, db, user_id=current_user.id
-    )
+    result = await ProjectService.enqueue_delete_project(project_id, db, user_id=current_user.id)
     return ApiResponse(
         data=result,
         message="Project deletion queued in background",
@@ -278,7 +283,9 @@ async def export_project_raw(
 async def parse_project(
     project_id: str,
     payload: ParseOptionsSchema = ParseOptionsSchema(),
-    background: bool = Query(default=False, description="Run parsing asynchronously in background queue"),
+    background: bool = Query(
+        default=False, description="Run parsing asynchronously in background queue"
+    ),
     response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -329,7 +336,9 @@ async def get_parse_status(
 async def format_project_script(
     project_id: str,
     payload: FormatScriptSchema = FormatScriptSchema(),
-    background: bool = Query(default=False, description="Run formatting asynchronously in background queue"),
+    background: bool = Query(
+        default=False, description="Run formatting asynchronously in background queue"
+    ),
     response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -379,10 +388,14 @@ async def get_format_status(
 )
 async def get_project_chapters(
     project_id: str,
-    cursor: int | None = Query(default=None, description="Cursor for keyset pagination (order_index)"),
+    cursor: int | None = Query(
+        default=None, description="Cursor for keyset pagination (order_index)"
+    ),
     limit: int = Query(default=50, ge=1, le=200, description="Items per page"),
     direction: str = Query(default="forward", description="Sort direction: forward or backward"),
-    search: str | None = Query(default=None, description="Filter chapters by title or chapter number"),
+    search: str | None = Query(
+        default=None, description="Filter chapters by title or chapter number"
+    ),
     paginated: bool = Query(default=False, description="Return cursor paginated response"),
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -553,9 +566,7 @@ async def get_chapter_audio_content(
         await db.execute(
             select(ChapterModel)
             .options(defer(ChapterModel.alignment_json))
-            .where(
-                ChapterModel.id == chapter_id, ChapterModel.project_id == project_id
-            )
+            .where(ChapterModel.id == chapter_id, ChapterModel.project_id == project_id)
         )
     ).scalar_one_or_none()
     if not chapter:
@@ -749,7 +760,9 @@ async def verify_chapter_takes(
 async def rebuild_chapter_master(
     project_id: str,
     chapter_id: str,
-    background: bool = Query(default=False, description="Rebuild master asynchronously in background"),
+    background: bool = Query(
+        default=False, description="Rebuild master asynchronously in background"
+    ),
     response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -941,7 +954,6 @@ async def send_batch_chapters_to_telegram(
     )
 
 
-
 @router.patch(
     "/{project_id}/segments/{segment_id}",
     response_model=ApiResponse[ScriptSegmentResponse],
@@ -1042,7 +1054,10 @@ async def get_segment_audio_bytes(
     project_id: str,
     segment_id: str,
     take_id: str | None = Query(default=None),
-    raw: bool = Query(default=False, description="If true, return untouched original R2 audio without non-destructive edits"),
+    raw: bool = Query(
+        default=False,
+        description="If true, return untouched original R2 audio without non-destructive edits",
+    ),
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1562,7 +1577,9 @@ async def export_chapter_audacity_stems(
     project_id: str,
     chapter_id: str,
     payload: ExportStemsRequest = ExportStemsRequest(),
-    background: bool = Query(default=False, description="Build stems ZIP asynchronously in background"),
+    background: bool = Query(
+        default=False, description="Build stems ZIP asynchronously in background"
+    ),
     response: Response = None,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -1595,7 +1612,11 @@ async def export_chapter_audacity_stems(
     from fastapi.responses import FileResponse
     from starlette.background import BackgroundTask
 
-    tmp_zip_path, zip_filename, _manifest = await AudacityStemsExportService.export_chapter_stems_zip(
+    (
+        tmp_zip_path,
+        zip_filename,
+        _manifest,
+    ) = await AudacityStemsExportService.export_chapter_stems_zip(
         project_id=project_id,
         chapter_id=chapter_id,
         db=db,
@@ -1660,6 +1681,3 @@ async def generate_chapter_packaging_metadata(
         data=res,
         message=res["message"],
     )
-
-
-

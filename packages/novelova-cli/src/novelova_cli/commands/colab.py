@@ -1,5 +1,4 @@
 import json
-import os
 import subprocess
 import sys
 import time
@@ -30,7 +29,13 @@ def _read_local_colab_token_json(profile: str = "default") -> str | None:
     candidates: list[Path] = []
     if clean and clean.lower() != "default":
         candidates.append(
-            Path.home() / ".novelova" / "colab_profiles" / clean / ".config" / "colab-cli" / "token.json"
+            Path.home()
+            / ".novelova"
+            / "colab_profiles"
+            / clean
+            / ".config"
+            / "colab-cli"
+            / "token.json"
         )
     else:
         candidates.append(Path.home() / ".config" / "colab-cli" / "token.json")
@@ -89,7 +94,16 @@ def list_accounts(
             output_result(accounts, is_json=True)
             return
 
-        columns = ["ID", "Label", "GPU", "Status", "Balance (CU)", "Active VMs", "Priority", "Active"]
+        columns = [
+            "ID",
+            "Label",
+            "GPU",
+            "Status",
+            "Balance (CU)",
+            "Active VMs",
+            "Priority",
+            "Active",
+        ]
         rows = []
         for a in accounts:
             bal = a.get("compute_units_balance")
@@ -119,7 +133,9 @@ def add_account(
     credentials_json: str = typer.Option(
         None, "--credentials-json", help="Raw Google OAuth2 credentials JSON string"
     ),
-    gpu: str = typer.Option("T4", "--gpu", "-g", help="Default GPU accelerator (T4, L4, A100, H100)"),
+    gpu: str = typer.Option(
+        "T4", "--gpu", "-g", help="Default GPU accelerator (T4, L4, A100, H100)"
+    ),
     priority: int = typer.Option(1, "--priority", "-p", help="Dispatch priority (1 = highest)"),
     verify: bool = typer.Option(
         True, "--verify/--no-verify", help="Verify OAuth2 token against Google Colab before saving"
@@ -179,9 +195,13 @@ def oauth_login(
     label: str = typer.Option(
         None, "--label", "-l", help="Optional label (defaults to your Google email)"
     ),
-    gpu: str = typer.Option("T4", "--gpu", "-g", help="Default GPU accelerator (T4, L4, A100, H100)"),
+    gpu: str = typer.Option(
+        "T4", "--gpu", "-g", help="Default GPU accelerator (T4, L4, A100, H100)"
+    ),
     priority: int = typer.Option(1, "--priority", "-p", help="Dispatch priority (1 = highest)"),
-    no_browser: bool = typer.Option(False, "--no-browser", help="Print OAuth URL instead of opening browser"),
+    no_browser: bool = typer.Option(
+        False, "--no-browser", help="Print OAuth URL instead of opening browser"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """Connect a Google Colab account to your Novelova server pool via Google OAuth2."""
@@ -231,13 +251,17 @@ def oauth_login(
 
 @app.command("import-local")
 def import_local_account(
-    label: str = typer.Option("primary-colab", "--label", "-l", help="Label for this Colab account"),
+    label: str = typer.Option(
+        "primary-colab", "--label", "-l", help="Label for this Colab account"
+    ),
     profile: str = typer.Option(
         "default",
         "--profile",
         help="Local colab-cli profile ('default' uses OS keyring / ~/.config/colab-cli/token.json)",
     ),
-    gpu: str = typer.Option("T4", "--gpu", "-g", help="Default GPU accelerator (T4, L4, A100, H100)"),
+    gpu: str = typer.Option(
+        "T4", "--gpu", "-g", help="Default GPU accelerator (T4, L4, A100, H100)"
+    ),
     priority: int = typer.Option(1, "--priority", "-p", help="Dispatch priority (1 = highest)"),
     verify: bool = typer.Option(True, "--verify/--no-verify", help="Verify token before saving"),
     json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
@@ -292,7 +316,9 @@ def test_account(
             if res.get("success"):
                 print_success(f"Colab account test PASSED: {res.get('message', 'Valid')}")
             else:
-                print_error(f"Colab account test FAILED: {res.get('message', 'Invalid credentials')}")
+                print_error(
+                    f"Colab account test FAILED: {res.get('message', 'Invalid credentials')}"
+                )
     except NovelovaCliError as e:
         print_error(f"Test request failed: {e.message}", is_json=json_output)
         raise typer.Exit(1)
@@ -350,7 +376,9 @@ def trigger_server_voice_design(
     character_ids: list[str] = typer.Option(
         None, "--character-id", "-c", help="Character ID(s) to design (omit for all unassigned)"
     ),
-    auto_assign: bool = typer.Option(True, "--auto-assign/--no-auto-assign", help="Auto-assign voices"),
+    auto_assign: bool = typer.Option(
+        True, "--auto-assign/--no-auto-assign", help="Auto-assign voices"
+    ),
     wait: bool = typer.Option(True, "--wait/--no-wait", help="Wait for server job to finish"),
     download_dir: Path = typer.Option(
         None, "--download-dir", "-o", help="Download generated WAV files locally once finished"
@@ -407,7 +435,9 @@ def trigger_server_voice_design(
                     safe_name = (
                         "".join(
                             ch if ch.isalnum() or ch in ("-", "_") else "_"
-                            for ch in (item.get("voice_name") or item.get("character_name") or "voice")
+                            for ch in (
+                                item.get("voice_name") or item.get("character_name") or "voice"
+                            )
                         ).strip("_")
                         or "voice"
                     )

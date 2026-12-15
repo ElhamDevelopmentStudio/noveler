@@ -1,36 +1,26 @@
 import typer
 from rich.prompt import Prompt
+
 from novelova_cli.client import NovelovaClient, NovelovaCliError
 from novelova_cli.config import (
-    load_config,
-    save_config,
-    get_effective_token,
     get_api_url,
+    get_effective_token,
+    load_config,
     normalize_api_url,
-    CliConfig,
+    save_config,
 )
-from novelova_cli.output import print_error, print_success, print_panel, output_result
+from novelova_cli.output import output_result, print_error, print_panel, print_success
 
 app = typer.Typer(help="Authentication and identity management")
 
 
 @app.command("login")
 def login(
-    token: str = typer.Option(
-        None, "--token", "-t", help="Permanent API token (nv_live_...)"
-    ),
-    email: str = typer.Option(
-        None, "--email", "-e", help="Account email address"
-    ),
-    password: str = typer.Option(
-        None, "--password", "-p", help="Account password"
-    ),
-    api_url: str = typer.Option(
-        None, "--api-url", "--url", "-u", help="Override backend API URL"
-    ),
-    json_output: bool = typer.Option(
-        False, "--json", help="Output machine-readable JSON"
-    ),
+    token: str = typer.Option(None, "--token", "-t", help="Permanent API token (nv_live_...)"),
+    email: str = typer.Option(None, "--email", "-e", help="Account email address"),
+    password: str = typer.Option(None, "--password", "-p", help="Account password"),
+    api_url: str = typer.Option(None, "--api-url", "--url", "-u", help="Override backend API URL"),
+    json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """Authenticate with the Novelova backend using an API Token or user credentials."""
     target_api_url = normalize_api_url(api_url or get_api_url())
@@ -63,14 +53,20 @@ def login(
                 is_json=json_output,
             )
             if json_output:
-                output_result({"authenticated": True, "method": "api_token", "user": user_data}, is_json=True)
+                output_result(
+                    {"authenticated": True, "method": "api_token", "user": user_data}, is_json=True
+                )
         except NovelovaCliError as e:
-            print_error(f"Authentication failed: {e.message}", is_json=json_output, code="AUTH_FAILED")
+            print_error(
+                f"Authentication failed: {e.message}", is_json=json_output, code="AUTH_FAILED"
+            )
             raise typer.Exit(1)
     elif email and password:
         client = NovelovaClient(base_url=target_api_url)
         try:
-            res = client.post("/auth/login", json_data={"email": email.strip(), "password": password})
+            res = client.post(
+                "/auth/login", json_data={"email": email.strip(), "password": password}
+            )
             access_token = res.get("access_token")
             user_data = res.get("user") or {}
             cfg.access_token = access_token
@@ -82,20 +78,22 @@ def login(
                 is_json=json_output,
             )
             if json_output:
-                output_result({"authenticated": True, "method": "jwt", "user": user_data}, is_json=True)
+                output_result(
+                    {"authenticated": True, "method": "jwt", "user": user_data}, is_json=True
+                )
         except NovelovaCliError as e:
             print_error(f"Login failed: {e.message}", is_json=json_output, code="LOGIN_FAILED")
             raise typer.Exit(1)
     else:
-        print_error("Please provide either --token or both --email and --password.", is_json=json_output)
+        print_error(
+            "Please provide either --token or both --email and --password.", is_json=json_output
+        )
         raise typer.Exit(1)
 
 
 @app.command("status")
 def status(
-    json_output: bool = typer.Option(
-        False, "--json", help="Output machine-readable JSON"
-    ),
+    json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """Check current authentication status and active configuration."""
     cfg = load_config()
@@ -174,9 +172,7 @@ def status(
 
 @app.command("logout")
 def logout(
-    json_output: bool = typer.Option(
-        False, "--json", help="Output machine-readable JSON"
-    ),
+    json_output: bool = typer.Option(False, "--json", help="Output machine-readable JSON"),
 ) -> None:
     """Clear locally cached authentication tokens."""
     cfg = load_config()

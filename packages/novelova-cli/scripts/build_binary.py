@@ -4,9 +4,9 @@ Produces a binary with zero external Python or runtime dependencies.
 """
 
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 
 def build():

@@ -45,7 +45,9 @@ def _parse_triggers(raw: str | None) -> list[str] | None:
 
 @router.get("", response_model=ApiResponse[SFXListResponse])
 async def list_sfx(
-    project_id: str | None = Query(None, description="Project ID to include local project sounds alongside global sounds"),
+    project_id: str | None = Query(
+        None, description="Project ID to include local project sounds alongside global sounds"
+    ),
     category: str | None = Query(None, description="Filter by category ('foley' or 'atmosphere')"),
     status: str = Query("bank", description="Filter by status ('bank', 'draft', or 'all')"),
     favorite_only: bool = Query(False, description="Return only favorited sounds"),
@@ -74,11 +76,19 @@ async def list_sfx(
 @router.post("", response_model=ApiResponse[SFXResponseSchema])
 async def create_sfx(
     name: str = Form(..., description="Display label for the sound effect"),
-    category: str = Form("foley", description="'foley' for spot cue sounds, 'atmosphere' for ambient tracks"),
+    category: str = Form(
+        "foley", description="'foley' for spot cue sounds, 'atmosphere' for ambient tracks"
+    ),
     is_global: bool = Form(True, description="True if available across all projects"),
-    project_id: str | None = Form(None, description="Optional project ID if scoped to a single project"),
-    default_volume: float = Form(1.0, description="Default playback volume multiplier (0.0 to 1.0)"),
-    triggers: str | None = Form(None, description="JSON array or comma-separated list of trigger sound cues"),
+    project_id: str | None = Form(
+        None, description="Optional project ID if scoped to a single project"
+    ),
+    default_volume: float = Form(
+        1.0, description="Default playback volume multiplier (0.0 to 1.0)"
+    ),
+    triggers: str | None = Form(
+        None, description="JSON array or comma-separated list of trigger sound cues"
+    ),
     audio_file: UploadFile = File(..., description="Audio file (.wav, .mp3, .m4a, .ogg, .flac)"),
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -110,9 +120,10 @@ async def get_sfx_audio_bytes(
 ):
     """Stream raw SFX/Atmosphere audio bytes for CORS-safe Tone.js multi-track mixing in Studio."""
     import asyncio
-    from fastapi.responses import Response
+
     from app.core.config import settings
     from app.core.storage import get_s3_client
+    from fastapi.responses import Response
 
     item = await SFXService.get_sfx_by_id(sfx_id, current_user.id, db)
     key = (item.audio_storage_key or "").strip()
@@ -340,7 +351,9 @@ async def apply_foley_to_novel(
     )
 
 
-@router.post("/projects/{project_id}/auto-cue", response_model=ApiResponse[AutoSfxCueResponseSchema])
+@router.post(
+    "/projects/{project_id}/auto-cue", response_model=ApiResponse[AutoSfxCueResponseSchema]
+)
 async def auto_cue_sfx_for_project(
     project_id: str,
     payload: AutoSfxCueRequestSchema,

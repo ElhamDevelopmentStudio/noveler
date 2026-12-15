@@ -1,8 +1,10 @@
 import argparse
 import sys
+
 from google_auth_oauthlib.flow import InstalledAppFlow
 
 SCOPES = ["https://www.googleapis.com/auth/drive"]
+
 
 def main():
     parser = argparse.ArgumentParser(description="Generate Google Drive Refresh Token for Novelova")
@@ -21,7 +23,9 @@ def main():
     }
 
     print("\nStarting Google OAuth flow...")
-    print("A browser window will open. Please log in with your 5 TB Google account and click 'Allow'.\n")
+    print(
+        "A browser window will open. Please log in with your 5 TB Google account and click 'Allow'.\n"
+    )
 
     try:
         flow = InstalledAppFlow.from_client_config(client_config, scopes=SCOPES)
@@ -34,9 +38,10 @@ def main():
     print("\n" + "=" * 60)
     print("SUCCESS! Here is your Google Drive Refresh Token:")
     print("=" * 60)
-    print(f"GDRIVE_REFRESH_TOKEN=\"{creds.refresh_token}\"")
+    print(f'GDRIVE_REFRESH_TOKEN="{creds.refresh_token}"')
     print("=" * 60 + "\n")
     print("Add this line along with your CLIENT_ID and CLIENT_SECRET into your .env file!")
+
 
 if __name__ == "__main__":
     main()

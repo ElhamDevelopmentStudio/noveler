@@ -17,9 +17,7 @@ def utc_now() -> datetime:
 class KaggleAccountModel(Base):
     __tablename__ = "kaggle_accounts"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -33,15 +31,9 @@ class KaggleAccountModel(Base):
     dataset_status: Mapped[str] = mapped_column(
         String(50), default="uninitialized", nullable=False
     )  # uninitialized, ready, initializing, failed
-    dataset_ref: Mapped[str | None] = mapped_column(
-        String(200), nullable=True
-    )
-    last_used_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    exhausted_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    dataset_ref: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    exhausted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     estimated_reset_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

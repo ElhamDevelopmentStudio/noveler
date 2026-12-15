@@ -36,7 +36,9 @@ def run(cmd: list[str]) -> None:
 def main() -> None:
     # 1. Clone index-tts source tree (stripped of .git for compact dataset)
     if not os.path.isdir(REPO_DIR):
-        run(["git", "clone", "--depth", "1", "https://github.com/index-tts/index-tts.git", REPO_DIR])
+        run(
+            ["git", "clone", "--depth", "1", "https://github.com/index-tts/index-tts.git", REPO_DIR]
+        )
         git_meta = os.path.join(REPO_DIR, ".git")
         if os.path.isdir(git_meta):
             shutil.rmtree(git_meta)
@@ -74,7 +76,7 @@ def main() -> None:
 
     # 4. Verify config.yaml uses relative checkpoint filenames
     cfg_path = os.path.join(OUT_DIR, "config.yaml")
-    with open(cfg_path, "r", encoding="utf-8") as f:
+    with open(cfg_path, encoding="utf-8") as f:
         cfg_text = f.read()
     for key in ("gpt_checkpoint", "s2mel_checkpoint", "bpe_model"):
         m = re.search(rf"({key}\s*:\s*)(.+)", cfg_text)
@@ -120,7 +122,19 @@ def main() -> None:
         "markdown2",
     ]
     run([sys.executable, "-m", "pip", "download", "-q", "-d", WHEELS_DIR, *pinned_wheels])
-    run([sys.executable, "-m", "pip", "download", "-q", "--no-deps", "-d", WHEELS_DIR, "descript-audiotools==0.7.2"])
+    run(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "download",
+            "-q",
+            "--no-deps",
+            "-d",
+            WHEELS_DIR,
+            "descript-audiotools==0.7.2",
+        ]
+    )
 
     # 6. Write dataset-metadata.json template
     owner = os.environ.get("KAGGLE_DATASET_NAMESPACE", "elhamullahhossaini")

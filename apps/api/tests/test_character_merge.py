@@ -66,7 +66,11 @@ def test_character_merge_and_alias_suggestions(client: TestClient):
     suggestions = sugg_resp.json()["data"]
     assert len(suggestions) > 0
     match = next(
-        (s for s in suggestions if s["source_character_id"] == source_id and s["target_character_id"] == target_id),
+        (
+            s
+            for s in suggestions
+            if s["source_character_id"] == source_id and s["target_character_id"] == target_id
+        ),
         None,
     )
     assert match is not None
@@ -232,8 +236,4 @@ def test_alias_suggestions_no_substring_false_positives(client: TestClient):
     )
 
     # Verify "Dr. John Watson" and "John Watson" ARE suggested
-    assert any(
-        "Watson" in s["source_name"] and "Watson" in s["target_name"]
-        for s in suggestions
-    )
-
+    assert any("Watson" in s["source_name"] and "Watson" in s["target_name"] for s in suggestions)
