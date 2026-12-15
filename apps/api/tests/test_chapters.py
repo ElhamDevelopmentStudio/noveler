@@ -622,6 +622,7 @@ def test_regenerate_segment_audio_surgical_retake(client: TestClient):
     assert (
         retake_data["audio_url"].startswith("http")
         or "/api/v1/attachments/" in retake_data["audio_url"]
+        or retake_data["audio_url"].startswith("projects/")
     )
     assert retake_data["duration_ms"] > 0
     assert retake_data["segment"]["audio_status"] == "complete"

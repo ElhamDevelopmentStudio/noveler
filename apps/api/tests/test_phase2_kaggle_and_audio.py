@@ -25,8 +25,8 @@ def test_kaggle_worker_script_valid_python_and_gpu_optimizations():
         # Must compile cleanly without SyntaxError
         ast.parse(script)
 
-        # Must guard Kokoro init on Chatterbox runs
-        assert 'if "' + model_name + '" not in ("chatterbox-turbo", "chatterbox"):' in script
+        # Must guard Kokoro init on non-Kokoro runs (Chatterbox, IndexTTS, CosyVoice, Qwen3-TTS)
+        assert f'if "{model_name}" not in ("chatterbox-turbo", "chatterbox"' in script
         # Must check shutdown.json cancellation signal
         assert "shutdown.json" in script
         assert "_is_job_cancelled()" in script

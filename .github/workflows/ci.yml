@@ -29,7 +29,13 @@ jobs:
         uses: astral-sh/setup-uv@v3
         with:
           version: "latest"
+          python-version: "3.12"
           enable-cache: true
+
+      - name: Install system dependencies (ffmpeg)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
 
       - name: Install Node dependencies
         run: pnpm install --frozen-lockfile

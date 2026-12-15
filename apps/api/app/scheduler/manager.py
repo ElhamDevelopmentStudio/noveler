@@ -153,17 +153,40 @@ def setup_scheduled_jobs():
 
 def start_scheduler():
     """Start the APScheduler background thread."""
-    if not scheduler.running:
-        setup_scheduled_jobs()
-        scheduler.start()
-        logger.info("APScheduler background scheduler started successfully")
+    import asyncio
+
+    from apscheduler.schedulers.base import STATE_STOPPED
+
+    if scheduler.running:
+        loop = getattr(scheduler, "_eventloop", None)
+        if loop is not None and loop.is_closed():
+            scheduler.state = STATE_STOPPED
+        else:
+            return
+
+    try:
+        scheduler._eventloop = asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    setup_scheduled_jobs()
+    scheduler.start()
+    logger.info("APScheduler background scheduler started successfully")
 
 
 def shutdown_scheduler():
     """Gracefully shutdown the scheduler."""
+    from apscheduler.schedulers.base import STATE_STOPPED
+
     if scheduler.running:
-        scheduler.shutdown(wait=False)
-        logger.info("APScheduler background scheduler shut down")
+        loop = getattr(scheduler, "_eventloop", None)
+        if loop is not None and loop.is_closed():
+            scheduler.state = STATE_STOPPED
+            return
+        try:
+            scheduler.shutdown(wait=False)
+            logger.info("APScheduler background scheduler shut down")
+        except RuntimeError:
+            scheduler.state = STATE_STOPPED
 
 
 def get_jobs_list() -> list[dict]:
