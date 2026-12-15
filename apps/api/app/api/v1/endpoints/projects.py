@@ -208,17 +208,21 @@ async def update_project_settings(
     )
 
 
-@router.delete("/{project_id}", response_model=ApiResponse[dict])
+@router.delete(
+    "/{project_id}",
+    response_model=ApiResponse[dict],
+    status_code=status.HTTP_202_ACCEPTED,
+)
 async def delete_project(
     project_id: str,
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Delete a project."""
-    await ProjectService.delete_project(project_id, db)
+    """Queue asynchronous background deletion of a project and all its content."""
+    result = await ProjectService.enqueue_delete_project(project_id, db)
     return ApiResponse(
-        data={"deleted": True, "id": project_id},
-        message="Project deleted successfully",
+        data=result,
+        message="Project deletion queued in background",
     )
 
 

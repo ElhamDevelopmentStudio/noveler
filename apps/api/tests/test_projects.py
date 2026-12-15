@@ -153,14 +153,19 @@ def test_create_and_manage_project_flow(client: TestClient):
     assert updated_proj["status"] == "review"
     assert updated_proj["status_label"] == "Review"
 
-    # 6. Delete project
+    # 6. Delete project (queued asynchronously -> 202 Accepted)
     del_resp = client.delete(
         f"{settings.API_V1_STR}/projects/{project_id}",
         headers=headers,
     )
-    assert del_resp.status_code == 200
+    assert del_resp.status_code == 202
+    del_data = del_resp.json()["data"]
+    assert del_data["deleted"] is True
+    assert del_data["queued"] is True
+    assert del_data["status"] == "deleting"
+    assert del_data["id"] == project_id
 
-    # 7. Verify deletion
+    # 7. Verify immediate invisibility
     verify_resp = client.get(
         f"{settings.API_V1_STR}/projects/{project_id}",
         headers=headers,
@@ -409,6 +414,106 @@ def test_project_rating_and_filtering(client: TestClient):
     counts = resp_range.json()["data"]["counts"]
     assert counts["parsed"] >= 1
     assert counts["tagged"] >= 1
+
+
+def test_async_delete_project_purges_chapters_and_segments(client: TestClient):
+    import sqlite3
+    import time
+
+    from tests.conftest import TEST_DB_PATH
+
+    headers = get_auth_headers(client)
+
+    # 1. Upload multi-chapter manuscript and parse it into chapters & segments
+    chapters_text = "\n\n".join(
+        f"Chapter {i}: Test Chapter {i}\n\n"
+        f"Narrator line for chapter {i}.\n\n"
+        f'"Dialogue line for chapter {i}," said Alice.'
+        for i in range(1, 31)
+    )
+    upload_resp = client.post(
+        f"{settings.API_V1_STR}/attachments/upload",
+        headers=headers,
+        files={
+            "file": (
+                "big_novel.txt",
+                io.BytesIO(chapters_text.encode("utf-8")),
+                "text/plain",
+            )
+        },
+    )
+    assert upload_resp.status_code == 200
+    att_id = upload_resp.json()["data"]["id"]
+
+    proj_resp = client.post(
+        f"{settings.API_V1_STR}/projects",
+        json={
+            "title": "Async Delete Heavy Novel",
+            "author": "Batch Tester",
+            "manuscript_attachment_id": att_id,
+        },
+        headers=headers,
+    )
+    assert proj_resp.status_code == 201
+    project_id = proj_resp.json()["data"]["id"]
+
+    parse_resp = client.post(
+        f"{settings.API_V1_STR}/projects/{project_id}/parse",
+        headers=headers,
+        json={"strategy": "auto", "default_speaker": "Narrator"},
+    )
+    assert parse_resp.status_code == 200
+    assert parse_resp.json()["data"]["total_chapters"] >= 30
+
+    # 2. Delete project -> returns 202 Accepted immediately
+    del_resp = client.delete(
+        f"{settings.API_V1_STR}/projects/{project_id}",
+        headers=headers,
+    )
+    assert del_resp.status_code == 202
+    del_data = del_resp.json()["data"]
+    assert del_data["deleted"] is True
+    assert del_data["queued"] is True
+    assert del_data["status"] == "deleting"
+
+    # 3. Project immediately disappears from GET /{id} and GET /projects list
+    assert (
+        client.get(f"{settings.API_V1_STR}/projects/{project_id}", headers=headers).status_code
+        == 404
+    )
+    list_resp = client.get(
+        f"{settings.API_V1_STR}/projects?search=Async Delete Heavy Novel",
+        headers=headers,
+    )
+    assert list_resp.status_code == 200
+    assert all(item["id"] != project_id for item in list_resp.json()["data"]["items"])
+
+    # 4. Wait briefly for background worker to finish purging all DB rows
+    def _remaining_counts() -> tuple[int, int, int]:
+        with sqlite3.connect(TEST_DB_PATH) as conn:
+            p_cnt = conn.execute(
+                "SELECT COUNT(*) FROM projects WHERE id = ?", (project_id,)
+            ).fetchone()[0]
+            c_cnt = conn.execute(
+                "SELECT COUNT(*) FROM chapters WHERE project_id = ?", (project_id,)
+            ).fetchone()[0]
+            s_cnt = conn.execute(
+                "SELECT COUNT(*) FROM script_segments s "
+                "JOIN chapters c ON s.chapter_id = c.id "
+                "WHERE c.project_id = ?",
+                (project_id,),
+            ).fetchone()[0]
+            return int(p_cnt), int(c_cnt), int(s_cnt)
+
+    deadline = time.monotonic() + 10.0
+    counts_tuple = (1, 1, 1)
+    while time.monotonic() < deadline:
+        counts_tuple = _remaining_counts()
+        if counts_tuple == (0, 0, 0):
+            break
+        time.sleep(0.05)
+
+    assert counts_tuple == (0, 0, 0), f"Expected all project rows purged, got {counts_tuple}"
 
 
 

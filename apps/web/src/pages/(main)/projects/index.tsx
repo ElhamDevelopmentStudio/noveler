@@ -330,8 +330,21 @@ export function ProjectsPage({ initialViewMode }: ProjectsPageProps) {
     }
     try {
       await deleteProject(projectId);
-      mutate();
-      toast.success(project ? `Deleted "${project.title}"` : "Project deleted");
+      mutate(
+        (current) =>
+          current
+            ? {
+                ...current,
+                items: current.items.filter((p) => p.id !== projectId),
+              }
+            : current,
+        { revalidate: true },
+      );
+      toast.success(
+        project
+          ? `Deleting "${project.title}" in the background`
+          : "Project deletion started in the background",
+      );
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to delete project");
     }

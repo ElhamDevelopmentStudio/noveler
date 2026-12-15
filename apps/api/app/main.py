@@ -17,12 +17,15 @@ logger = setup_logger("novelova.api")
 
 
 async def _recover_orphaned_jobs() -> None:
-    """Mark in-process parse/tagging jobs left in pending/running after a server restart as failed."""
+    """Mark in-process parse/tagging jobs left in pending/running after a server restart as failed,
+    and resume any projects left in 'deleting' status."""
     try:
         from app.db.session import get_session_factory
         from app.models.parse_job import ParseJobModel
+        from app.models.project import ProjectModel, ProjectStatus
         from app.models.tagging_job import TaggingJobModel
-        from sqlalchemy import update
+        from app.services.project import ProjectService
+        from sqlalchemy import select, update
 
         now = utc_now()
         msg = "Server restarted while job was in progress. Please retry."
@@ -38,10 +41,28 @@ async def _recover_orphaned_jobs() -> None:
                 .where(TaggingJobModel.status.in_(("pending", "running")))
                 .values(status="failed", error_message=msg, completed_at=now)
             )
+            deleting_ids = list(
+                (
+                    await db.execute(
+                        select(ProjectModel.id).where(
+                            ProjectModel.status == ProjectStatus.DELETING.value
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
             await db.commit()
             recovered = (parse_res.rowcount or 0) + (tag_res.rowcount or 0)
             if recovered > 0:
                 logger.warning("Recovered %d orphaned in-process job(s) on startup", recovered)
+            if deleting_ids:
+                logger.warning(
+                    "Resuming background deletion for %d project(s) interrupted by restart",
+                    len(deleting_ids),
+                )
+                for pid in deleting_ids:
+                    ProjectService.schedule_delete_task(pid)
     except Exception as exc:
         logger.warning("Orphaned job recovery sweep skipped: %s", exc)
 
@@ -58,6 +79,11 @@ async def lifespan(app: FastAPI):
     start_scheduler()
     yield
     logger.info("Shutting down %s", settings.PROJECT_NAME)
+    from app.services.project import ACTIVE_DELETE_TASKS
+
+    for task in list(ACTIVE_DELETE_TASKS.values()):
+        if not task.done():
+            task.cancel()
     shutdown_scheduler()
     await close_http_client()
 

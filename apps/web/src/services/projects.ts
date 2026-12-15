@@ -92,8 +92,18 @@ export async function updateProjectSettings(
   return response.data.data;
 }
 
-export async function deleteProject(id: string): Promise<void> {
-  await apiClient.delete<ApiResponse<{ deleted: boolean }>>(`/projects/${id}`);
+export interface DeleteProjectResponse {
+  deleted: boolean;
+  queued?: boolean;
+  status?: string;
+  id: string;
+}
+
+export async function deleteProject(id: string): Promise<DeleteProjectResponse> {
+  const response = await apiClient.delete<ApiResponse<DeleteProjectResponse>>(
+    `/projects/${id}`,
+  );
+  return response.data.data;
 }
 
 export async function getRawManuscriptContent(

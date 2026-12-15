@@ -176,7 +176,7 @@ export function ProjectSettingsDialog({
     setIsDeleting(true);
     try {
       await deleteProject(project.id);
-      toast.success(`Deleted "${project.title}"`);
+      toast.success(`Deleting "${project.title}" in the background`);
       onDeleted?.(project.id);
       onOpenChange(false);
     } catch (err: unknown) {

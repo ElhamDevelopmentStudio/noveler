@@ -62,6 +62,7 @@ class ChapterModel(Base):
         "ScriptSegmentModel",
         back_populates="chapter",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="ScriptSegmentModel.order_index",
         lazy="select",
     )
@@ -123,6 +124,7 @@ class ScriptSegmentModel(Base):
         foreign_keys="SegmentTakeModel.segment_id",
         back_populates="segment",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="SegmentTakeModel.take_number.desc()",
         lazy="select",
     )

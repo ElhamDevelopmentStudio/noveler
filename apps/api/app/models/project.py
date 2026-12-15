@@ -40,6 +40,7 @@ class ProjectStatus(StrEnum):
     IN_PRODUCTION = "in_production"
     REVIEW = "review"
     COMPLETE = "complete"
+    DELETING = "deleting"
 
 
 STATUS_LABELS: dict[str, str] = {
@@ -49,6 +50,7 @@ STATUS_LABELS: dict[str, str] = {
     ProjectStatus.IN_PRODUCTION.value: "In production",
     ProjectStatus.REVIEW.value: "Review",
     ProjectStatus.COMPLETE.value: "Complete",
+    ProjectStatus.DELETING.value: "Deleting",
 }
 
 
@@ -103,6 +105,7 @@ class ProjectModel(Base):
         "ChapterModel",
         back_populates="project",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="ChapterModel.order_index",
         lazy="select",
     )
@@ -110,6 +113,7 @@ class ProjectModel(Base):
         "CharacterModel",
         back_populates="project",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="CharacterModel.name",
         lazy="select",
     )
@@ -117,6 +121,7 @@ class ProjectModel(Base):
         "PronunciationRuleModel",
         back_populates="project",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="PronunciationRuleModel.created_at",
         lazy="select",
     )
@@ -124,6 +129,7 @@ class ProjectModel(Base):
         "VoiceModel",
         back_populates="project",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="VoiceModel.created_at.desc()",
         lazy="select",
     )
@@ -131,6 +137,7 @@ class ProjectModel(Base):
         "SFXModel",
         back_populates="project",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="SFXModel.created_at.desc()",
         lazy="select",
     )

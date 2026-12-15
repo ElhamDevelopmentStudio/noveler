@@ -1,20 +1,29 @@
+import asyncio
 import html
 from html.parser import HTMLParser
 import io
 import json
 import math
 import re
+import time
 import zipfile
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import httpx
 from app.core.http import get_http_client
+from app.db.session import get_session_factory
 
 from app.models.chapter import ChapterModel, ScriptSegmentModel
 from app.models.character import CharacterModel
+from app.models.continuity import (
+    ContinuityAuditRunModel,
+    ContinuityFactModel,
+    ContinuityIssueModel,
+)
 from app.models.project import STATUS_LABELS, ProjectModel, ProjectStatus
 from app.models.pronunciation import PronunciationRuleModel
+from app.models.segment_take import SegmentTakeEditRevisionModel, SegmentTakeModel
 from app.models.tagging_job import TaggingJobModel
 from app.models.user import UserModel
 from app.schemas.project import (
@@ -30,11 +39,14 @@ from app.services.parser import ManuscriptParserService
 from novelova_core.exceptions import NotFoundError, ValidationError
 from novelova_core.logging import setup_logger
 from novelova_core.models import PaginationMeta
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 logger = setup_logger("novelova.project")
+
+ACTIVE_DELETE_TASKS: dict[str, asyncio.Task] = {}
+DELETE_CHAPTER_BATCH_SIZE = 25
 
 
 class HTMLTextExtractor(HTMLParser):
@@ -258,6 +270,8 @@ class ProjectService:
         project = await db.get(ProjectModel, project_id)
         if not project:
             return None
+        if project.status == ProjectStatus.DELETING.value:
+            return project.status
         if preserve_review and project.status == ProjectStatus.REVIEW.value:
             return project.status
         computed = await ProjectService.compute_project_status(project_id, db)
@@ -269,11 +283,13 @@ class ProjectService:
     @staticmethod
     async def backfill_all_project_statuses(db: AsyncSession) -> int:
         """Recompute accurate pipeline statuses for all projects (preserving manual review)."""
-        res = await db.execute(select(ProjectModel))
+        res = await db.execute(
+            select(ProjectModel).where(ProjectModel.status != ProjectStatus.DELETING.value)
+        )
         projects = list(res.scalars().all())
         updated_count = 0
         for project in projects:
-            if project.status == ProjectStatus.REVIEW.value:
+            if project.status in (ProjectStatus.REVIEW.value, ProjectStatus.DELETING.value):
                 continue
             computed = await ProjectService.compute_project_status(project.id, db)
             if project.status != computed:
@@ -300,7 +316,12 @@ class ProjectService:
         """List and filter projects, returning status counts and paginated items."""
         # Calculate counts across accessible projects efficiently via SQL aggregation
         is_admin = current_user.role == "admin"
-        counts_stmt = select(ProjectModel.status, func.count(ProjectModel.id)).group_by(ProjectModel.status)
+        not_deleting = ProjectModel.status != ProjectStatus.DELETING.value
+        counts_stmt = (
+            select(ProjectModel.status, func.count(ProjectModel.id))
+            .where(not_deleting)
+            .group_by(ProjectModel.status)
+        )
         if not is_admin:
             counts_stmt = counts_stmt.where(ProjectModel.user_id == current_user.id)
         counts_res = await db.execute(counts_stmt)
@@ -318,11 +339,15 @@ class ProjectService:
         )
 
         # Build filtered query
-        query = select(ProjectModel).options(
-            selectinload(ProjectModel.thumbnail_attachment),
-            selectinload(ProjectModel.manuscript_attachment),
+        query = (
+            select(ProjectModel)
+            .where(not_deleting)
+            .options(
+                selectinload(ProjectModel.thumbnail_attachment),
+                selectinload(ProjectModel.manuscript_attachment),
+            )
         )
-        base_count_stmt = select(func.count(ProjectModel.id))
+        base_count_stmt = select(func.count(ProjectModel.id)).where(not_deleting)
 
         if not is_admin:
             query = query.where(ProjectModel.user_id == current_user.id)
@@ -431,6 +456,8 @@ class ProjectService:
     async def get_project_by_id(
         project_id: str,
         db: AsyncSession,
+        *,
+        include_deleting: bool = False,
     ) -> ProjectModel:
         query = (
             select(ProjectModel)
@@ -440,6 +467,8 @@ class ProjectService:
             )
             .where(ProjectModel.id == project_id)
         )
+        if not include_deleting:
+            query = query.where(ProjectModel.status != ProjectStatus.DELETING.value)
         result = await db.execute(query)
         project = result.scalar_one_or_none()
         if not project:
@@ -545,15 +574,159 @@ class ProjectService:
         logger.info("Updated project: %s (id: %s)", project.title, project.id)
         return await ProjectService.get_project_by_id(project.id, db)
 
+    @classmethod
+    def schedule_delete_task(cls, project_id: str) -> asyncio.Task:
+        """Schedule (or reuse an active) background purge task for a project."""
+        existing_task = ACTIVE_DELETE_TASKS.get(project_id)
+        if existing_task and not existing_task.done():
+            return existing_task
+
+        task = asyncio.create_task(cls._execute_delete_project_worker(project_id))
+        ACTIVE_DELETE_TASKS[project_id] = task
+        return task
+
+    @classmethod
+    async def enqueue_delete_project(
+        cls,
+        project_id: str,
+        db: AsyncSession,
+    ) -> dict[str, object]:
+        """Mark project as deleting immediately and purge all rows asynchronously in batches."""
+        project = await db.get(ProjectModel, project_id)
+        if not project:
+            raise NotFoundError(f"Project '{project_id}' not found")
+
+        title = project.title
+        if project.status != ProjectStatus.DELETING.value:
+            project.status = ProjectStatus.DELETING.value
+            project.updated_at = utc_now()
+            await db.commit()
+
+        # Cancel any in-process parse/format jobs targeting this project so they stop inserting rows
+        try:
+            from app.services.parse_job import ACTIVE_PARSE_TASKS
+
+            for key in (project_id, f"{project_id}_format"):
+                running_task = ACTIVE_PARSE_TASKS.get(key)
+                if running_task and not running_task.done():
+                    running_task.cancel()
+        except Exception:
+            pass
+
+        cls.schedule_delete_task(project_id)
+        logger.info("Queued background deletion for project: %s (id: %s)", title, project_id)
+        return {
+            "deleted": True,
+            "queued": True,
+            "status": ProjectStatus.DELETING.value,
+            "id": project_id,
+        }
+
+    @classmethod
+    async def _execute_delete_project_worker(cls, project_id: str) -> None:
+        """Background worker that purges a project and all child rows in small SQL batches."""
+        started = time.monotonic()
+        factory = get_session_factory()
+        purged_chapters = 0
+
+        try:
+            # 1. Remove continuity rows first so chapter/segment deletes don't trigger SET NULL scans
+            async with factory() as db:
+                await db.execute(
+                    delete(ContinuityIssueModel).where(ContinuityIssueModel.project_id == project_id)
+                )
+                await db.execute(
+                    delete(ContinuityFactModel).where(ContinuityFactModel.project_id == project_id)
+                )
+                await db.execute(
+                    delete(ContinuityAuditRunModel).where(
+                        ContinuityAuditRunModel.project_id == project_id
+                    )
+                )
+                await db.commit()
+
+            # 2. Fetch chapter IDs only (tiny memory footprint) and purge child tables in batches
+            async with factory() as db:
+                chapter_ids = list(
+                    (
+                        await db.execute(
+                            select(ChapterModel.id).where(ChapterModel.project_id == project_id)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+
+            for i in range(0, len(chapter_ids), DELETE_CHAPTER_BATCH_SIZE):
+                batch = chapter_ids[i : i + DELETE_CHAPTER_BATCH_SIZE]
+                async with factory() as db:
+                    await db.execute(
+                        delete(SegmentTakeEditRevisionModel).where(
+                            SegmentTakeEditRevisionModel.chapter_id.in_(batch)
+                        )
+                    )
+                    await db.execute(
+                        delete(SegmentTakeModel).where(SegmentTakeModel.chapter_id.in_(batch))
+                    )
+                    await db.execute(
+                        delete(ScriptSegmentModel).where(ScriptSegmentModel.chapter_id.in_(batch))
+                    )
+                    await db.execute(delete(ChapterModel).where(ChapterModel.id.in_(batch)))
+                    await db.commit()
+                purged_chapters += len(batch)
+                # Yield to event loop so concurrent API traffic remains responsive
+                await asyncio.sleep(0)
+
+            # 3. Delete any remaining project-scoped takes and finally the project row via SQL DELETE
+            # (DB-level ON DELETE CASCADE cleans up remaining small tables without ORM loading)
+            async with factory() as db:
+                await db.execute(
+                    delete(SegmentTakeEditRevisionModel).where(
+                        SegmentTakeEditRevisionModel.project_id == project_id
+                    )
+                )
+                await db.execute(
+                    delete(SegmentTakeModel).where(SegmentTakeModel.project_id == project_id)
+                )
+                await db.execute(delete(ProjectModel).where(ProjectModel.id == project_id))
+                await db.commit()
+
+            # 4. Best-effort cleanup of local raw-text cache file
+            try:
+                raw_cache_path = AttachmentService.get_local_file_path(f"{project_id}_raw_text.txt")
+                if raw_cache_path.exists():
+                    raw_cache_path.unlink(missing_ok=True)
+            except Exception as cache_exc:
+                logger.warning(
+                    "Could not remove raw text cache for deleted project %s: %s",
+                    project_id,
+                    cache_exc,
+                )
+
+            elapsed = time.monotonic() - started
+            logger.info(
+                "Background deletion completed for project %s (%d chapters purged in %.2fs)",
+                project_id,
+                purged_chapters,
+                elapsed,
+            )
+        except Exception as exc:
+            logger.error(
+                "Background deletion failed for project %s after %d chapters: %s",
+                project_id,
+                purged_chapters,
+                exc,
+                exc_info=True,
+            )
+        finally:
+            ACTIVE_DELETE_TASKS.pop(project_id, None)
+
     @staticmethod
     async def delete_project(
         project_id: str,
         db: AsyncSession,
-    ) -> None:
-        project = await ProjectService.get_project_by_id(project_id, db)
-        await db.delete(project)
-        await db.flush()
-        logger.info("Deleted project: %s (id: %s)", project.title, project_id)
+    ) -> dict[str, object]:
+        return await ProjectService.enqueue_delete_project(project_id, db)
 
     @staticmethod
     async def get_raw_manuscript_chunk(

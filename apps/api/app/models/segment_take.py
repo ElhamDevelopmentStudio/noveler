@@ -75,6 +75,7 @@ class SegmentTakeModel(Base):
         "SegmentTakeEditRevisionModel",
         back_populates="take",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="SegmentTakeEditRevisionModel.revision_number",
         lazy="select",
     )
