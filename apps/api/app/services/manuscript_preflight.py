@@ -69,10 +69,27 @@ class PreflightCancelledError(Exception):
 # Natural sorting helper ("Chapter 2" before "Chapter 10")
 _NAT_SORT_RE = re.compile(r"(\d+)")
 
+# Optional leading volume/book/part/arc prefix before a chapter keyword
+# Matches: "Vol 2. ", "Vol. 2 - ", "Volume II: ", "Book 3, ", "Part 2 / ", "[Vol 2] ", "V2 "
+_VOLUME_PREFIX_SRC = (
+    r"(?:(?:\[|【|\()?\s*"
+    r"(?:(?:volume|vol\.?|book|bk\.?|part|pt\.?|arc|season)\s*(?:\d+|[IVXLCDM]+)|v\.?\s*\d+)"
+    r"\s*(?:\]|】|\))?\s*"
+    r"(?:[:.\-–—,/|]\s*|\s+))"
+)
+
+_STRIP_VOLUME_PREFIX_RE = re.compile(
+    r"^\s*"
+    + _VOLUME_PREFIX_SRC
+    + r"(?=(?:\[|【|\()?\s*(?:chapter|ch\.?|episode|ep\.?|prologue|epilogue|interlude|side\s+story|extra|afterword)\b)",
+    flags=re.IGNORECASE,
+)
+
 # Chapter heading detection for plain TXT / MD / PDF / DOCX
 _CHAPTER_HEADING_RE = re.compile(
     r"^\s*(?:"
-    r"(?:volume|vol\.?|book|part)\s*\d+\s*[-:–—,]?\s*)?"
+    + _VOLUME_PREFIX_SRC
+    + r")?"
     r"(?:chapter|ch\.?|episode|ep\.?|prologue|epilogue|interlude|side\s+story|extra|afterword)"
     r"(?:\s+(?:\d+|[IVXLCDM]+))?"
     r"(?:\s*[:\-–—.]\s*.*|\s+.*)?$",
@@ -302,7 +319,7 @@ def _split_plain_text_into_sections(text: str) -> list[RawSection]:
             # Avoid false positive on dialogue lines like '"Chapter 1 was wild," he said.'
             if not stripped.startswith(('"', "“", "'", "‘", "—", "-")):
                 _flush_section()
-                cur_title = stripped
+                cur_title = _STRIP_VOLUME_PREFIX_RE.sub("", stripped).strip() or stripped
                 continue
 
         para_buf.append(stripped)
@@ -1376,6 +1393,7 @@ class ManuscriptPreflightService:
 
             if plan.normalize_chapter_headings:
                 title = _END_PREFIX_RE.sub("", title).strip()
+                title = _STRIP_VOLUME_PREFIX_RE.sub("", title).strip()
                 title = re.sub(r"\s+", " ", title)
                 m_dc = _DOUBLE_COLON_RE.match(title)
                 if m_dc and (": :" in title or "::" in title):

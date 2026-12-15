@@ -325,3 +325,31 @@ async def test_epub_strips_head_dedupes_in_body_headings_promotes_subtitles_and_
     assert cleaned_txt.count("Chapter 1") == 1
     assert cleaned_txt.count("Chapter 2") == 1
     assert cleaned_txt.count("Chapter 3") == 1
+
+
+@pytest.mark.asyncio
+async def test_preflight_detects_and_strips_volume_prefixed_chapters():
+    txt = (
+        "Vol 2. Chapter 1: It’s exploding. An incident is exploding (1)\n\n"
+        "Cale gently closed his eyes and sighed deeply.\n\n"
+        "Vol. 2 - Chapter 2: It’s exploding. An incident is exploding (2)\n\n"
+        "The sky trembled as a brilliant light flashed.\n\n"
+        "Volume 2, Chapter 3: The reason for remembering (1)\n\n"
+        "Everyone looked up in stunned silence.\n"
+    ).encode("utf-8")
+
+    report = await ManuscriptPreflightService.analyze_bytes(
+        txt, "tcf_vol2.txt", attachment_id="att-vol2", run_ai_diagnosis=False
+    )
+    assert report.stats.estimated_final_chapters == 3
+
+    cleaned_txt, metrics, _warnings = ManuscriptPreflightService.apply_plan_to_bytes(
+        txt, "tcf_vol2.txt", report.default_plan
+    )
+    assert metrics.chapters_written == 3
+    assert "Vol 2." not in cleaned_txt
+    assert "Vol. 2" not in cleaned_txt
+    assert "Volume 2," not in cleaned_txt
+    assert "Chapter 1: It’s exploding. An incident is exploding (1)" in cleaned_txt
+    assert "Chapter 2: It’s exploding. An incident is exploding (2)" in cleaned_txt
+    assert "Chapter 3: The reason for remembering (1)" in cleaned_txt

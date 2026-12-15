@@ -801,3 +801,33 @@ def test_split_tts_chunks_splits_multiline_system_blocks_without_periods():
 
 
 
+
+def test_parse_volume_prefixed_chapter_headings_and_strip_prefix():
+    from app.schemas.chapter import ParseOptionsSchema
+    from app.services.parser import ManuscriptParserService
+
+    manuscript = "\n\n".join(
+        [
+            "Vol 2. Chapter 1: It’s exploding. An incident is exploding (1)\n\nCale gently closed his eyes.",
+            "Vol. 2 Chapter 2: Second Incident\n\nRaon floated nearby.",
+            "Volume 2 - Chapter 3: Third Incident\n\nChoi Han drew his sword.",
+            "Volume II: Chapter 4: Roman Volume\n\nAlberu smiled.",
+            "Book 2. Chapter 5: Book Prefix\n\nRosalyn nodded.",
+            "Part 2, Chapter 6: Part Prefix\n\nLock watched closely.",
+            "[Vol 2] Chapter 7: Bracketed Volume\n\nOn and Hong jumped.",
+            "V2 Ch. 8: Short Prefix\n\nRon poured lemonade.",
+        ]
+    )
+
+    chapters = ManuscriptParserService.parse_raw_text_into_chapters(
+        manuscript, ParseOptionsSchema()
+    )
+    assert len(chapters) == 8
+    assert chapters[0]["title"] == "Chapter 1: It’s exploding. An incident is exploding (1)"
+    assert chapters[1]["title"] == "Chapter 2: Second Incident"
+    assert chapters[2]["title"] == "Chapter 3: Third Incident"
+    assert chapters[3]["title"] == "Chapter 4: Roman Volume"
+    assert chapters[4]["title"] == "Chapter 5: Book Prefix"
+    assert chapters[5]["title"] == "Chapter 6: Part Prefix"
+    assert chapters[6]["title"] == "Chapter 7: Bracketed Volume"
+    assert chapters[7]["title"] == "Ch. 8: Short Prefix"

@@ -24,8 +24,22 @@ WORDS_PER_MINUTE = 145
 
 _inflect_engine = inflect.engine()
 
+_VOLUME_PREFIX_SRC = (
+    r"(?:(?:\[|【|\()?\s*"
+    r"(?:(?:volume|vol\.?|book|bk\.?|part|pt\.?|arc|season)\s*(?:\d+|[IVXLCDM]+)|v\.?\s*\d+)"
+    r"\s*(?:\]|】|\))?\s*"
+    r"(?:[:.\-–—,/|]\s*|\s+))"
+)
+
+STRIP_VOLUME_PREFIX_RE = re.compile(
+    r"^\s*"
+    + _VOLUME_PREFIX_SRC
+    + r"(?=(?:\[|【|\()?\s*(?:chapter|ch\.?|episode|ep\.?|prologue|epilogue|interlude|side\s+story|extra|afterword)\b)",
+    re.IGNORECASE,
+)
+
 PROTECTED_NUMBER_RE = re.compile(
-    r"(?:^[ \t]*(?:[#=\-~*_]{1,6}\s*)?(?:Chapter|Ch\.|Episode|Prologue|Epilogue|Side\s+Story)\b[^\n]*|"  # chapter heading lines
+    r"(?:^[ \t]*(?:[#=\-~*_]{1,6}\s*)?(?:" + _VOLUME_PREFIX_SRC + r")?(?:Chapter\b|Ch\.?(?:\s|\d)|Episode\b|Ep\.?(?:\s|\d)|Prologue\b|Epilogue\b|Side\s+Story\b)[^\n]*|"  # chapter heading lines
     r"\[\d+\]|"                                # bracketed footnote markers like [1], [2]
     r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|"      # dates like 12/04/2024
     r"[$€£]\s?\d[\d,]*(?:\.\d+)?|"             # currencies with symbol
@@ -1729,13 +1743,13 @@ class ManuscriptParserService:
             r"^[ \t]*"
             r"(?:[#=\-~*_]{1,6}\s*)?"  # Leading decorators like ===, ###, ---, ***, ~~~
             r"(?:"
-                r"(?:\[|【|\()?\s*Chapter\s+(?:[0-9IVXLCDM]+|[A-Za-z]+)(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\(.*?\))?(?:\s*(?:\]|】|\)))?"
-                r"|(?:\[|【|\()?\s*Ch\.\s*[0-9]+(?:\s*[:\-–—\.]\s*[^\n]{1,150})?(?:\s*(?:\]|】|\)))?"
-                r"|Episode\s+[0-9]+(?:\s*[:\-–—\.]\s*[^\n]{1,150})?"
-                r"|Prologue(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\[.*?\]|\s*\(.*?\))?"
-                r"|Epilogue(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\[.*?\]|\s*\(.*?\))?"
+                r"(?:" + _VOLUME_PREFIX_SRC + r")?(?:\[|【|\()?\s*Chapter\s+(?:[0-9IVXLCDM]+|[A-Za-z]+)(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\(.*?\))?(?:\s*(?:\]|】|\)))?"
+                r"|(?:" + _VOLUME_PREFIX_SRC + r")?(?:\[|【|\()?\s*Ch\.?\s*[0-9]+(?:\s*[:\-–—\.]\s*[^\n]{1,150})?(?:\s*(?:\]|】|\)))?"
+                r"|(?:" + _VOLUME_PREFIX_SRC + r")?Episode\s+[0-9]+(?:\s*[:\-–—\.]\s*[^\n]{1,150})?"
+                r"|(?:" + _VOLUME_PREFIX_SRC + r")?Prologue(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\[.*?\]|\s*\(.*?\))?"
+                r"|(?:" + _VOLUME_PREFIX_SRC + r")?Epilogue(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\[.*?\]|\s*\(.*?\))?"
                 r"|Front\s+Matter"
-                r"|(?:\[|【|\()?\s*Side\s+Story\s+(?:[0-9IVXLCDM]+|[A-Za-z]+)(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\(.*?\))?(?:\s*(?:\]|】|\)))?"
+                r"|(?:" + _VOLUME_PREFIX_SRC + r")?(?:\[|【|\()?\s*Side\s+Story\s+(?:[0-9IVXLCDM]+|[A-Za-z]+)(?:\s*[:\-–—\.]\s*[^\n]{1,150}|\s*\(.*?\))?(?:\s*(?:\]|】|\)))?"
                 r"|(?<!\[)\b[0-9]{1,3}\.\s+[A-Z][^\n]{1,150}"
             r")"
             r"(?:\s*[#=\-~*_]{1,6})?"  # Trailing decorators like ===, ---, ***
@@ -1771,6 +1785,8 @@ class ManuscriptParserService:
             raw_title = match.group(0).strip()
             # Clean decorators: leading/trailing hashes, equals, dashes, tildes, asterisks, underscores
             title = re.sub(r"^[#=\-~*_\s]+|[#=\-~*_\s]+$", "", raw_title).strip()
+            # Strip leading volume/book/part/arc prefix (e.g. "Vol 2. Chapter 1: ..." -> "Chapter 1: ...")
+            title = STRIP_VOLUME_PREFIX_RE.sub("", title).strip()
             # Defense-in-depth: If title has multiple lines or exceeds 200 chars, truncate gracefully
             if "\n" in title:
                 title = title.split("\n", 1)[0].strip()
