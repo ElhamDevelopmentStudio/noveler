@@ -136,6 +136,21 @@ class Settings(BaseSettings):
     COLAB_OAUTH_CLIENT_ID: str | None = None
     COLAB_OAUTH_CLIENT_SECRET: str | None = None
 
+    # Firebase Cloud Messaging (FCM HTTP v1 Push Notifications)
+    FCM_ENABLED: bool = False
+    FCM_PROJECT_ID: str | None = None
+    FCM_CLIENT_EMAIL: str | None = None
+    FCM_PRIVATE_KEY: str | None = None
+
+    @property
+    def is_fcm_configured(self) -> bool:
+        return bool(
+            self.FCM_ENABLED
+            and self.FCM_PROJECT_ID
+            and self.FCM_CLIENT_EMAIL
+            and self.FCM_PRIVATE_KEY
+        )
+
     model_config = SettingsConfigDict(
         env_file=(".env", "../../.env"),
         env_file_encoding="utf-8",
