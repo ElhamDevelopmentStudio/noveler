@@ -1774,7 +1774,8 @@ def _normalize_engine_tags_worker(raw_text, engine_id):
             return " "
         return inner
     out = _REACTION_TAG_RE_W.sub(_sub, raw_text)
-    out = re.sub(r'""|\'\'|“”|‘’', " ", out)
+    for _eq in ('""', "''", "“”", "‘’"):
+        out = out.replace(_eq, " ")
     out = re.sub(r"\\s{{2,}}", " ", out).strip()
     return re.sub(r"\\s+([,.;:!?])", r"\\1", out)
 
@@ -2450,7 +2451,8 @@ for ch in chapters:
                                 _sp_san = _sanitize_indextts_text(_sp_txt)
                                 for _brk in ("[", "]", "【", "】", "「", "」", "『", "』", "〈", "〉", "《", "》"):
                                     _sp_san = _sp_san.replace(_brk, "")
-                                _sp_san = re.sub(r'""|\'\'|“”|‘’', " ", _sp_san)
+                                for _eq in ('""', "''", "“”", "‘’"):
+                                    _sp_san = _sp_san.replace(_eq, " ")
                                 _sp_san = re.sub(r"\\s{{2,}}", " ", _sp_san).strip()
                                 for _sub_c in _split_tts_chunks(_sp_san, max_chars=320):
                                     if _sub_c.strip() and not is_deterministic_silence(_sub_c):

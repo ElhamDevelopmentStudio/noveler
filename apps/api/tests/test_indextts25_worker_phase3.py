@@ -199,6 +199,18 @@ def test_build_kaggle_worker_script_for_qwen3tts_compiles_and_resolves_default()
     assert KaggleWorkerService.get_user_tts_model(_UserDefault()) == "qwen3-tts"
     assert "_KNOWN_DELIVERY_CUES_W" in script
 
+    # Execute the actual generated _normalize_engine_tags_worker from the emitted worker.py
+    # to guarantee no f-string escaping bug (like empty regex alternation ||) ever spaces out letters!
+    import re as _re
+    ns = {"re": _re}
+    start = script.index("_SSML_PRESERVE_RE_W =")
+    end = script.index("def _parse_ssml_lite_worker")
+    exec(script[start:end], ns)
+    norm_fn = ns["_normalize_engine_tags_worker"]
+    assert norm_fn("Sunny had woven many Memories.", "qwen3-tts") == "Sunny had woven many Memories."
+    assert norm_fn('He saw "[Shadow Dance]" and "[Fated]".', "qwen3-tts") == 'He saw "Shadow Dance" and "Fated".'
+    assert norm_fn("[sigh] Not again.", "qwen3-tts") == "Not again."
+
 
 def test_litrpg_bracketed_terms_unwrapped_not_deleted():
     from app.core.tts_catalog import normalize_text_for_engine
