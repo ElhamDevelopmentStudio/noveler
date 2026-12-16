@@ -2465,46 +2465,22 @@ for ch in chapters:
                                 if not _q3_chunk.strip():
                                     continue
                                 if qwen3_is_faster:
-                                    # Cap max_new_tokens proportionally to word count (12 Hz codec: ~5-6 tok/word;
-                                    # 22 tok/word + 40 gives ~3.5x headroom while preventing runaway "WOOM/VHOOM" loops
-                                    # on short 1-3 word bracketed phrases).
-                                    _q3_fast_words = max(1, len(_q3_chunk.split()))
-                                    _q3_fast_max_tok = max(48, min(2048, int(_q3_fast_words * 22 + 40)))
                                     try:
                                         if rt_q3:
-                                            try:
-                                                _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
-                                                    text=_q3_chunk,
-                                                    language="English",
-                                                    ref_audio=rp_q3,
-                                                    ref_text=rt_q3,
-                                                    max_new_tokens=_q3_fast_max_tok,
-                                                )
-                                            except TypeError:
-                                                _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
-                                                    text=_q3_chunk,
-                                                    language="English",
-                                                    ref_audio=rp_q3,
-                                                    ref_text=rt_q3,
-                                                )
+                                            _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                                text=_q3_chunk,
+                                                language="English",
+                                                ref_audio=rp_q3,
+                                                ref_text=rt_q3,
+                                            )
                                         else:
-                                            try:
-                                                _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
-                                                    text=_q3_chunk,
-                                                    language="English",
-                                                    ref_audio=rp_q3,
-                                                    ref_text="",
-                                                    xvec_only=True,
-                                                    max_new_tokens=_q3_fast_max_tok,
-                                                )
-                                            except TypeError:
-                                                _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
-                                                    text=_q3_chunk,
-                                                    language="English",
-                                                    ref_audio=rp_q3,
-                                                    ref_text="",
-                                                    xvec_only=True,
-                                                )
+                                            _wavs, _q3_sr = qwen3_tts_model.generate_voice_clone(
+                                                text=_q3_chunk,
+                                                language="English",
+                                                ref_audio=rp_q3,
+                                                ref_text="",
+                                                xvec_only=True,
+                                            )
                                     except RuntimeError as _q3_rt_err:
                                         _err_l = str(_q3_rt_err).lower()
                                         if any(k in _err_l for k in ("cuda", "graph", "captur")):

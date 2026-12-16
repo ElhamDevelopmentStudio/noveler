@@ -198,7 +198,6 @@ def test_build_kaggle_worker_script_for_qwen3tts_compiles_and_resolves_default()
     assert KaggleWorkerService.get_user_tts_model(_UserQ3()) == "qwen3-tts"
     assert KaggleWorkerService.get_user_tts_model(_UserDefault()) == "qwen3-tts"
     assert "_KNOWN_DELIVERY_CUES_W" in script
-    assert "_q3_fast_max_tok" in script
 
 
 def test_litrpg_bracketed_terms_unwrapped_not_deleted():
