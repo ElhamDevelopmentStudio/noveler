@@ -1,5 +1,9 @@
+import shutil
+import tempfile
+from pathlib import Path
+
 from app.api.deps import get_current_user
-from app.db.session import get_db
+from app.db.session import get_db, get_session_factory
 from app.models.user import UserModel
 from app.schemas.tagged_dataset import (
     ExportTaggedDatasetRequest,
@@ -8,9 +12,10 @@ from app.schemas.tagged_dataset import (
 from app.services.background_jobs import BackgroundJobService
 from app.services.tagged_dataset_exporter import TaggedDatasetExporterService
 from fastapi import APIRouter, Depends, Query, Response, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse
 from novelova_core.models import ApiResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.background import BackgroundTask
 
 router = APIRouter()
 
@@ -76,18 +81,25 @@ async def download_tagged_dataset(
             message="Tagged dataset export queued in background",
         )
 
-    zip_buf, archive_name = await TaggedDatasetExporterService.export_tagged_dataset(
-        db=db,
-        project_ids=payload.project_ids if payload.project_ids else None,
-        export_format=payload.format,
-        user_id=None,
-    )
+    tmp_dir = Path(tempfile.mkdtemp(prefix="novelova_ds_download_"))
+    try:
+        export_result = await TaggedDatasetExporterService.export_tagged_dataset_to_file(
+            output_dir=tmp_dir,
+            project_ids=payload.project_ids if payload.project_ids else None,
+            export_format=payload.format,
+            user_id=None,
+            session_factory=get_session_factory(),
+        )
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
 
-    return StreamingResponse(
-        zip_buf,
+    return FileResponse(
+        path=str(export_result.archive_path),
         media_type="application/zip",
+        filename=export_result.archive_name,
         headers={
-            "Content-Disposition": f'attachment; filename="{archive_name}"',
             "Access-Control-Expose-Headers": "Content-Disposition",
         },
+        background=BackgroundTask(shutil.rmtree, str(tmp_dir), True),
     )
