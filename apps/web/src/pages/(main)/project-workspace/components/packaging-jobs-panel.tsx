@@ -58,7 +58,7 @@ export function PackagingJobsPanel({
   hasReadyAudio,
   open,
 }: PackagingJobsPanelProps) {
-  const [format, setFormat] = useState<"m4b" | "mp3_zip">("m4b");
+  const [format, setFormat] = useState<"m4b" | "mp3_zip" | "epub3_readalong">("m4b");
   const [splitStrategy, setSplitStrategy] = useState<"single" | "chapter_count" | "max_duration">(
     "max_duration",
   );
@@ -185,10 +185,13 @@ export function PackagingJobsPanel({
           <label className="text-[11px] font-medium text-muted-foreground block">Format</label>
           <select
             value={format}
-            onChange={(e) => setFormat(e.target.value as "m4b" | "mp3_zip")}
+            onChange={(e) =>
+              setFormat(e.target.value as "m4b" | "mp3_zip" | "epub3_readalong")
+            }
             className="w-full h-8 px-2 rounded-lg border border-input bg-card text-foreground text-xs"
           >
             <option value="m4b">Chaptered M4B (Apple Books / ABS)</option>
+            <option value="epub3_readalong">Read-Along EPUB3 (Synchronized Text + Audio)</option>
             <option value="mp3_zip">MP3 ZIP Archive (ID3v2.3)</option>
           </select>
         </div>
