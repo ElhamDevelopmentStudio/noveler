@@ -28,10 +28,8 @@ MAX_COLAB_LANES_PER_ACCOUNT = 1
 MAX_CHAPTERS_PER_LANE = 30
 MAX_CHAPTERS_PER_KAGGLE_LANE = 30
 KAGGLE_STATUS_POLL_INTERVAL_SECONDS = 60.0
-KAGGLE_QUEUE_TIMEOUT_SECONDS = 1200.0  # Retained for backward compatibility with callers/tests
-MAX_KAGGLE_QUEUE_REPUSHES = (
-    0  # Kaggle public API cannot cancel queued batch sessions; never re-push zombies
-)
+KAGGLE_QUEUE_TIMEOUT_SECONDS = 1200.0  # 20 minutes: stop & re-push queued Kaggle kernels every 20m
+MAX_KAGGLE_QUEUE_REPUSHES = 6
 
 _QUOTA_ERROR_KEYWORDS = (
     "quota",
@@ -627,9 +625,41 @@ async def cancel_kaggle_kernel(
         return True
 
     def _sync_delete() -> bool:
+        import json as _json
+        import os as _os
+        import tempfile as _tempfile
         from app.core.kaggle_auth import kaggle_authenticated_api
 
+        owner_slug, kernel_slug = kernel_ref.split("/", 1)
         with kaggle_authenticated_api(account.username, raw_key) as api:
+            # 1. Push a 1-line CPU-only no-op to the SAME slug first so Kaggle cancels/supersedes
+            #    any queued GPU run on that slug before deleting the kernel.
+            try:
+                with _tempfile.TemporaryDirectory() as tmp_dir:
+                    script_path = _os.path.join(tmp_dir, "cancel.py")
+                    with open(script_path, "w", encoding="utf-8") as sf:
+                        sf.write("print('cancelled by novelova watchdog')\n")
+                    meta = {
+                        "id": kernel_ref,
+                        "title": kernel_slug,
+                        "code_file": "cancel.py",
+                        "language": "python",
+                        "kernel_type": "script",
+                        "is_private": True,
+                        "enable_gpu": False,
+                        "enable_tpu": False,
+                        "enable_internet": False,
+                        "dataset_sources": [],
+                        "competition_sources": [],
+                        "kernel_sources": [],
+                    }
+                    with open(_os.path.join(tmp_dir, "kernel-metadata.json"), "w", encoding="utf-8") as mf:
+                        _json.dump(meta, mf)
+                    api.kernels_push(tmp_dir)
+            except Exception as push_exc:
+                logger.debug("Kaggle CPU no-op supersede notice for %s: %s", kernel_ref, push_exc)
+
+            # 2. Delete the kernel metadata cleanly
             api.kernels_delete(kernel_ref, no_confirm=True)
             return True
 
@@ -751,10 +781,110 @@ async def run_batch_coordinator(
                                         requeue_chapter_ids.extend(unfinished_ids)
                                         continue
                                     if kaggle_status == "queued":
-                                        # Legitimately waiting in Kaggle's FIFO GPU queue — keep alive,
-                                        # never delete/re-push zombies, and pause the running-stall clock.
-                                        track.last_progress_at = now
-                                        continue
+                                        queue_elapsed_s = (now - track.dispatched_at).total_seconds()
+                                        if queue_elapsed_s < queue_timeout_seconds:
+                                            # Still within the 20-min queue window — pause running-stall clock
+                                            track.last_progress_at = now
+                                            continue
+
+                                        # Stuck in 'queued' >= 20 minutes -> stop (CPU no-op + delete) & re-push!
+                                        logger.warning(
+                                            "Kaggle lane job %s (%s) stuck in 'queued' for %.0fs — cancelling and re-pushing (attempt %d/%d).",
+                                            job_id[:8],
+                                            track.kernel_ref,
+                                            queue_elapsed_s,
+                                            track.repush_count + 1,
+                                            MAX_KAGGLE_QUEUE_REPUSHES,
+                                        )
+                                        await KaggleWorkerService.cancel_job(job_id)
+                                        await cancel_kaggle_kernel(k_acc, track.kernel_ref)
+                                        unfinished_ids = [r[0] for r in ch_rows if r[1] != "complete"]
+
+                                        if track.repush_count < MAX_KAGGLE_QUEUE_REPUSHES and unfinished_ids:
+                                            project = await db.get(ProjectModel, state.project_id)
+                                            user_obj = (
+                                                await db.get(UserModel, state.user_id)
+                                                if state.user_id
+                                                else None
+                                            ) or UserModel(
+                                                id=state.user_id or "system",
+                                                email="",
+                                                password_hash="",
+                                                handle="",
+                                            )
+                                            repush_chapters = list(
+                                                (
+                                                    await db.execute(
+                                                        select(ChapterModel)
+                                                        .where(ChapterModel.id.in_(unfinished_ids))
+                                                        .options(selectinload(ChapterModel.segments))
+                                                        .order_by(ChapterModel.chapter_number.asc())
+                                                    )
+                                                )
+                                                .scalars()
+                                                .all()
+                                            )
+                                            if project and repush_chapters:
+                                                new_job_id = str(uuid.uuid4())
+                                                for ch in repush_chapters:
+                                                    ch.audio_job_id = new_job_id
+                                                    ch.audio_job_status = "generating"
+                                                    ch.audio_job_error = None
+                                                await db.commit()
+
+                                                track.lane.account_obj = k_acc
+                                                try:
+                                                    disp = await dispatch_single_lane(
+                                                        lane=track.lane,
+                                                        chapters=repush_chapters,
+                                                        project=project,
+                                                        user=user_obj,
+                                                        allow_dev_offline=state.allow_dev_offline,
+                                                        preferred_tts_model=state.preferred_tts_model,
+                                                        cache_to_dataset=state.cache_to_dataset,
+                                                        job_id=new_job_id,
+                                                    )
+                                                    actual_jid = disp["job_id"]
+                                                    repushed_lanes.append(
+                                                        (
+                                                            job_id,
+                                                            ActiveLaneTrack(
+                                                                job_id=actual_jid,
+                                                                lane=track.lane,
+                                                                chapter_ids=[c.id for c in repush_chapters],
+                                                                colab_endpoint=None,
+                                                                kernel_ref=disp.get("kernel_ref"),
+                                                                dispatched_at=now,
+                                                                last_progress_at=now,
+                                                                repush_count=track.repush_count + 1,
+                                                            ),
+                                                        )
+                                                    )
+                                                    continue
+                                                except Exception as exc:
+                                                    if is_quota_exhaustion_error(exc):
+                                                        state.exhausted_account_keys.add(("kaggle", k_acc.id))
+                                                        await _mark_account_exhausted(db, "kaggle", k_acc.id)
+                                                    else:
+                                                        logger.warning(
+                                                            "Re-push failed for %s: %s — failing over %d chapter(s).",
+                                                            track.kernel_ref,
+                                                            exc,
+                                                            len(unfinished_ids),
+                                                        )
+                                                    finished_job_ids.append(job_id)
+                                                    requeue_chapter_ids.extend(unfinished_ids)
+                                                    continue
+                                        else:
+                                            logger.warning(
+                                                "Kaggle lane %s stayed queued after %d re-push(es); failing over %d chapter(s).",
+                                                track.kernel_ref,
+                                                MAX_KAGGLE_QUEUE_REPUSHES,
+                                                len(unfinished_ids),
+                                            )
+                                            finished_job_ids.append(job_id)
+                                            requeue_chapter_ids.extend(unfinished_ids)
+                                            continue
 
                         # Universal stall/preemption watchdog for Colab & actively-running Kaggle lanes:
                         # 18 min (1080s) without a completed chapter -> recycle & requeue unfinished.
@@ -778,6 +908,10 @@ async def run_batch_coordinator(
                                     await ColabWorkerService.unassign_runtime(
                                         colab_acc, track.colab_endpoint
                                     )
+                            elif track.lane.provider == "kaggle" and track.kernel_ref:
+                                k_acc = await db.get(KaggleAccountModel, track.lane.account_id)
+                                if k_acc:
+                                    await cancel_kaggle_kernel(k_acc, track.kernel_ref)
                             finished_job_ids.append(job_id)
                             requeue_chapter_ids.extend(unfinished_ids)
                             continue
@@ -989,6 +1123,10 @@ async def run_batch_coordinator(
                                 await ColabWorkerService.unassign_runtime(
                                     colab_acc, track.colab_endpoint
                                 )
+                        elif track.lane.provider == "kaggle" and track.kernel_ref:
+                            k_acc = await db.get(KaggleAccountModel, track.lane.account_id)
+                            if k_acc:
+                                await cancel_kaggle_kernel(k_acc, track.kernel_ref)
             except Exception as exc:
                 logger.warning("Cleanup unassign error during cancel: %s", exc)
         ACTIVE_BATCH_COORDINATORS.pop(state.project_id, None)
