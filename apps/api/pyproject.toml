@@ -29,6 +29,7 @@ dependencies = [
     "kaggle>=2.2.4",
     "mutagen>=1.48.1",
     "pypdf>=7.2.0",
+    "pedalboard>=0.9.16",
 ]
 
 [project.optional-dependencies]

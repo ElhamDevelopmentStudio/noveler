@@ -4221,7 +4221,7 @@ class ChapterService:
         for item in alignments:
             item["chapter_total_samples"] = total_samples
 
-        # Encode PCM16 mono WAV & upload to R2
+        # Encode PCM16 mono WAV & optionally apply in-process ACX mastering via Pedalboard
         wav_buf = io.BytesIO()
         with wave.open(wav_buf, "wb") as wf:
             wf.setnchannels(1)
@@ -4229,6 +4229,31 @@ class ChapterService:
             wf.setframerate(target_sr)
             wf.writeframes(master_pcm.tobytes())
         wav_bytes = wav_buf.getvalue()
+
+        acx_enabled = bool(
+            (chapter.project.settings or {}).get("acx_mastering_enabled", True)
+            if chapter.project
+            else True
+        )
+        if acx_enabled:
+            try:
+                from app.services.dsp_mastering import PedalboardDspEngine
+
+                if PedalboardDspEngine.is_available():
+                    wav_bytes, acx_report = await asyncio.to_thread(
+                        PedalboardDspEngine.master_wav_bytes_acx, wav_bytes
+                    )
+                    logger.info(
+                        "ACX-mastered chapter %s: RMS %.1f -> %.1f dBFS, Peak %.1f -> %.1f dBFS (compliant=%s)",
+                        chapter.id,
+                        acx_report.input_rms_dbfs,
+                        acx_report.output_rms_dbfs,
+                        acx_report.input_peak_dbfs,
+                        acx_report.output_peak_dbfs,
+                        acx_report.acx_compliant,
+                    )
+            except Exception as acx_exc:
+                logger.warning("ACX mastering skipped for chapter %s: %s", chapter.id, acx_exc)
 
         master_key = f"projects/{project_id}/audio/chapter_{chapter.chapter_number}.wav"
         await asyncio.to_thread(
