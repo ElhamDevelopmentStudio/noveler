@@ -509,3 +509,149 @@ def clean_voice_reference_wav_bytes(
         "after": after.to_dict(),
         "applied_gain_db": round(20.0 * math.log10(max(1e-6, gain)), 2),
     }
+
+
+# --- 8E: Word-Level Forced Alignment, Spoken-Tag Leak & Hallucination Scoring ---
+
+_PARALINGUISTIC_TAG_RE = re.compile(r"\[([a-zA-Z_ -]{2,24})\]")
+
+
+def detect_spoken_tag_leaks(expected_text: str, asr_transcript: str) -> list[str]:
+    """Detect if bracketed paralinguistic cues like `[sigh]` or `[laugh]` were literally spoken.
+
+    Compares bracketed tag tokens present in `expected_text` (excluding words that also appear
+    in normal prose outside brackets) against the ASR hypothesis.
+    """
+    raw_tags = _PARALINGUISTIC_TAG_RE.findall(expected_text or "")
+    if not raw_tags:
+        return []
+
+    prose_words = set(_normalize_words(expected_text))
+    hyp_words = set(_normalize_words(asr_transcript))
+    leaks: list[str] = []
+
+    for raw in raw_tags:
+        tokens = _WORD_RE.findall(raw.replace("_", " ").lower())
+        if not tokens:
+            continue
+        # Only flag if the tag word wasn't legitimately in the prose text too
+        if all(t in hyp_words for t in tokens) and any(t not in prose_words for t in tokens):
+            leaks.append(raw.strip().lower())
+
+    return sorted(set(leaks))
+
+
+def align_and_score_segments(
+    segments: list[dict[str, Any]],
+    asr_words: list[dict[str, Any]],
+    *,
+    spoken_tag_check: bool = True,
+) -> dict[str, Any]:
+    """Map word-level ASR timestamps onto script segments and score WER, tag leaks, and anomalies.
+
+    Each item in `segments` expects:
+      `{"id": str, "order_index": int, "text": str, "start_ms": int | None, "end_ms": int | None}`
+    Each item in `asr_words` expects:
+      `{"word": str, "start": float, "end": float}` (seconds) or `start_ms` / `end_ms`.
+    """
+    norm_words: list[dict[str, Any]] = []
+    for w in asr_words:
+        token = str(w.get("word") or w.get("text") or "").strip()
+        if not token:
+            continue
+        if "start_ms" in w and "end_ms" in w:
+            s_ms = int(round(float(w["start_ms"])))
+            e_ms = int(round(float(w["end_ms"])))
+        else:
+            s_ms = int(round(float(w.get("start", 0.0)) * 1000.0))
+            e_ms = int(round(float(w.get("end", 0.0)) * 1000.0))
+        norm_words.append({"word": token, "start_ms": max(0, s_ms), "end_ms": max(s_ms, e_ms)})
+
+    has_seg_bounds = any(
+        (s.get("end_ms") or 0) > (s.get("start_ms") or 0) for s in segments
+    )
+
+    segment_reports: list[dict[str, Any]] = []
+    flagged_segment_ids: list[str] = []
+    total_exp_words = 0
+    total_wer_weighted = 0.0
+    total_leaked_tags = 0
+
+    word_cursor = 0
+    total_expected_all = sum(max(1, len(_normalize_words(s.get("text", "")))) for s in segments)
+
+    for seg in segments:
+        seg_id = str(seg.get("id") or "")
+        order_idx = int(seg.get("order_index", 0))
+        expected_text = str(seg.get("text") or "")
+        s_ms = seg.get("start_ms")
+        e_ms = seg.get("end_ms")
+
+        if has_seg_bounds and s_ms is not None and e_ms is not None and e_ms > s_ms:
+            # Match words whose midpoint falls inside [s_ms - 80ms, e_ms + 80ms]
+            seg_words = [
+                w
+                for w in norm_words
+                if (s_ms - 80) <= ((w["start_ms"] + w["end_ms"]) // 2) <= (e_ms + 80)
+            ]
+        else:
+            # Monotonic proportional slice when segment time bounds aren't provided
+            exp_len = max(1, len(_normalize_words(expected_text)))
+            share = int(round(len(norm_words) * (exp_len / max(1, total_expected_all))))
+            seg_words = norm_words[word_cursor : word_cursor + max(1, share)]
+            word_cursor += len(seg_words)
+
+        hyp_text = " ".join(w["word"] for w in seg_words)
+        diff = diff_expected_vs_transcript(expected_text, hyp_text)
+        leaked_tags = (
+            detect_spoken_tag_leaks(expected_text, hyp_text) if spoken_tag_check else []
+        )
+
+        # Duration anomaly check (normal audiobook speech ~1.5 - 5.0 words/sec)
+        duration_anomaly: str | None = None
+        if s_ms is not None and e_ms is not None and e_ms > s_ms and diff.expected_word_count >= 4:
+            dur_sec = (e_ms - s_ms) / 1000.0
+            wps = diff.expected_word_count / max(0.1, dur_sec)
+            if wps > 7.5:
+                duration_anomaly = f"Too fast ({wps:.1f} words/s) — possible skipped audio"
+            elif wps < 0.6:
+                duration_anomaly = f"Too slow ({wps:.1f} words/s) — possible TTS babble/silence loop"
+
+        severity = diff.severity
+        if leaked_tags or duration_anomaly:
+            severity = "error"
+
+        if severity in ("warning", "error"):
+            flagged_segment_ids.append(seg_id)
+
+        total_exp_words += diff.expected_word_count
+        total_wer_weighted += diff.wer * diff.expected_word_count
+        total_leaked_tags += len(leaked_tags)
+
+        segment_reports.append(
+            {
+                "segment_id": seg_id,
+                "order_index": order_idx,
+                "expected_text": expected_text,
+                "asr_transcript": hyp_text,
+                "wer": diff.wer,
+                "severity": severity,
+                "missing_words": diff.missing_words,
+                "hallucinated_words": diff.hallucinated_words,
+                "leaked_tags": leaked_tags,
+                "duration_anomaly": duration_anomaly,
+                "summary": diff.summary,
+                "words": seg_words,
+            }
+        )
+
+    overall_wer = round(total_wer_weighted / max(1, total_exp_words), 4)
+    return {
+        "overall_wer": overall_wer,
+        "total_segments": len(segments),
+        "flagged_count": len(flagged_segment_ids),
+        "flagged_segment_ids": flagged_segment_ids,
+        "total_leaked_tags": total_leaked_tags,
+        "passed": len(flagged_segment_ids) == 0 and total_leaked_tags == 0,
+        "segments": segment_reports,
+    }
