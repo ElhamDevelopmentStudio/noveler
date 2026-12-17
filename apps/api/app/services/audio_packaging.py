@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import os
 import re
 import shutil
@@ -38,6 +39,47 @@ def build_chapter_mp3_filename(project_title: str, chapter_number: int) -> str:
     """Build standardized MP3 filename: '{Project Name} Chapter {X}.mp3'."""
     safe_title = sanitize_filename_component(project_title)
     return f"{safe_title} Chapter {chapter_number}.mp3"
+
+
+def build_audiobook_metadata_sidecar(
+    *,
+    project: ProjectModel,
+    chapters: list[ChapterModel],
+) -> dict[str, Any]:
+    """Build a standard `metadata.json` sidecar compatible with modern audiobook players."""
+    proj_settings = project.settings or {}
+    series_name = proj_settings.get("series")
+    series_part = proj_settings.get("series_part")
+    series_list: list[str] = []
+    if series_name:
+        series_list.append(f"{series_name} #{series_part}" if series_part else str(series_name))
+
+    return {
+        "tags": [project.genre] if project.genre else [],
+        "chapters": [
+            {
+                "id": idx,
+                "title": ch.title or f"Chapter {ch.chapter_number}",
+                "chapterNumber": ch.chapter_number,
+                "durationSeconds": ch.estimated_duration_seconds or 0,
+            }
+            for idx, ch in enumerate(chapters)
+        ],
+        "title": project.title,
+        "subtitle": proj_settings.get("subtitle") or None,
+        "authors": [project.author] if project.author else [],
+        "narrators": [proj_settings.get("narrator") or "Novelova Full-Cast Audio"],
+        "series": series_list,
+        "genres": [project.genre] if project.genre else ["Audiobook"],
+        "publishedYear": project.publication_date or str(datetime.now(UTC).year),
+        "publisher": proj_settings.get("publisher") or "Novelova Studio",
+        "description": proj_settings.get("description") or None,
+        "isbn": project.isbn or None,
+        "asin": proj_settings.get("asin") or None,
+        "language": project.language or "en",
+        "explicit": False,
+        "abridged": False,
+    }
 
 
 class AudioPackagingService:
@@ -178,6 +220,13 @@ class AudioPackagingService:
         genre: str | None = None,
         thumbnail_bytes: bytes | None = None,
         quality: Literal["standard", "studio_44k"] = "standard",
+        series: str | None = None,
+        series_part: str | None = None,
+        isbn: str | None = None,
+        asin: str | None = None,
+        publisher: str | None = None,
+        description: str | None = None,
+        narrator: str | None = None,
     ) -> bytes:
         """
         Transcode raw audio (WAV, M4A, etc.) to MP3 and inject ID3v2.3 tags with embedded cover art.
@@ -239,6 +288,13 @@ class AudioPackagingService:
                 author=author,
                 genre=genre,
                 thumbnail_bytes=thumbnail_bytes,
+                series=series,
+                series_part=series_part,
+                isbn=isbn,
+                asin=asin,
+                publisher=publisher,
+                description=description,
+                narrator=narrator,
             )
 
             return output_file.read_bytes()
@@ -253,18 +309,29 @@ class AudioPackagingService:
         author: str | None = None,
         genre: str | None = None,
         thumbnail_bytes: bytes | None = None,
+        series: str | None = None,
+        series_part: str | None = None,
+        isbn: str | None = None,
+        asin: str | None = None,
+        publisher: str | None = None,
+        description: str | None = None,
+        narrator: str | None = None,
     ) -> None:
-        """Inject standardized ID3v2.3 metadata into MP3 file."""
+        """Inject rich audiobook ID3v2.3 metadata into MP3 file (Apple Books / Plex / ABS compatible)."""
         from mutagen.id3 import (
             APIC,
             COMM,
             ID3,
             TALB,
+            TCOM,
             TCON,
             TDRC,
             TIT2,
             TPE1,
+            TPE2,
+            TPUB,
             TRCK,
+            TXXX,
         )
         from mutagen.mp3 import MP3
 
@@ -282,20 +349,34 @@ class AudioPackagingService:
             else:
                 track_title = f"Chapter {chapter_number}: {clean_ch_title}"
 
+            author_clean = (author or "Novelova").strip()
+            narrator_clean = (narrator or "Novelova Full-Cast Audio").strip()
+
             audio.tags.add(TIT2(encoding=3, text=track_title))
             audio.tags.add(TALB(encoding=3, text=project_title.strip()))
-            audio.tags.add(TPE1(encoding=3, text=(author or "Novelova").strip()))
+            audio.tags.add(TPE1(encoding=3, text=author_clean))
+            audio.tags.add(TPE2(encoding=3, text=author_clean))
+            audio.tags.add(TCOM(encoding=3, text=narrator_clean))
             audio.tags.add(TRCK(encoding=3, text=f"{chapter_number}/{total_chapters}"))
             audio.tags.add(TCON(encoding=3, text=(genre or "Audiobook").strip()))
             audio.tags.add(TDRC(encoding=3, text=str(datetime.now(UTC).year)))
+            audio.tags.add(TPUB(encoding=3, text=(publisher or "Novelova Studio").strip()))
             audio.tags.add(
                 COMM(
                     encoding=3,
                     lang="eng",
                     desc="Production",
-                    text="Synthesized via Noveler Audio Studio",
+                    text=(description or "Synthesized via Novelova Audio Studio").strip(),
                 )
             )
+            if series:
+                audio.tags.add(TXXX(encoding=3, desc="SERIES", text=str(series).strip()))
+            if series_part:
+                audio.tags.add(TXXX(encoding=3, desc="SERIES-PART", text=str(series_part).strip()))
+            if isbn:
+                audio.tags.add(TXXX(encoding=3, desc="ISBN", text=str(isbn).strip()))
+            if asin:
+                audio.tags.add(TXXX(encoding=3, desc="ASIN", text=str(asin).strip()))
 
             # Embed Cover Art (APIC)
             if thumbnail_bytes and len(thumbnail_bytes) > 0:
@@ -412,22 +493,21 @@ class AudioPackagingService:
             logger.warning("Could not pre-cache packaged MP3 for chapter %s: %s", chapter_id, exc)
 
     @classmethod
-    async def package_chapters_archive(
+    async def package_chapters_archive_to_file(
         cls,
         project_id: str,
         db: AsyncSession,
+        output_dir: Path,
         mode: Literal["all_synthesized", "selected", "range"] = "all_synthesized",
         chapter_ids: list[str] | None = None,
         range_start: int | None = None,
         range_end: int | None = None,
-    ) -> tuple[io.BytesIO, str, list[dict[str, Any]]]:
+    ) -> tuple[Path, str, list[dict[str, Any]]]:
+        """Stream multiple chapters directly into a ZIP archive on disk (zero BytesIO RAM spike).
+
+        Includes rich ID3v2.3 MP3s, a `metadata.json` sidecar, and cover art inside
+        `{Project Name}/`.
         """
-        Package multiple chapters into a structured ZIP archive.
-        The zip contains: '{Project Name}/{Project Name} Chapter X.mp3'.
-        When extracted in ~/Downloads, files cleanly extract to ~/Downloads/{Project Name}/*.mp3.
-        Returns (zip_bytes_io, archive_filename, packaged_items_summary).
-        """
-        # Fetch project
         p_stmt = (
             select(ProjectModel)
             .where(ProjectModel.id == project_id)
@@ -437,18 +517,15 @@ class AudioPackagingService:
         if not project:
             raise NotFoundError(f"Project '{project_id}' not found")
 
-        # Fetch chapters
         c_stmt = (
             select(ChapterModel)
             .where(ChapterModel.project_id == project_id)
             .order_by(ChapterModel.chapter_number.asc())
         )
-        all_chapters = (await db.execute(c_stmt)).scalars().all()
+        all_chapters = list((await db.execute(c_stmt)).scalars().all())
         if not all_chapters:
             raise ValidationError("Project does not contain any chapters.")
 
-        # Filter chapters according to mode
-        target_chapters: list[ChapterModel] = []
         if mode == "all_synthesized":
             target_chapters = [c for c in all_chapters if bool(c.audio_url)]
         elif mode == "selected":
@@ -478,26 +555,31 @@ class AudioPackagingService:
         safe_project_title = sanitize_filename_component(project.title)
         archive_filename = f"{safe_project_title}.zip"
         total_chapters = len(all_chapters)
+        proj_settings = project.settings or {}
         thumbnail_bytes = await cls.fetch_project_cover_bytes(project)
 
-        zip_buffer = io.BytesIO()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        archive_path = output_dir / archive_filename
         packaged_summary: list[dict[str, Any]] = []
 
-        with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_STORED) as zf:
+        with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
             for ch in target_chapters:
                 filename = build_chapter_mp3_filename(project.title, ch.chapter_number)
                 zip_internal_path = f"{safe_project_title}/{filename}"
 
-                # Check local cache
                 cache_dir = AttachmentService.get_local_storage_dir() / "packaged" / project_id
                 cache_file = cache_dir / filename
-                mp3_bytes: bytes | None = None
+                use_cache = (
+                    cache_file.exists()
+                    and cache_file.stat().st_size > 0
+                    and ch.updated_at is not None
+                    and cache_file.stat().st_mtime >= ch.updated_at.timestamp()
+                )
 
-                if cache_file.exists() and cache_file.stat().st_size > 0:
-                    if ch.updated_at and cache_file.stat().st_mtime >= ch.updated_at.timestamp():
-                        mp3_bytes = cache_file.read_bytes()
-
-                if not mp3_bytes:
+                if use_cache:
+                    await asyncio.to_thread(zf.write, cache_file, zip_internal_path)
+                    size_bytes = cache_file.stat().st_size
+                else:
                     audio_bytes, source_fmt = await cls.fetch_chapter_raw_audio(ch, project_id)
                     mp3_bytes = await cls.transcode_and_tag_mp3(
                         audio_bytes=audio_bytes,
@@ -509,15 +591,21 @@ class AudioPackagingService:
                         author=project.author,
                         genre=project.genre,
                         thumbnail_bytes=thumbnail_bytes,
+                        series=proj_settings.get("series"),
+                        series_part=proj_settings.get("series_part"),
+                        isbn=project.isbn,
+                        asin=proj_settings.get("asin"),
+                        publisher=proj_settings.get("publisher"),
+                        description=proj_settings.get("description"),
                     )
+                    size_bytes = len(mp3_bytes)
                     try:
                         cache_dir.mkdir(parents=True, exist_ok=True)
                         cache_file.write_bytes(mp3_bytes)
+                        await asyncio.to_thread(zf.write, cache_file, zip_internal_path)
                     except Exception:
-                        pass
+                        await asyncio.to_thread(zf.writestr, zip_internal_path, mp3_bytes)
 
-                zf.writestr(zip_internal_path, mp3_bytes)
-                # Cooperatively yield to event loop so other concurrent requests are not blocked
                 await asyncio.sleep(0)
                 packaged_summary.append(
                     {
@@ -525,13 +613,49 @@ class AudioPackagingService:
                         "chapter_number": ch.chapter_number,
                         "title": ch.title,
                         "filename": filename,
-                        "size_bytes": len(mp3_bytes),
+                        "size_bytes": size_bytes,
                         "duration_seconds": ch.estimated_duration_seconds or 0,
                     }
                 )
 
-        zip_buffer.seek(0)
-        return zip_buffer, archive_filename, packaged_summary
+            sidecar = build_audiobook_metadata_sidecar(project=project, chapters=target_chapters)
+            await asyncio.to_thread(
+                zf.writestr,
+                f"{safe_project_title}/metadata.json",
+                json.dumps(sidecar, indent=2, ensure_ascii=False),
+            )
+            if thumbnail_bytes:
+                cover_ext = "png" if thumbnail_bytes[:8] == b"\x89PNG\r\n\x1a\n" else "jpg"
+                await asyncio.to_thread(
+                    zf.writestr, f"{safe_project_title}/cover.{cover_ext}", thumbnail_bytes
+                )
+
+        return archive_path, archive_filename, packaged_summary
+
+    @classmethod
+    async def package_chapters_archive(
+        cls,
+        project_id: str,
+        db: AsyncSession,
+        mode: Literal["all_synthesized", "selected", "range"] = "all_synthesized",
+        chapter_ids: list[str] | None = None,
+        range_start: int | None = None,
+        range_end: int | None = None,
+    ) -> tuple[io.BytesIO, str, list[dict[str, Any]]]:
+        """Legacy BytesIO wrapper; prefer `package_chapters_archive_to_file()` to avoid RAM spikes."""
+        with tempfile.TemporaryDirectory(prefix="novelova_pkg_legacy_") as tmp_dir:
+            archive_path, archive_filename, summary = await cls.package_chapters_archive_to_file(
+                project_id=project_id,
+                db=db,
+                output_dir=Path(tmp_dir),
+                mode=mode,
+                chapter_ids=chapter_ids,
+                range_start=range_start,
+                range_end=range_end,
+            )
+            buf = io.BytesIO(archive_path.read_bytes())
+            buf.seek(0)
+            return buf, archive_filename, summary
 
     @classmethod
     async def get_package_preview(

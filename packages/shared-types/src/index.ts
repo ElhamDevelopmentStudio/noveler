@@ -1474,7 +1474,7 @@ export interface PackageChaptersRequest {
 }
 
 export interface CreatePackagingJobRequest extends PackageChaptersRequest {
-  format: "mp3_zip" | "m4b";
+  format: "mp3_zip" | "m4b" | "epub3_readalong";
   split_strategy: "single" | "chapter_count" | "max_duration";
   chapters_per_volume?: number | null;
   max_duration_minutes?: number | null;
@@ -1508,7 +1508,7 @@ export interface PackagingJob {
   project_id: string;
   user_id: string;
   status: "pending" | "running" | "completed" | "failed" | "cancelled";
-  format: "mp3_zip" | "m4b";
+  format: "mp3_zip" | "m4b" | "epub3_readalong";
   mode: "all_synthesized" | "selected" | "range";
   split_strategy: "single" | "chapter_count" | "max_duration";
   chapters_per_volume?: number | null;

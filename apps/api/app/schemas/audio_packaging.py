@@ -24,9 +24,9 @@ class PackageChaptersRequest(BaseModel):
 
 
 class CreatePackagingJobRequest(PackageChaptersRequest):
-    format: Literal["mp3_zip", "m4b"] = Field(
+    format: Literal["mp3_zip", "m4b", "epub3_readalong"] = Field(
         default="m4b",
-        description="Output container format: ZIP of ID3-tagged MP3s or chaptered M4B.",
+        description="Output container format: ZIP of ID3-tagged MP3s, chaptered M4B, or read-along EPUB3 with SMIL Media Overlays.",
     )
     split_strategy: Literal["single", "chapter_count", "max_duration"] = Field(
         default="single",

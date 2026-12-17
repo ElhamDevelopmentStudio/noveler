@@ -74,8 +74,19 @@ from app.services.kaggle_worker import presign_r2_url_or_key
 from app.services.parse_job import ParseJobService
 from app.services.project import ProjectService
 from app.services.project_archive import ProjectArchiveService
-from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    Form,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from novelova_core.exceptions import NotFoundError
 from novelova_core.models import ApiResponse
 from sqlalchemy import select
@@ -814,6 +825,30 @@ async def get_chapter_quality_report(
     )
 
 
+@router.post("/{project_id}/chapters/{chapter_id}/qa/verify")
+async def verify_chapter_audio_qa(
+    project_id: str,
+    chapter_id: str,
+    payload: dict = Body(default_factory=dict),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Align word-level ASR timestamps against chapter segments and score WER / spoken-tag leaks."""
+    from app.services.chapter_qa_runner import ChapterQaRunnerService
+
+    asr_words = payload.get("asr_words") or []
+    report = await ChapterQaRunnerService.verify_chapter_from_asr(
+        project_id=project_id,
+        chapter_id=chapter_id,
+        asr_words=asr_words,
+        db=db,
+    )
+    return ApiResponse(
+        data=report,
+        message="Chapter audio QA verification completed",
+    )
+
+
 @router.post(
     "/{project_id}/generate-batch-audio",
     response_model=ApiResponse[GenerateBatchAudioResponse],
@@ -1305,21 +1340,39 @@ async def download_packaged_chapters_archive(
     Files are structured as '{Project Name}/{Project Name} Chapter X.mp3' for seamless
     extraction to ~/Downloads/{Project Name}/*.mp3.
     """
-    zip_buf, archive_filename, _items = await AudioPackagingService.package_chapters_archive(
-        project_id=project_id,
-        db=db,
-        mode=payload.mode,
-        chapter_ids=payload.chapter_ids,
-        range_start=payload.range_start,
-        range_end=payload.range_end,
-    )
-    return StreamingResponse(
-        zip_buf,
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    from starlette.background import BackgroundTask
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="novelova_pkg_download_"))
+    try:
+        (
+            archive_path,
+            archive_filename,
+            _items,
+        ) = await AudioPackagingService.package_chapters_archive_to_file(
+            project_id=project_id,
+            db=db,
+            output_dir=tmp_dir,
+            mode=payload.mode,
+            chapter_ids=payload.chapter_ids,
+            range_start=payload.range_start,
+            range_end=payload.range_end,
+        )
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+
+    return FileResponse(
+        path=str(archive_path),
         media_type="application/zip",
+        filename=archive_filename,
         headers={
-            "Content-Disposition": f'attachment; filename="{archive_filename}"',
             "Access-Control-Expose-Headers": "Content-Disposition",
         },
+        background=BackgroundTask(shutil.rmtree, str(tmp_dir), True),
     )
 
 

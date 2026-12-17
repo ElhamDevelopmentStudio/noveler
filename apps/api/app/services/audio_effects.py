@@ -26,8 +26,10 @@ logger = setup_logger("novelova.audio_effects")
 VOICE_FILTER_FFMPEG_MAP: dict[str, str] = {
     "robotic": "chorus=0.7:0.9:55:0.4:0.25:2,aecho=0.8:0.88:15:0.5,atempo=0.98",
     "radio": "highpass=f=400,lowpass=f=3500,volume=1.2",
+    "intercom": "highpass=f=450,lowpass=f=3200,volume=1.2",
     "reverb": "aecho=0.8:0.9:60:0.4,aecho=0.6:0.7:120:0.3",
     "telepathic": "aecho=0.8:0.9:60:0.4,aecho=0.6:0.7:120:0.3",
+    "cavern": "aecho=0.8:0.9:90:0.5,aecho=0.6:0.7:180:0.4",
     "telephone": "highpass=f=300,lowpass=f=3000,volume=1.1",
     "megaphone": "highpass=f=500,aecho=0.8:0.6:40:0.5,volume=1.3",
     "whisper": "equalizer=f=4000:t=h:w=1:g=4,volume=0.9",
@@ -141,10 +143,22 @@ def apply_voice_filter_wav(
 ) -> bytes:
     """Apply DSP voice filter preset to a 16-bit mono WAV audio stream.
 
-    Uses host FFmpeg when available, or pure-Python digital signal processing fallback.
+    Priority:
+      1. In-process C++ DSP via `spotify/pedalboard` (zero subprocess / temp-file overhead).
+      2. Host FFmpeg filtergraph fallback.
+      3. Pure-Python PCM DSP fallback.
     """
     if not voice_filter_id or voice_filter_id not in VOICE_FILTER_FFMPEG_MAP:
         return wav_bytes
+
+    try:
+        from app.services.dsp_mastering import PedalboardDspEngine
+
+        pb_out = PedalboardDspEngine.apply_voice_filter_wav_bytes(wav_bytes, voice_filter_id)
+        if pb_out and len(pb_out) > 44:
+            return pb_out
+    except Exception as exc:
+        logger.debug("Pedalboard filter fallback for '%s': %s", voice_filter_id, exc)
 
     filter_desc = VOICE_FILTER_FFMPEG_MAP[voice_filter_id]
     ffmpeg_bin = shutil.which("ffmpeg")

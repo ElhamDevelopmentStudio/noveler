@@ -471,34 +471,67 @@ class BackgroundJobService:
             }
 
         if job_type == "tagged_dataset_export":
+            import time
+
             from app.services.tagged_dataset_exporter import TaggedDatasetExporterService
 
             project_ids = payload.get("project_ids") or None
             export_format = payload.get("format") or "json"
-            await cls.update_progress(
-                job_id,
-                progress_percent=20.0,
-                current_step="Compiling tagged chapters into fine-tuning dataset...",
-            )
-            async with factory() as db:
-                zip_buf, archive_name = await TaggedDatasetExporterService.export_tagged_dataset(
-                    db=db,
-                    project_ids=project_ids,
-                    export_format=export_format,
-                    user_id=None,
-                )
+            artifact_dir = cls.get_artifact_dir(job_id)
 
-            out_path = cls.get_artifact_dir(job_id) / archive_name
-            out_path.write_bytes(zip_buf.getvalue())
+            async def _on_export_progress(pct: float, step: str) -> None:
+                await cls.update_progress(job_id, progress_percent=pct, current_step=step)
+
+            last_cancel_check = 0.0
+            cached_cancelled = False
+
+            async def _is_export_cancelled() -> bool:
+                nonlocal last_cancel_check, cached_cancelled
+                if cached_cancelled:
+                    return True
+                now = time.monotonic()
+                if (now - last_cancel_check) < 2.0:
+                    return False
+                last_cancel_check = now
+                async with factory() as check_db:
+                    row_status = (
+                        await check_db.execute(
+                            select(BackgroundJobModel.status).where(
+                                BackgroundJobModel.id == job_id
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if row_status == "cancelled":
+                        cached_cancelled = True
+                        return True
+                return False
+
+            export_result = await TaggedDatasetExporterService.export_tagged_dataset_to_file(
+                output_dir=artifact_dir,
+                project_ids=project_ids,
+                export_format=export_format,
+                user_id=None,
+                session_factory=factory,
+                progress_callback=_on_export_progress,
+                is_cancelled=_is_export_cancelled,
+            )
+
             return {
-                "message": f"Dataset ready: {archive_name}",
-                "artifact_path": str(out_path),
-                "artifact_filename": archive_name,
+                "message": (
+                    f"Dataset ready: {export_result.archive_name} "
+                    f"({export_result.total_chapters:,} chs, {export_result.total_segments:,} lines)"
+                ),
+                "artifact_path": str(export_result.archive_path),
+                "artifact_filename": export_result.archive_name,
                 "artifact_media_type": "application/zip",
                 "result": {
                     "download_url": f"/jobs/{job_id}/download",
-                    "filename": archive_name,
-                    "size_bytes": out_path.stat().st_size,
+                    "filename": export_result.archive_name,
+                    "size_bytes": export_result.size_bytes,
+                    "total_projects": export_result.total_projects,
+                    "total_chapters": export_result.total_chapters,
+                    "total_segments": export_result.total_segments,
+                    "total_dialogues": export_result.total_dialogues,
                 },
             }
 

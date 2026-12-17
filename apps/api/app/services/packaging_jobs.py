@@ -26,15 +26,21 @@ from pathlib import Path
 from typing import Any
 
 from app.db.session import get_session_factory
-from app.models.chapter import ChapterModel
+from app.models.chapter import ChapterModel, ScriptSegmentModel
 from app.models.packaging_job import PackagingJobModel, PackagingVolumeModel
 from app.models.project import ProjectModel
 from app.schemas.audio_packaging import CreatePackagingJobRequest
 from app.services.attachment import AttachmentService
 from app.services.audio_packaging import (
     AudioPackagingService,
+    build_audiobook_metadata_sidecar,
     build_chapter_mp3_filename,
     sanitize_filename_component,
+)
+from app.services.epub3_packager import (
+    Epub3ChapterInput,
+    Epub3MediaOverlayPackager,
+    Epub3SegmentInput,
 )
 from novelova_core.exceptions import NotFoundError, ValidationError
 from novelova_core.logging import setup_logger
@@ -84,13 +90,20 @@ def build_ffmetadata_content(
     volume_index: int,
     total_volumes: int,
     chapters: list[dict[str, Any]],  # [{title, start_ms, end_ms}]
+    series: str | None = None,
+    series_part: str | None = None,
+    isbn: str | None = None,
+    asin: str | None = None,
+    publisher: str | None = None,
+    description: str | None = None,
 ) -> str:
-    """Generate a valid FFMETADATA1 document with contiguous millisecond chapters."""
+    """Generate a valid FFMETADATA1 document with contiguous millisecond chapters and rich audiobook tags."""
     lines = [
         ";FFMETADATA1",
         f"title={escape_ffmetadata(title)}",
         f"artist={escape_ffmetadata(author or '')}",
-        f"album_artist={escape_ffmetadata(narrator or 'Novelova Full-Cast Audio')}",
+        f"album_artist={escape_ffmetadata(author or narrator or 'Novelova Full-Cast Audio')}",
+        f"composer={escape_ffmetadata(narrator or 'Novelova Full-Cast Audio')}",
         f"album={escape_ffmetadata(album)}",
         f"genre={escape_ffmetadata(genre or 'Audiobook')}",
     ]
@@ -98,6 +111,20 @@ def build_ffmetadata_content(
         lines.append(f"date={escape_ffmetadata(year)}")
     if total_volumes > 1:
         lines.append(f"track={volume_index}/{total_volumes}")
+    if series:
+        lines.append(f"series={escape_ffmetadata(series)}")
+        lines.append(f"grouping={escape_ffmetadata(series)}")
+    if series_part:
+        lines.append(f"series-part={escape_ffmetadata(series_part)}")
+    if isbn:
+        lines.append(f"isbn={escape_ffmetadata(isbn)}")
+    if asin:
+        lines.append(f"asin={escape_ffmetadata(asin)}")
+    if publisher:
+        lines.append(f"publisher={escape_ffmetadata(publisher)}")
+    if description:
+        lines.append(f"description={escape_ffmetadata(description)}")
+        lines.append(f"comment={escape_ffmetadata(description)}")
     lines.append("")
 
     for ch in chapters:
@@ -429,7 +456,11 @@ class PackagingJobService:
             partitioned = [(ch_with_est, False)]
 
         safe_title = sanitize_filename_component(project.title)
-        ext = "m4b" if payload.format == "m4b" else "zip"
+        ext = (
+            "m4b"
+            if payload.format == "m4b"
+            else ("epub" if payload.format == "epub3_readalong" else "zip")
+        )
         total_vols = len(partitioned)
 
         job = PackagingJobModel(
@@ -644,7 +675,11 @@ class PackagingJobService:
             )
             vol.volume_content_hash = content_hash
 
-            ext = "m4b" if job.format == "m4b" else "zip"
+            ext = (
+                "m4b"
+                if job.format == "m4b"
+                else ("epub" if job.format == "epub3_readalong" else "zip")
+            )
             final_rel_key = f"{project.id}/{content_hash[:16]}_{vol.volume_index:02d}.{ext}"
             final_path = cls._packaging_root() / final_rel_key
             final_path.parent.mkdir(parents=True, exist_ok=True)
@@ -666,6 +701,16 @@ class PackagingJobService:
                     vol=vol,
                     project=project,
                     chapter_records=chapter_records,
+                    cover_bytes=cover_bytes,
+                    vol_tmp=vol_tmp,
+                    out_part_path=part_path,
+                    db=db,
+                )
+            elif job.format == "epub3_readalong":
+                actual_ms, verify_report = await cls._encode_epub3_readalong_volume(
+                    project=project,
+                    chapter_records=chapter_records,
+                    total_project_chapters=total_project_chapters,
                     cover_bytes=cover_bytes,
                     vol_tmp=vol_tmp,
                     out_part_path=part_path,
@@ -711,8 +756,9 @@ class PackagingJobService:
         out_part_path: Path,
     ) -> tuple[int, dict[str, Any]]:
         safe_title = sanitize_filename_component(project.title)
+        proj_settings = project.settings or {}
         total_ms = 0
-        with zipfile.ZipFile(out_part_path, "w", zipfile.ZIP_STORED) as zf:
+        with zipfile.ZipFile(out_part_path, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
             for rec in chapter_records:
                 ch: ChapterModel = rec["chapter"]
                 mp3_bytes = await AudioPackagingService.transcode_and_tag_mp3(
@@ -725,17 +771,132 @@ class PackagingJobService:
                     author=project.author,
                     genre=project.genre,
                     thumbnail_bytes=cover_bytes,
+                    series=proj_settings.get("series"),
+                    series_part=proj_settings.get("series_part"),
+                    isbn=project.isbn,
+                    asin=proj_settings.get("asin"),
+                    publisher=proj_settings.get("publisher"),
+                    description=proj_settings.get("description"),
                 )
                 fname = build_chapter_mp3_filename(project.title, ch.chapter_number)
                 zf.writestr(f"{safe_title}/{fname}", mp3_bytes)
                 total_ms += await probe_audio_duration_ms(rec["raw_path"])
                 await asyncio.sleep(0)
 
+            sidecar = build_audiobook_metadata_sidecar(
+                project=project,
+                chapters=[rec["chapter"] for rec in chapter_records],
+            )
+            zf.writestr(
+                f"{safe_title}/metadata.json",
+                json.dumps(sidecar, indent=2, ensure_ascii=False),
+            )
+            if cover_bytes:
+                cover_ext = "png" if cover_bytes[:8] == b"\x89PNG\r\n\x1a\n" else "jpg"
+                zf.writestr(f"{safe_title}/cover.{cover_ext}", cover_bytes)
+
         return total_ms, {
             "verified": True,
             "format": "mp3_zip",
             "chapter_count": len(chapter_records),
         }
+
+    @classmethod
+    async def _encode_epub3_readalong_volume(
+        cls,
+        *,
+        project: ProjectModel,
+        chapter_records: list[dict[str, Any]],
+        total_project_chapters: int,
+        cover_bytes: bytes | None,
+        vol_tmp: Path,
+        out_part_path: Path,
+        db: AsyncSession,
+    ) -> tuple[int, dict[str, Any]]:
+        """Transcode each chapter to MP3 on disk and bundle a W3C EPUB3 with SMIL Media Overlays."""
+        proj_settings = project.settings or {}
+        epub_chapters: list[Epub3ChapterInput] = []
+
+        for idx_c, rec in enumerate(chapter_records):
+            ch: ChapterModel = rec["chapter"]
+            mp3_bytes = await AudioPackagingService.transcode_and_tag_mp3(
+                audio_bytes=rec["raw_bytes"],
+                source_format=rec["src_fmt"],
+                project_title=project.title,
+                chapter_title=ch.title,
+                chapter_number=ch.chapter_number,
+                total_chapters=total_project_chapters,
+                author=project.author,
+                genre=project.genre,
+                thumbnail_bytes=cover_bytes,
+                series=proj_settings.get("series"),
+                series_part=proj_settings.get("series_part"),
+                isbn=project.isbn,
+                asin=proj_settings.get("asin"),
+                publisher=proj_settings.get("publisher"),
+                description=proj_settings.get("description"),
+            )
+            ch_mp3_path = vol_tmp / f"epub_ch_{idx_c:04d}.mp3"
+            ch_mp3_path.write_bytes(mp3_bytes)
+            dur_ms = await probe_audio_duration_ms(ch_mp3_path)
+
+            seg_rows = (
+                await db.execute(
+                    select(
+                        ScriptSegmentModel.id,
+                        ScriptSegmentModel.order_index,
+                        ScriptSegmentModel.text,
+                        ScriptSegmentModel.speaker,
+                        ScriptSegmentModel.is_dialogue,
+                        ScriptSegmentModel.is_internal_thought,
+                        ScriptSegmentModel.delivery_type,
+                        ScriptSegmentModel.duration_ms,
+                        ScriptSegmentModel.pause_after_ms,
+                    )
+                    .where(ScriptSegmentModel.chapter_id == ch.id)
+                    .order_by(ScriptSegmentModel.order_index.asc())
+                )
+            ).all()
+
+            epub_chapters.append(
+                Epub3ChapterInput(
+                    chapter_id=ch.id,
+                    chapter_number=ch.chapter_number,
+                    title=ch.title,
+                    audio_path=ch_mp3_path,
+                    audio_duration_ms=dur_ms,
+                    segments=[
+                        Epub3SegmentInput(
+                            id=r.id,
+                            order_index=r.order_index,
+                            text=r.text,
+                            speaker=r.speaker,
+                            is_dialogue=bool(r.is_dialogue),
+                            is_internal_thought=bool(r.is_internal_thought),
+                            delivery_type=r.delivery_type,
+                            duration_ms=r.duration_ms,
+                            pause_after_ms=r.pause_after_ms,
+                        )
+                        for r in seg_rows
+                    ],
+                    alignment_json=ch.alignment_json,
+                )
+            )
+            await asyncio.sleep(0)
+
+        report = await Epub3MediaOverlayPackager.build_epub3_to_file(
+            output_path=out_part_path,
+            title=project.title,
+            author=project.author,
+            language=project.language or "en",
+            genre=project.genre,
+            description=proj_settings.get("description"),
+            publisher=proj_settings.get("publisher") or "Novelova Studio",
+            isbn=project.isbn,
+            cover_bytes=cover_bytes,
+            chapters=epub_chapters,
+        )
+        return int(report["total_duration_ms"]), report
 
     @classmethod
     async def _encode_and_verify_m4b_volume(
@@ -805,6 +966,7 @@ class PackagingJobService:
             if job.total_volumes == 1
             else f"{project.title} — Vol. {vol.volume_index:02d} (Ch. {vol.chapter_start}-{vol.chapter_end})"
         )
+        proj_settings = project.settings or {}
         meta_file = vol_tmp / "ffmetadata.txt"
         meta_file.write_text(
             build_ffmetadata_content(
@@ -817,6 +979,12 @@ class PackagingJobService:
                 volume_index=vol.volume_index,
                 total_volumes=job.total_volumes,
                 chapters=expected_chapters,
+                series=proj_settings.get("series"),
+                series_part=proj_settings.get("series_part"),
+                isbn=project.isbn,
+                asin=proj_settings.get("asin"),
+                publisher=proj_settings.get("publisher") or "Novelova Studio",
+                description=proj_settings.get("description"),
             ),
             encoding="utf-8",
         )
@@ -989,7 +1157,11 @@ class PackagingJobService:
             raise NotFoundError(
                 "Packaged volume file is missing on disk; resume the job to rebuild it."
             )
-        media_type = "audio/mp4" if job.format == "m4b" else "application/zip"
+        media_type = (
+            "audio/mp4"
+            if job.format == "m4b"
+            else ("application/epub+zip" if job.format == "epub3_readalong" else "application/zip")
+        )
         return file_path, vol.filename, media_type
 
     @classmethod

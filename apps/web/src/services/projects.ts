@@ -381,7 +381,7 @@ export async function downloadPackagingVolume(
   jobId: string,
   volumeId: string,
   fallbackFilename: string,
-  format: "mp3_zip" | "m4b",
+  format: "mp3_zip" | "m4b" | "epub3_readalong",
 ): Promise<void> {
   const response = await apiClient.get<Blob>(
     `/projects/${projectId}/packaging-jobs/${jobId}/volumes/${volumeId}/download`,
