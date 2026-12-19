@@ -392,7 +392,10 @@ if R2_ENDPOINT and R2_ACCESS_KEY and R2_SECRET_KEY:
     except Exception as exc:
         print("Warning: Failed to connect to R2:", exc)
 
-# 2.5 Dual-GPU T4 x2 Auto-Sharding (runs cuda:0 and cuda:1 in parallel inside 1 Kaggle session!)
+# 2.5 Multi-Worker GPU Auto-Sharding:
+#     - Dual-GPU (Kaggle T4 x2): runs cuda:0 and cuda:1 in parallel (2 workers)
+#     - High-VRAM Single-GPU (Colab L4 24GB / A100 / H100, >=20GB VRAM) on qwen3-tts:
+#       runs 2 parallel faster-qwen3-tts workers on cuda:0 (~9.8 GB / 24 GB VRAM)
 _GPU_SHARD_IDX = int(os.environ.get("NOVELOVA_GPU_SHARD_IDX", "-1"))
 _GPU_SHARD_TOTAL = int(os.environ.get("NOVELOVA_GPU_SHARD_TOTAL", "1"))
 if (
@@ -401,12 +404,23 @@ if (
     and "__file__" in globals()
     and os.path.isfile(os.path.abspath(__file__))
 ):
+    _avail_gpus = 0
+    _gpu0_vram_gb = 0.0
     try:
         import torch as _t_gpu_chk
-        _avail_gpus = _t_gpu_chk.cuda.device_count() if _t_gpu_chk.cuda.is_available() else 0
+        if _t_gpu_chk.cuda.is_available():
+            _avail_gpus = _t_gpu_chk.cuda.device_count()
+            if _avail_gpus >= 1:
+                _gpu0_vram_gb = _t_gpu_chk.cuda.get_device_properties(0).total_memory / float(1024 ** 3)
     except Exception:
         _avail_gpus = 0
-    if _avail_gpus >= 2 and s3 and R2_BUCKET:
+        _gpu0_vram_gb = 0.0
+    _single_gpu_dual_worker = (
+        _avail_gpus == 1
+        and "{tts_model}" == "qwen3-tts"
+        and _gpu0_vram_gb >= 20.0
+    )
+    if (_avail_gpus >= 2 or _single_gpu_dual_worker) and s3 and R2_BUCKET:
         _shard_chapters_n = 0
         try:
             _m_peek = s3.get_object(Bucket=R2_BUCKET, Key="jobs/{job_id}/manifest.json")
@@ -414,8 +428,13 @@ if (
         except Exception:
             _shard_chapters_n = 0
         if _shard_chapters_n >= 2:
-            _n_shards = min(2, _avail_gpus, _shard_chapters_n)
-            print(f"Dual-GPU T4 x2 detected ({{_avail_gpus}} GPUs, {{_shard_chapters_n}} chapters) -> pre-installing deps once & launching {{_n_shards}} parallel GPU workers!")
+            _n_shards = min(2, _shard_chapters_n) if _single_gpu_dual_worker else min(2, _avail_gpus, _shard_chapters_n)
+            _mode_label = (
+                f"High-VRAM Single-GPU ({{_gpu0_vram_gb:.1f}} GB)"
+                if _single_gpu_dual_worker
+                else f"Dual-GPU ({{_avail_gpus}} GPUs)"
+            )
+            print(f"{{_mode_label}} detected ({{_shard_chapters_n}} chapters) -> pre-installing deps once & launching {{_n_shards}} parallel GPU workers!")
             if "{tts_model}" == "qwen3-tts":
                 os.environ["USE_TF"] = "0"
                 os.environ["USE_FLAX"] = "0"
@@ -433,14 +452,17 @@ if (
             _child_procs = []
             for _s_idx in range(_n_shards):
                 _c_env = os.environ.copy()
-                _c_env["CUDA_VISIBLE_DEVICES"] = str(_s_idx)
+                _phys_gpu = "0" if _single_gpu_dual_worker else str(_s_idx)
+                _c_env["CUDA_VISIBLE_DEVICES"] = _phys_gpu
                 _c_env["NOVELOVA_GPU_SHARD_IDX"] = str(_s_idx)
                 _c_env["NOVELOVA_GPU_SHARD_TOTAL"] = str(_n_shards)
                 _c_env["NOVELOVA_SKIP_PIP"] = "1"
-                print(f"[Dual-GPU Launcher] Spawning worker shard {{_s_idx}}/{{_n_shards}} on physical GPU {{_s_idx}}...")
+                print(f"[Multi-Worker Launcher] Spawning worker shard {{_s_idx}}/{{_n_shards}} on physical GPU {{_phys_gpu}}...")
                 _child_procs.append(subprocess.Popen([sys.executable, "-u", _self_script], env=_c_env))
+                if _single_gpu_dual_worker and _s_idx == 0:
+                    time.sleep(3)
             _rc_list = [p.wait() for p in _child_procs]
-            print(f"[Dual-GPU Launcher] All {{_n_shards}} GPU workers finished with exit codes: {{_rc_list}}")
+            print(f"[Multi-Worker Launcher] All {{_n_shards}} GPU workers finished with exit codes: {{_rc_list}}")
             sys.exit(0 if any(rc == 0 for rc in _rc_list) else 1)
 
 # 3. Model Engine Warmup ({tts_model})

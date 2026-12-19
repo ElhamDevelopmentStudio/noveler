@@ -185,9 +185,10 @@ def test_build_kaggle_worker_script_for_qwen3tts_compiles_and_resolves_default()
     assert "_clean_and_level_audio" in script
     # Regression guard: enable_qwen3_codec_compile must only read `manifest` AFTER `manifest` is loaded
     assert script.index("manifest = json.loads") < script.index("enable_qwen3_codec_compile")
-    # Dual-GPU T4 x2 auto-sharding hooks must be present
+    # Dual-GPU T4 x2 & High-VRAM L4 (>=20GB) 2-worker auto-sharding hooks must be present
     assert "NOVELOVA_GPU_SHARD_IDX" in script
     assert "CUDA_VISIBLE_DEVICES" in script
+    assert "_single_gpu_dual_worker" in script
 
     class _UserQ3:
         preferred_tts_model = "qwen3-tts"
