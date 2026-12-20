@@ -392,7 +392,10 @@ if R2_ENDPOINT and R2_ACCESS_KEY and R2_SECRET_KEY:
     except Exception as exc:
         print("Warning: Failed to connect to R2:", exc)
 
-# 2.5 Auto-Sharding: Dual-GPU T4 x2 (cuda:0 + cuda:1) & Single-GPU L4/A100 (>=21.5 GiB) 3-way for qwen3-tts
+# 2.5 Multi-Worker GPU Auto-Sharding:
+#     - Dual-GPU (Kaggle T4 x2): runs cuda:0 and cuda:1 in parallel (2 workers)
+#     - High-VRAM Single-GPU (Colab L4 24GB / A100 / H100, >=20GB VRAM) on qwen3-tts:
+#       runs up to 3 parallel faster-qwen3-tts workers on cuda:0 (configurable via NOVELOVA_L4_SHARDS)
 _GPU_SHARD_IDX = int(os.environ.get("NOVELOVA_GPU_SHARD_IDX", "-1"))
 _GPU_SHARD_TOTAL = int(os.environ.get("NOVELOVA_GPU_SHARD_TOTAL", "1"))
 if (
@@ -401,14 +404,14 @@ if (
     and "__file__" in globals()
     and os.path.isfile(os.path.abspath(__file__))
 ):
+    _avail_gpus = 0
+    _gpu0_vram_gb = 0.0
     try:
         import torch as _t_gpu_chk
-        _avail_gpus = _t_gpu_chk.cuda.device_count() if _t_gpu_chk.cuda.is_available() else 0
-        _gpu0_vram_gb = (
-            _t_gpu_chk.cuda.get_device_properties(0).total_memory / float(1024 ** 3)
-            if _avail_gpus >= 1
-            else 0.0
-        )
+        if _t_gpu_chk.cuda.is_available():
+            _avail_gpus = _t_gpu_chk.cuda.device_count()
+            if _avail_gpus >= 1:
+                _gpu0_vram_gb = _t_gpu_chk.cuda.get_device_properties(0).total_memory / float(1024 ** 3)
     except Exception:
         _avail_gpus = 0
         _gpu0_vram_gb = 0.0
@@ -418,7 +421,7 @@ if (
     if _avail_gpus >= 2:
         _shard_mode = "multi_gpu"
         _max_shards = min(2, _avail_gpus)
-    elif _avail_gpus == 1 and "{tts_model}" == "qwen3-tts" and _gpu0_vram_gb >= 21.5:
+    elif _avail_gpus == 1 and "{tts_model}" == "qwen3-tts" and _gpu0_vram_gb >= 20.0:
         _shard_mode = "single_gpu"
         _max_shards = max(1, min(3, int(os.environ.get("NOVELOVA_L4_SHARDS", "3"))))
 
@@ -432,9 +435,9 @@ if (
         if _shard_chapters_n >= 2:
             _n_shards = min(_max_shards, _shard_chapters_n)
             if _shard_mode == "multi_gpu":
-                print(f"Dual-GPU T4 x2 detected ({{_avail_gpus}} GPUs, {{_shard_chapters_n}} chapters) -> pre-installing deps once & launching {{_n_shards}} parallel GPU workers!")
+                print(f"Dual-GPU ({{_avail_gpus}} GPUs, {{_shard_chapters_n}} chapters) detected -> pre-installing deps once & launching {{_n_shards}} parallel GPU workers!")
             else:
-                print(f"High-VRAM GPU detected ({{_gpu0_vram_gb:.1f}} GiB, {{_shard_chapters_n}} chapters) -> pre-installing deps once & launching {{_n_shards}} parallel qwen3-tts chapter workers on GPU 0!")
+                print(f"High-VRAM Single-GPU ({{_gpu0_vram_gb:.1f}} GiB, {{_shard_chapters_n}} chapters) detected -> pre-installing deps once & launching {{_n_shards}} parallel qwen3-tts chapter workers on GPU 0!")
             if "{tts_model}" == "qwen3-tts":
                 os.environ["USE_TF"] = "0"
                 os.environ["USE_FLAX"] = "0"
@@ -454,18 +457,15 @@ if (
                 if _shard_mode == "single_gpu" and _s_idx > 0:
                     time.sleep(8)
                 _c_env = os.environ.copy()
-                if _shard_mode == "multi_gpu":
-                    _c_env["CUDA_VISIBLE_DEVICES"] = str(_s_idx)
-                else:
-                    _c_env["CUDA_VISIBLE_DEVICES"] = _c_env.get("CUDA_VISIBLE_DEVICES", "0")
+                _phys_gpu = _c_env.get("CUDA_VISIBLE_DEVICES", "0") if _shard_mode == "single_gpu" else str(_s_idx)
+                _c_env["CUDA_VISIBLE_DEVICES"] = _phys_gpu
                 _c_env["NOVELOVA_GPU_SHARD_IDX"] = str(_s_idx)
                 _c_env["NOVELOVA_GPU_SHARD_TOTAL"] = str(_n_shards)
                 _c_env["NOVELOVA_SKIP_PIP"] = "1"
-                _target_gpu = str(_s_idx) if _shard_mode == "multi_gpu" else _c_env["CUDA_VISIBLE_DEVICES"]
-                print(f"[GPU Shard Launcher] Spawning worker shard {{_s_idx}}/{{_n_shards}} on GPU {{_target_gpu}}...")
+                print(f"[Multi-Worker Launcher] Spawning worker shard {{_s_idx}}/{{_n_shards}} on physical GPU {{_phys_gpu}}...")
                 _child_procs.append(subprocess.Popen([sys.executable, "-u", _self_script], env=_c_env))
             _rc_list = [p.wait() for p in _child_procs]
-            print(f"[GPU Shard Launcher] All {{_n_shards}} GPU workers finished with exit codes: {{_rc_list}}")
+            print(f"[Multi-Worker Launcher] All {{_n_shards}} GPU workers finished with exit codes: {{_rc_list}}")
             sys.exit(0 if any(rc == 0 for rc in _rc_list) else 1)
 
 # 3. Model Engine Warmup ({tts_model})

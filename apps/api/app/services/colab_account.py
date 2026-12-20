@@ -423,11 +423,14 @@ class ColabAccountService:
         raw_json = decrypt_secret(account.encrypted_credentials)
         result = await verify_colab_credentials(account.label, raw_json)
         if result["success"]:
-            account.compute_units_balance = result["compute_units_balance"]
+            balance = float(result["compute_units_balance"] or 0.0)
+            account.compute_units_balance = balance
             account.usage_rate = result["usage_rate"]
             account.active_assignments = result["active_assignments"]
-            if account.status == "failed":
+            if balance > 0.0 and account.status in ("failed", "exhausted"):
                 account.status = "available"
+            elif balance <= 0.0 and account.status != "in_use":
+                account.status = "exhausted"
         else:
             account.status = "failed"
         await db.commit()

@@ -52,24 +52,65 @@ async def sync_in_flight_kaggle_jobs():
             from app.db.session import get_session_factory
             from app.models.chapter import ChapterModel
             from app.services.chapter import ChapterService
+            from app.services.kaggle_worker import KaggleWorkerService
             from sqlalchemy import select
             from sqlalchemy.orm import selectinload
 
             factory = get_session_factory()
             async with factory() as db:
-                stmt = (
-                    select(ChapterModel)
+                # Fetch lightweight metadata for ALL in-flight generating chapters (up to 500)
+                # without loading segments upfront, so high-capacity waves (e.g. 7 lanes x 30 ch = 210)
+                # never starve higher-numbered Colab lanes behind queued Kaggle lanes.
+                meta_stmt = (
+                    select(
+                        ChapterModel.id,
+                        ChapterModel.project_id,
+                        ChapterModel.chapter_number,
+                        ChapterModel.audio_job_id,
+                    )
                     .where(
                         ChapterModel.audio_job_status == "generating",
                         ChapterModel.audio_job_id.isnot(None),
                     )
+                    .order_by(ChapterModel.chapter_number.asc())
+                    .limit(500)
+                )
+                in_flight_rows = list((await db.execute(meta_stmt)).all())
+                if not in_flight_rows:
+                    return
+
+                # Probe receipts concurrently across unique in-flight chapters; only load full ORM
+                # chapter + segments when a receipt actually exists in R2 / memory.
+                async def _probe(row):
+                    ch_id, proj_id, ch_num, jid = row
+                    try:
+                        rec = await KaggleWorkerService.check_job_receipt(jid, ch_num)
+                        return (ch_id, proj_id) if rec else None
+                    except Exception:
+                        return None
+
+                sem = asyncio.Semaphore(24)
+
+                async def _bounded_probe(row):
+                    async with sem:
+                        return await _probe(row)
+
+                ready_pairs = [
+                    res
+                    for res in await asyncio.gather(*(_bounded_probe(r) for r in in_flight_rows))
+                    if res is not None
+                ]
+                if not ready_pairs:
+                    return
+
+                ready_ids = [p[0] for p in ready_pairs]
+                chapters_stmt = (
+                    select(ChapterModel)
+                    .where(ChapterModel.id.in_(ready_ids))
                     .options(selectinload(ChapterModel.segments))
                     .order_by(ChapterModel.chapter_number.asc())
-                    .limit(120)
                 )
-                chapters = list((await db.execute(stmt)).scalars().all())
-                if not chapters:
-                    return
+                chapters = list((await db.execute(chapters_stmt)).scalars().all())
 
                 for chapter in chapters:
                     try:

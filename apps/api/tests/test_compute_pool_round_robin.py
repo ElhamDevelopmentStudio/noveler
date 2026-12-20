@@ -452,17 +452,18 @@ async def test_kaggle_queue_preserves_fifo_and_recycles_on_terminal_status():
         return [acc], [], [], 1
 
     cancel_mock = AsyncMock(return_value=True)
+    cancel_kernel_mock = AsyncMock(return_value=True)
     with (
-        patch("app.services.compute_pool.check_kaggle_kernel_status", side_effect=fake_status),
+        patch("app.services.compute_pool.check_kaggle_kernel_status", AsyncMock(return_value="queued")),
         patch("app.services.kaggle_worker.KaggleWorkerService.cancel_job", cancel_mock),
-        patch("app.services.compute_pool.probe_available_compute_accounts", side_effect=fake_probe),
+        patch("app.services.compute_pool.cancel_kaggle_kernel", cancel_kernel_mock),
         patch("app.services.compute_pool.dispatch_single_lane", side_effect=fake_dispatch),
     ):
-        await run_batch_coordinator(state, poll_interval=0.01, queue_timeout_seconds=0.01)
+        await run_batch_coordinator(state, poll_interval=0.01)
 
-    # Must NEVER have called cancel_job while queued; recycled cleanly once Kaggle returned 'cancelled'
-    cancel_mock.assert_not_awaited()
-    assert status_calls == 2
+    # Queued >= 20 minutes -> must cancel both R2 job and Kaggle kernel, then re-push with fresh job_id
+    cancel_mock.assert_awaited_once_with(old_job_id)
+    cancel_kernel_mock.assert_awaited_once()
     assert len(dispatched_calls) == 1
     assert dispatched_calls[0]["job_id"] != old_job_id
 
