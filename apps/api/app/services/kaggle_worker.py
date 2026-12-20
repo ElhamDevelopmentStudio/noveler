@@ -392,7 +392,7 @@ if R2_ENDPOINT and R2_ACCESS_KEY and R2_SECRET_KEY:
     except Exception as exc:
         print("Warning: Failed to connect to R2:", exc)
 
-# 2.5 Dual-GPU T4 x2 Auto-Sharding (runs cuda:0 and cuda:1 in parallel inside 1 Kaggle session!)
+# 2.5 Auto-Sharding: Dual-GPU T4 x2 (cuda:0 + cuda:1) & Single-GPU L4/A100 (>=21.5 GiB) 3-way for qwen3-tts
 _GPU_SHARD_IDX = int(os.environ.get("NOVELOVA_GPU_SHARD_IDX", "-1"))
 _GPU_SHARD_TOTAL = int(os.environ.get("NOVELOVA_GPU_SHARD_TOTAL", "1"))
 if (
@@ -404,9 +404,25 @@ if (
     try:
         import torch as _t_gpu_chk
         _avail_gpus = _t_gpu_chk.cuda.device_count() if _t_gpu_chk.cuda.is_available() else 0
+        _gpu0_vram_gb = (
+            _t_gpu_chk.cuda.get_device_properties(0).total_memory / float(1024 ** 3)
+            if _avail_gpus >= 1
+            else 0.0
+        )
     except Exception:
         _avail_gpus = 0
-    if _avail_gpus >= 2 and s3 and R2_BUCKET:
+        _gpu0_vram_gb = 0.0
+
+    _shard_mode = None
+    _max_shards = 1
+    if _avail_gpus >= 2:
+        _shard_mode = "multi_gpu"
+        _max_shards = min(2, _avail_gpus)
+    elif _avail_gpus == 1 and "{tts_model}" == "qwen3-tts" and _gpu0_vram_gb >= 21.5:
+        _shard_mode = "single_gpu"
+        _max_shards = max(1, min(3, int(os.environ.get("NOVELOVA_L4_SHARDS", "3"))))
+
+    if _shard_mode and _max_shards >= 2 and s3 and R2_BUCKET:
         _shard_chapters_n = 0
         try:
             _m_peek = s3.get_object(Bucket=R2_BUCKET, Key="jobs/{job_id}/manifest.json")
@@ -414,8 +430,11 @@ if (
         except Exception:
             _shard_chapters_n = 0
         if _shard_chapters_n >= 2:
-            _n_shards = min(2, _avail_gpus, _shard_chapters_n)
-            print(f"Dual-GPU T4 x2 detected ({{_avail_gpus}} GPUs, {{_shard_chapters_n}} chapters) -> pre-installing deps once & launching {{_n_shards}} parallel GPU workers!")
+            _n_shards = min(_max_shards, _shard_chapters_n)
+            if _shard_mode == "multi_gpu":
+                print(f"Dual-GPU T4 x2 detected ({{_avail_gpus}} GPUs, {{_shard_chapters_n}} chapters) -> pre-installing deps once & launching {{_n_shards}} parallel GPU workers!")
+            else:
+                print(f"High-VRAM GPU detected ({{_gpu0_vram_gb:.1f}} GiB, {{_shard_chapters_n}} chapters) -> pre-installing deps once & launching {{_n_shards}} parallel qwen3-tts chapter workers on GPU 0!")
             if "{tts_model}" == "qwen3-tts":
                 os.environ["USE_TF"] = "0"
                 os.environ["USE_FLAX"] = "0"
@@ -432,15 +451,21 @@ if (
             _self_script = os.path.abspath(__file__)
             _child_procs = []
             for _s_idx in range(_n_shards):
+                if _shard_mode == "single_gpu" and _s_idx > 0:
+                    time.sleep(8)
                 _c_env = os.environ.copy()
-                _c_env["CUDA_VISIBLE_DEVICES"] = str(_s_idx)
+                if _shard_mode == "multi_gpu":
+                    _c_env["CUDA_VISIBLE_DEVICES"] = str(_s_idx)
+                else:
+                    _c_env["CUDA_VISIBLE_DEVICES"] = _c_env.get("CUDA_VISIBLE_DEVICES", "0")
                 _c_env["NOVELOVA_GPU_SHARD_IDX"] = str(_s_idx)
                 _c_env["NOVELOVA_GPU_SHARD_TOTAL"] = str(_n_shards)
                 _c_env["NOVELOVA_SKIP_PIP"] = "1"
-                print(f"[Dual-GPU Launcher] Spawning worker shard {{_s_idx}}/{{_n_shards}} on physical GPU {{_s_idx}}...")
+                _target_gpu = str(_s_idx) if _shard_mode == "multi_gpu" else _c_env["CUDA_VISIBLE_DEVICES"]
+                print(f"[GPU Shard Launcher] Spawning worker shard {{_s_idx}}/{{_n_shards}} on GPU {{_target_gpu}}...")
                 _child_procs.append(subprocess.Popen([sys.executable, "-u", _self_script], env=_c_env))
             _rc_list = [p.wait() for p in _child_procs]
-            print(f"[Dual-GPU Launcher] All {{_n_shards}} GPU workers finished with exit codes: {{_rc_list}}")
+            print(f"[GPU Shard Launcher] All {{_n_shards}} GPU workers finished with exit codes: {{_rc_list}}")
             sys.exit(0 if any(rc == 0 for rc in _rc_list) else 1)
 
 # 3. Model Engine Warmup ({tts_model})
@@ -1263,8 +1288,8 @@ def _crispvoice_master_pcm16(pcm_bytes, sr, preset="natural"):
         cv_bin = shutil.which("crispvoice")
         if not cv_bin:
             return pcm_bytes
-        _in_w = "/tmp/cv_master_in.wav"
-        _out_w = "/tmp/cv_master_out.wav"
+        _in_w = f"/tmp/cv_master_in_{{os.getpid()}}.wav"
+        _out_w = f"/tmp/cv_master_out_{{os.getpid()}}.wav"
         sf.write(_in_w, arr, sr, subtype="PCM_16")
         _cv_res = subprocess.run([cv_bin, "--preset", str(preset), _in_w, _out_w], capture_output=True, text=True, timeout=60)
         if _cv_res.returncode == 0 and os.path.exists(_out_w) and os.path.getsize(_out_w) > 44:
