@@ -130,6 +130,10 @@ class Settings(BaseSettings):
     # Hugging Face Hub Token (optional — used by Kaggle TangoFlux worker for gated VAE weights)
     HF_TOKEN: str | None = None
 
+    # VPS Disk Space Guardrail (halts synthesis & heavy actions when host disk >= threshold)
+    DISK_ALERT_THRESHOLD_PERCENT: float = 90.0
+    DISK_MONITOR_PATH: str = "/"
+
     # Google Colab OAuth2 (Copy-Code remote flow via Google's registered Cloud SDK landing page)
     COLAB_OAUTH_CLIENT_ID: str | None = None
     COLAB_OAUTH_CLIENT_SECRET: str | None = None

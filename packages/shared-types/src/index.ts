@@ -15,6 +15,17 @@ export interface ApiError {
   timestamp: string;
 }
 
+export interface DiskHealthStatus {
+  path: string;
+  totalBytes: number;
+  usedBytes: number;
+  freeBytes: number;
+  usedPercent: number;
+  thresholdPercent: number;
+  isCritical: boolean;
+  warningMessage: string | null;
+}
+
 export interface HealthResponse {
   status: "ok" | "degraded" | "error";
   service: string;
@@ -22,6 +33,9 @@ export interface HealthResponse {
   environment: string;
   uptimeSeconds: number;
   timestamp: string;
+  disk?: DiskHealthStatus;
+  diskWarning?: boolean;
+  diskWarningMessage?: string | null;
 }
 
 export interface PaginationMeta {

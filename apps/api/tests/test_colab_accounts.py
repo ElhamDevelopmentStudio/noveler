@@ -269,3 +269,60 @@ def test_colab_oauth_start_and_exchange(client):
 
         # Cleanup
         client.delete(f"/api/v1/profile/colab/accounts/{acc['id']}", headers=headers)
+
+
+@pytest.mark.asyncio
+async def test_colab_pro_second_slot_412_does_not_kill_first_slot_or_mark_exhausted():
+    from app.core.security import encrypt_secret
+    from app.models.colab_account import ColabAccountModel
+    from app.services.colab_worker import ColabWorkerService
+    from app.services.compute_pool import (
+        MAX_COLAB_LANES_PER_ACCOUNT,
+        is_quota_exhaustion_error,
+    )
+    from novelova_core.exceptions import ValidationError
+
+    assert MAX_COLAB_LANES_PER_ACCOUNT >= 1
+
+    account = ColabAccountModel(
+        id="acc-pro-2",
+        user_id="user-1",
+        label="pro-l4",
+        encrypted_credentials=encrypt_secret(json.dumps(SAMPLE_CREDS)),
+        default_gpu="L4",
+        priority=1,
+        is_active=True,
+        status="in_use",
+    )
+
+    get_xsrf_resp = MagicMock(status_code=200, text=")]}'\n" + json.dumps({"token": "xsrf-412"}))
+    post_412_resp = MagicMock(status_code=412, text="Too many sessions")
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value = mock_client
+    mock_client.__aexit__.return_value = False
+    mock_client.get.return_value = get_xsrf_resp
+    mock_client.post.return_value = post_412_resp
+
+    with (
+        patch(
+            "app.services.colab_worker.refresh_colab_access_token",
+            AsyncMock(return_value="ya29.tok"),
+        ),
+        patch("app.services.colab_worker.httpx.AsyncClient", return_value=mock_client),
+        patch.object(
+            ColabWorkerService,
+            "_release_active_assignments",
+            AsyncMock(return_value=1),
+        ) as mock_release,
+    ):
+        with pytest.raises(ValidationError) as exc_info:
+            await ColabWorkerService.provision_gpu_runtime(
+                account,
+                allow_release_stale=False,
+            )
+
+        # Must NOT tear down slot 0's active runtime
+        mock_release.assert_not_awaited()
+        # Must NOT be misclassified as quota exhaustion
+        assert not is_quota_exhaustion_error(exc_info.value)

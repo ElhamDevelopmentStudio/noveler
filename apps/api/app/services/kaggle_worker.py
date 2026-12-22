@@ -395,7 +395,7 @@ if R2_ENDPOINT and R2_ACCESS_KEY and R2_SECRET_KEY:
 # 2.5 Multi-Worker GPU Auto-Sharding:
 #     - Dual-GPU (Kaggle T4 x2): runs cuda:0 and cuda:1 in parallel (2 workers)
 #     - High-VRAM Single-GPU (Colab L4 24GB / A100 / H100, >=20GB VRAM) on qwen3-tts:
-#       runs 2 parallel faster-qwen3-tts workers on cuda:0 (~9.8 GB / 24 GB VRAM)
+#       runs up to 3 parallel faster-qwen3-tts workers on cuda:0 (configurable via NOVELOVA_L4_SHARDS)
 _GPU_SHARD_IDX = int(os.environ.get("NOVELOVA_GPU_SHARD_IDX", "-1"))
 _GPU_SHARD_TOTAL = int(os.environ.get("NOVELOVA_GPU_SHARD_TOTAL", "1"))
 if (
@@ -415,12 +415,19 @@ if (
     except Exception:
         _avail_gpus = 0
         _gpu0_vram_gb = 0.0
-    _single_gpu_dual_worker = (
-        _avail_gpus == 1
-        and "{tts_model}" == "qwen3-tts"
-        and _gpu0_vram_gb >= 14.0
-    )
-    if (_avail_gpus >= 2 or _single_gpu_dual_worker) and s3 and R2_BUCKET:
+    _shard_mode = None
+    _max_shards = 1
+    if _avail_gpus >= 2:
+        _shard_mode = "multi_gpu"
+        _max_shards = min(2, _avail_gpus)
+    elif _avail_gpus == 1 and "{tts_model}" == "qwen3-tts" and _gpu0_vram_gb >= 20.0:
+        _shard_mode = "single_gpu"
+        _max_shards = max(1, min(3, int(os.environ.get("NOVELOVA_L4_SHARDS", "3"))))
+    elif _avail_gpus == 1 and "{tts_model}" == "qwen3-tts" and _gpu0_vram_gb >= 14.0:
+        _shard_mode = "single_gpu"
+        _max_shards = max(1, min(2, int(os.environ.get("NOVELOVA_T4_SHARDS", "2"))))
+
+    if _shard_mode and _max_shards >= 2 and s3 and R2_BUCKET:
         _shard_chapters_n = 0
         try:
             _m_peek = s3.get_object(Bucket=R2_BUCKET, Key="jobs/{job_id}/manifest.json")
@@ -428,13 +435,11 @@ if (
         except Exception:
             _shard_chapters_n = 0
         if _shard_chapters_n >= 2:
-            _n_shards = min(2, _shard_chapters_n) if _single_gpu_dual_worker else min(2, _avail_gpus, _shard_chapters_n)
-            _mode_label = (
-                f"High-VRAM Single-GPU ({{_gpu0_vram_gb:.1f}} GB)"
-                if _single_gpu_dual_worker
-                else f"Dual-GPU ({{_avail_gpus}} GPUs)"
-            )
-            print(f"{{_mode_label}} detected ({{_shard_chapters_n}} chapters) -> pre-installing deps once & launching {{_n_shards}} parallel GPU workers!")
+            _n_shards = min(_max_shards, _shard_chapters_n)
+            if _shard_mode == "multi_gpu":
+                print(f"Dual-GPU ({{_avail_gpus}} GPUs, {{_shard_chapters_n}} chapters) detected -> pre-installing deps once & launching {{_n_shards}} parallel GPU workers!")
+            else:
+                print(f"High-VRAM Single-GPU ({{_gpu0_vram_gb:.1f}} GiB, {{_shard_chapters_n}} chapters) detected -> pre-installing deps once & launching {{_n_shards}} parallel qwen3-tts chapter workers on GPU 0!")
             if "{tts_model}" == "qwen3-tts":
                 os.environ["USE_TF"] = "0"
                 os.environ["USE_FLAX"] = "0"
@@ -451,16 +456,16 @@ if (
             _self_script = os.path.abspath(__file__)
             _child_procs = []
             for _s_idx in range(_n_shards):
+                if _shard_mode == "single_gpu" and _s_idx > 0:
+                    time.sleep(8)
                 _c_env = os.environ.copy()
-                _phys_gpu = "0" if _single_gpu_dual_worker else str(_s_idx)
+                _phys_gpu = _c_env.get("CUDA_VISIBLE_DEVICES", "0") if _shard_mode == "single_gpu" else str(_s_idx)
                 _c_env["CUDA_VISIBLE_DEVICES"] = _phys_gpu
                 _c_env["NOVELOVA_GPU_SHARD_IDX"] = str(_s_idx)
                 _c_env["NOVELOVA_GPU_SHARD_TOTAL"] = str(_n_shards)
                 _c_env["NOVELOVA_SKIP_PIP"] = "1"
                 print(f"[Multi-Worker Launcher] Spawning worker shard {{_s_idx}}/{{_n_shards}} on physical GPU {{_phys_gpu}}...")
                 _child_procs.append(subprocess.Popen([sys.executable, "-u", _self_script], env=_c_env))
-                if _single_gpu_dual_worker and _s_idx == 0:
-                    time.sleep(3)
             _rc_list = [p.wait() for p in _child_procs]
             print(f"[Multi-Worker Launcher] All {{_n_shards}} GPU workers finished with exit codes: {{_rc_list}}")
             sys.exit(0 if any(rc == 0 for rc in _rc_list) else 1)
@@ -1285,8 +1290,8 @@ def _crispvoice_master_pcm16(pcm_bytes, sr, preset="natural"):
         cv_bin = shutil.which("crispvoice")
         if not cv_bin:
             return pcm_bytes
-        _in_w = "/tmp/cv_master_in.wav"
-        _out_w = "/tmp/cv_master_out.wav"
+        _in_w = f"/tmp/cv_master_in_{{os.getpid()}}.wav"
+        _out_w = f"/tmp/cv_master_out_{{os.getpid()}}.wav"
         sf.write(_in_w, arr, sr, subtype="PCM_16")
         _cv_res = subprocess.run([cv_bin, "--preset", str(preset), _in_w, _out_w], capture_output=True, text=True, timeout=60)
         if _cv_res.returncode == 0 and os.path.exists(_out_w) and os.path.getsize(_out_w) > 44:
@@ -2805,8 +2810,13 @@ for ch in chapters:
             except Exception as exc:
                 print(f"Kokoro segment synthesis notice for '{{speaker}}':", exc)
 
-        # 3. Resilient vocal safeguard fallback if both Chatterbox and Kokoro are empty
+        # 3. Never silently substitute a sine-wave hum ("Vmmmm") on neural voice-cloning engines
         if not seg_frames and clean_text:
+            if "{tts_model}" in ("qwen3-tts", "indextts-2.5", "chatterbox-turbo", "chatterbox", "cosyvoice-3"):
+                raise RuntimeError(
+                    f"Segment {{seg_id}} (speaker='{{speaker}}') produced no audio with {{'{tts_model}'}} "
+                    "(missing voice reference audio or synthesis failure). Aborting chapter to prevent corrupted output."
+                )
             num_samples = int(sample_rate * dur_sec)
             samples = []
             f0 = 135.0 if gender != "female" else 215.0

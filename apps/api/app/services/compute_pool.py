@@ -1,4 +1,5 @@
 import asyncio
+import os
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -24,7 +25,9 @@ from sqlalchemy.orm import selectinload
 logger = setup_logger("novelova.compute_pool")
 
 MAX_LANES_PER_ACCOUNT = 2
-MAX_COLAB_LANES_PER_ACCOUNT = 1
+MAX_COLAB_LANES_PER_ACCOUNT = max(
+    1, min(4, int(os.environ.get("NOVELOVA_MAX_COLAB_LANES_PER_ACCOUNT", "1")))
+)
 MAX_CHAPTERS_PER_LANE = 30
 MAX_CHAPTERS_PER_KAGGLE_LANE = 30
 KAGGLE_STATUS_POLL_INTERVAL_SECONDS = 60.0
@@ -114,6 +117,7 @@ class BatchCoordinatorState:
     overflow_chapter_ids: list[str] = field(default_factory=list)
     active_lanes: dict[str, ActiveLaneTrack] = field(default_factory=dict)  # job_id -> track
     exhausted_account_keys: set[tuple[str, str]] = field(default_factory=set)  # (provider, id)
+    single_slot_account_keys: set[tuple[str, str]] = field(default_factory=set)  # (provider, id)
     quota_exhausted: bool = False
     remaining_chapters: int = 0
     error_message: str | None = None
@@ -340,10 +344,6 @@ async def probe_available_compute_accounts(
             available_colab.append(acc)
             continue
 
-        if acc.status == "exhausted":
-            exhaustion_reasons.append(f"Colab '{acc.label}': 0.00 CU remaining")
-            continue
-
         try:
             raw_json = decrypt_secret(acc.encrypted_credentials)
             probe = await verify_colab_credentials(label=acc.label, raw_json=raw_json)
@@ -450,7 +450,14 @@ async def dispatch_single_lane(
         r2_secret_key=settings.R2_SECRET_ACCESS_KEY,
         cache_to_dataset=False,
     )
-    runtime = await ColabWorkerService.provision_gpu_runtime(account=lane.account_obj)
+    if lane.slot_in_account > 0:
+        # Stagger concurrent Colab Pro runtime launches on the same account so slot 0 provisions
+        # first and slot 1+ never races or kills an already-running notebook on HTTP 412.
+        await asyncio.sleep(2.0 * lane.slot_in_account)
+    runtime = await ColabWorkerService.provision_gpu_runtime(
+        account=lane.account_obj,
+        allow_release_stale=(lane.slot_in_account == 0),
+    )
     endpoint = runtime["endpoint"]
     try:
         await ColabWorkerService.upload_and_launch_script(
@@ -532,16 +539,25 @@ async def _select_next_available_lane(
         max_lanes_per_account=MAX_LANES_PER_ACCOUNT,
         max_colab_lanes_per_account=MAX_COLAB_LANES_PER_ACCOUNT,
     )
-    # Count currently active lanes per (provider, account_id)
+    # Count currently active lanes & occupied slots per (provider, account_id)
     active_counts: dict[tuple[str, str], int] = {}
+    active_slots: set[tuple[str, str, int]] = set()
     for t in state.active_lanes.values():
         key = (t.lane.provider, t.lane.account_id)
         active_counts[key] = active_counts.get(key, 0) + 1
+        active_slots.add((t.lane.provider, t.lane.account_id, t.lane.slot_in_account))
 
     for lane in lanes:
         key = (lane.provider, lane.account_id)
-        cap = MAX_COLAB_LANES_PER_ACCOUNT if lane.provider == "colab" else MAX_LANES_PER_ACCOUNT
-        if active_counts.get(key, 0) < cap:
+        if key in state.single_slot_account_keys:
+            cap = 1
+        else:
+            cap = MAX_COLAB_LANES_PER_ACCOUNT if lane.provider == "colab" else MAX_LANES_PER_ACCOUNT
+        if active_counts.get(key, 0) < cap and (
+            lane.provider,
+            lane.account_id,
+            lane.slot_in_account,
+        ) not in active_slots:
             return lane
     return None
 
@@ -965,6 +981,19 @@ async def run_batch_coordinator(
 
                 # Dispatch pending chapters (failover or next wave) onto free lanes (max 10/lane)
                 while state.overflow_chapter_ids and not state.cancelled:
+                    from app.core.disk_guard import get_disk_status
+
+                    _disk_chk = get_disk_status()
+                    if _disk_chk.is_critical:
+                        logger.critical(
+                            "[DiskGuard] Halting wave dispatch for project %s: %s",
+                            state.project_id,
+                            _disk_chk.warning_message,
+                        )
+                        state.error_message = _disk_chk.warning_message
+                        state.cancelled = True
+                        break
+
                     next_lane = await _select_next_available_lane(state, db)
                     if not next_lane:
                         # No accounts have quota left -> if nothing is still running, report full exhaustion
@@ -1053,6 +1082,21 @@ async def run_batch_coordinator(
                                 db, next_lane.provider, next_lane.account_id
                             )
                             # Put these chapters back at the front and immediately try the next account
+                            state.overflow_chapter_ids = batch_ids + state.overflow_chapter_ids
+                            continue
+                        if "concurrent runtime limit" in str(exc).lower():
+                            state.single_slot_account_keys.add(
+                                (next_lane.provider, next_lane.account_id)
+                            )
+                            logger.info(
+                                "Account %s '%s' enforced 1 concurrent runtime; capping to 1 slot for this batch.",
+                                next_lane.provider,
+                                next_lane.label,
+                            )
+                            for ch in chapters:
+                                ch.audio_job_status = "queued"
+                                ch.audio_job_error = None
+                            await db.commit()
                             state.overflow_chapter_ids = batch_ids + state.overflow_chapter_ids
                             continue
                         logger.error(
