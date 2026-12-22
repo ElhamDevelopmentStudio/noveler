@@ -3392,9 +3392,9 @@ class ChapterService:
             char_vids = list(
                 (
                     await db.execute(
-                        select(CharacterModel.voice_id).where(
+                        select(CharacterModel.assigned_voice_id).where(
                             CharacterModel.project_id == project_id,
-                            CharacterModel.voice_id.is_not(None),
+                            CharacterModel.assigned_voice_id.is_not(None),
                         )
                     )
                 )
