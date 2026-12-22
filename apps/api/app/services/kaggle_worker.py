@@ -2808,8 +2808,13 @@ for ch in chapters:
             except Exception as exc:
                 print(f"Kokoro segment synthesis notice for '{{speaker}}':", exc)
 
-        # 3. Resilient vocal safeguard fallback if both Chatterbox and Kokoro are empty
+        # 3. Never silently substitute a sine-wave hum ("Vmmmm") on neural voice-cloning engines
         if not seg_frames and clean_text:
+            if "{tts_model}" in ("qwen3-tts", "indextts-2.5", "chatterbox-turbo", "chatterbox", "cosyvoice-3"):
+                raise RuntimeError(
+                    f"Segment {{seg_id}} (speaker='{{speaker}}') produced no audio with {{'{tts_model}'}} "
+                    "(missing voice reference audio or synthesis failure). Aborting chapter to prevent corrupted output."
+                )
             num_samples = int(sample_rate * dur_sec)
             samples = []
             f0 = 135.0 if gender != "female" else 215.0

@@ -181,6 +181,20 @@ def setup_scheduled_jobs():
             replace_existing=True,
         )
 
+    # VPS Disk Space Guardrail: check every 60s and auto-halt all synthesis if >= 90% full
+    if not scheduler.get_job("disk_space_guard"):
+        from app.core.disk_guard import check_and_enforce_disk_guard
+
+        scheduler.add_job(
+            check_and_enforce_disk_guard,
+            trigger=IntervalTrigger(seconds=60),
+            id="disk_space_guard",
+            name="VPS Disk Space Guardrail (>=90% Auto-Halt)",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+
     # Run maintenance every 10 minutes
     if not scheduler.get_job("periodic_maintenance"):
         scheduler.add_job(

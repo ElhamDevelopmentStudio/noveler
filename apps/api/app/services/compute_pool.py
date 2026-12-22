@@ -981,6 +981,19 @@ async def run_batch_coordinator(
 
                 # Dispatch pending chapters (failover or next wave) onto free lanes (max 10/lane)
                 while state.overflow_chapter_ids and not state.cancelled:
+                    from app.core.disk_guard import get_disk_status
+
+                    _disk_chk = get_disk_status()
+                    if _disk_chk.is_critical:
+                        logger.critical(
+                            "[DiskGuard] Halting wave dispatch for project %s: %s",
+                            state.project_id,
+                            _disk_chk.warning_message,
+                        )
+                        state.error_message = _disk_chk.warning_message
+                        state.cancelled = True
+                        break
+
                     next_lane = await _select_next_available_lane(state, db)
                     if not next_lane:
                         # No accounts have quota left -> if nothing is still running, report full exhaustion

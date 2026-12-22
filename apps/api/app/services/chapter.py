@@ -1989,6 +1989,10 @@ class ChapterService:
         Validates chapter script, verifies Kaggle pool availability, checks weekly GPU quotas,
         and transitions the chapter into production.
         """
+        from app.core.disk_guard import enforce_disk_space_available
+
+        enforce_disk_space_available("chapter audio synthesis")
+
         stmt = (
             select(ChapterModel)
             .where(ChapterModel.id == chapter_id, ChapterModel.project_id == project_id)
@@ -3256,6 +3260,10 @@ class ChapterService:
         db: AsyncSession,
     ) -> GenerateBatchAudioResponse:
         """Partition un-synthesized chapters across active Kaggle accounts into concurrent lanes."""
+        from app.core.disk_guard import enforce_disk_space_available
+
+        enforce_disk_space_available("batch audio synthesis")
+
         # Select project
         project = (
             await db.execute(select(ProjectModel).where(ProjectModel.id == project_id))
@@ -3354,8 +3362,87 @@ class ChapterService:
 
         # 3. Sync characters from segments to ensure character_id is populated
         from app.services.character import CharacterService
+        from app.services.kaggle_worker import KaggleWorkerService
 
         await CharacterService.sync_characters_from_segments(project_id, db)
+
+        # 3b. Preflight voice-reference check for voice-cloning engines:
+        #     Never launch a cloning engine (qwen3-tts, indextts-2.5, chatterbox-turbo, cosyvoice-3)
+        #     if the project has ZERO real reference voice WAVs assigned (which would produce empty/hum audio).
+        effective_tts_model = (
+            payload.preferred_tts_model
+            or (KaggleWorkerService.get_user_tts_model(user) if user else "qwen3-tts")
+        )
+        if not payload.allow_dev_offline and effective_tts_model in (
+            "qwen3-tts",
+            "indextts-2.5",
+            "chatterbox-turbo",
+            "chatterbox",
+            "cosyvoice-3",
+        ):
+            from app.models.character import CharacterModel
+            from app.models.voice import VoiceModel
+
+            p_settings = project.settings or {}
+            candidate_vids: set[str] = set()
+            for key in ("narrator_voice_id", "default_male_voice_id", "default_female_voice_id"):
+                vid = p_settings.get(key)
+                if vid:
+                    candidate_vids.add(str(vid))
+            char_vids = list(
+                (
+                    await db.execute(
+                        select(CharacterModel.voice_id).where(
+                            CharacterModel.project_id == project_id,
+                            CharacterModel.voice_id.is_not(None),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            candidate_vids.update(str(v) for v in char_vids if v)
+
+            usable_voice_count = 0
+            if candidate_vids:
+                usable_voice_count = len(
+                    list(
+                        (
+                            await db.execute(
+                                select(VoiceModel.id).where(
+                                    VoiceModel.id.in_(candidate_vids),
+                                    VoiceModel.audio_storage_key.is_not(None),
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                )
+            if usable_voice_count == 0:
+                # Also check if the project itself has any custom voices at all (used as manifest fallback)
+                proj_voice_count = len(
+                    list(
+                        (
+                            await db.execute(
+                                select(VoiceModel.id)
+                                .where(
+                                    VoiceModel.project_id == project_id,
+                                    VoiceModel.audio_storage_key.is_not(None),
+                                )
+                                .limit(1)
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                )
+                if proj_voice_count == 0:
+                    raise ValidationError(
+                        f"Cannot start {effective_tts_model} synthesis: no cloned/custom voice reference audio "
+                        f"is assigned to this project's narrator or cast (built-in preset IDs like 'voice_elena_park' "
+                        f"do not have reference WAVs for voice cloning). Assign custom voice references in Cast & Voices first."
+                    )
 
         # 4. Interleave chapters round-robin across ALL unified lanes (30/lane on dual-GPU Kaggle T4 x2, 10/lane on Colab T4)
         assignments, overflow_chapters = distribute_chapters_round_robin(
@@ -3542,6 +3629,9 @@ class ChapterService:
     ) -> Any:
         """Prepare an R2 job manifest and self-contained worker script for an external GPU runner (e.g. Google Colab Pro)."""
         from app.core.config import settings
+        from app.core.disk_guard import enforce_disk_space_available
+
+        enforce_disk_space_available("external worker job preparation")
         from app.schemas.chapter import PrepareWorkerJobResponse
         from app.services.character import CharacterService
         from app.services.kaggle_worker import KaggleWorkerService, build_kaggle_worker_script
