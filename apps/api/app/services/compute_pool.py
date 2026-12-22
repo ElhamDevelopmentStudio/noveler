@@ -903,8 +903,27 @@ async def run_batch_coordinator(
                                             continue
 
                         # Universal stall/preemption watchdog for Colab & actively-running Kaggle lanes:
-                        # 18 min (1080s) without a completed chapter -> recycle & requeue unfinished.
+                        # 18 min (1080s) without a completed chapter -> check live R2 segment uploads first
+                        # so long 2,500-3,500 word chapters (especially 2-way T4) are NEVER killed mid-chapter.
                         if not state.allow_dev_offline and stall_elapsed_s >= stall_limit_s:
+                            try:
+                                last_r2_at, seg_cnt = await KaggleWorkerService.get_job_last_activity_utc(job_id)
+                            except Exception:
+                                last_r2_at, seg_cnt = None, 0
+                            if last_r2_at is not None and seg_cnt > 0:
+                                idle_since_r2 = (now - last_r2_at).total_seconds()
+                                if idle_since_r2 < 300.0:
+                                    track.last_progress_at = last_r2_at
+                                    logger.info(
+                                        "Stall watchdog deferred for %s lane '%s' (job %s): active R2 segment upload %.0fs ago (%d segs uploaded).",
+                                        track.lane.provider,
+                                        track.lane.label,
+                                        job_id[:8],
+                                        idle_since_r2,
+                                        seg_cnt,
+                                    )
+                                    continue
+
                             unfinished_ids = [r[0] for r in ch_rows if r[1] != "complete"]
                             logger.warning(
                                 "Stall/preemption watchdog: %s lane '%s' (job %s, status=%s) had no chapter progress for %.0fs (%d/%d done) — recycling lane and requeuing %d unfinished chapter(s).",
