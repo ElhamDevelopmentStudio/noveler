@@ -418,7 +418,7 @@ if (
     _single_gpu_dual_worker = (
         _avail_gpus == 1
         and "{tts_model}" == "qwen3-tts"
-        and _gpu0_vram_gb >= 20.0
+        and _gpu0_vram_gb >= 14.0
     )
     if (_avail_gpus >= 2 or _single_gpu_dual_worker) and s3 and R2_BUCKET:
         _shard_chapters_n = 0
