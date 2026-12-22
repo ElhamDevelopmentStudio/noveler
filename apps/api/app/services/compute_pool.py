@@ -26,7 +26,7 @@ logger = setup_logger("novelova.compute_pool")
 
 MAX_LANES_PER_ACCOUNT = 2
 MAX_COLAB_LANES_PER_ACCOUNT = max(
-    1, min(4, int(os.environ.get("NOVELOVA_MAX_COLAB_LANES_PER_ACCOUNT", "2")))
+    1, min(4, int(os.environ.get("NOVELOVA_MAX_COLAB_LANES_PER_ACCOUNT", "1")))
 )
 MAX_CHAPTERS_PER_LANE = 30
 MAX_CHAPTERS_PER_KAGGLE_LANE = 30
@@ -117,6 +117,7 @@ class BatchCoordinatorState:
     overflow_chapter_ids: list[str] = field(default_factory=list)
     active_lanes: dict[str, ActiveLaneTrack] = field(default_factory=dict)  # job_id -> track
     exhausted_account_keys: set[tuple[str, str]] = field(default_factory=set)  # (provider, id)
+    single_slot_account_keys: set[tuple[str, str]] = field(default_factory=set)  # (provider, id)
     quota_exhausted: bool = False
     remaining_chapters: int = 0
     error_message: str | None = None
@@ -548,7 +549,10 @@ async def _select_next_available_lane(
 
     for lane in lanes:
         key = (lane.provider, lane.account_id)
-        cap = MAX_COLAB_LANES_PER_ACCOUNT if lane.provider == "colab" else MAX_LANES_PER_ACCOUNT
+        if key in state.single_slot_account_keys:
+            cap = 1
+        else:
+            cap = MAX_COLAB_LANES_PER_ACCOUNT if lane.provider == "colab" else MAX_LANES_PER_ACCOUNT
         if active_counts.get(key, 0) < cap and (
             lane.provider,
             lane.account_id,
@@ -1065,6 +1069,21 @@ async def run_batch_coordinator(
                                 db, next_lane.provider, next_lane.account_id
                             )
                             # Put these chapters back at the front and immediately try the next account
+                            state.overflow_chapter_ids = batch_ids + state.overflow_chapter_ids
+                            continue
+                        if "concurrent runtime limit" in str(exc).lower():
+                            state.single_slot_account_keys.add(
+                                (next_lane.provider, next_lane.account_id)
+                            )
+                            logger.info(
+                                "Account %s '%s' enforced 1 concurrent runtime; capping to 1 slot for this batch.",
+                                next_lane.provider,
+                                next_lane.label,
+                            )
+                            for ch in chapters:
+                                ch.audio_job_status = "queued"
+                                ch.audio_job_error = None
+                            await db.commit()
                             state.overflow_chapter_ids = batch_ids + state.overflow_chapter_ids
                             continue
                         logger.error(

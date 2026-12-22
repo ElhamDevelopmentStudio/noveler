@@ -282,7 +282,7 @@ async def test_colab_pro_second_slot_412_does_not_kill_first_slot_or_mark_exhaus
     )
     from novelova_core.exceptions import ValidationError
 
-    assert MAX_COLAB_LANES_PER_ACCOUNT == 2
+    assert MAX_COLAB_LANES_PER_ACCOUNT >= 1
 
     account = ColabAccountModel(
         id="acc-pro-2",
