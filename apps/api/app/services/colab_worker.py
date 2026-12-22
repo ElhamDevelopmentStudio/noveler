@@ -60,6 +60,7 @@ class ColabWorkerService:
         cls,
         account: ColabAccountModel,
         gpu_type: str | None = None,
+        allow_release_stale: bool = True,
     ) -> dict[str, Any]:
         """Provision a fresh Colab GPU runtime via GET+POST `/tun/m/assign`."""
         raw_json = decrypt_secret(account.encrypted_credentials)
@@ -120,6 +121,13 @@ class ColabWorkerService:
                             access_token, {"X-Goog-Colab-Token": xsrf_token}
                         ),
                     )
+                    if post_resp.status_code == 412 and not allow_release_stale:
+                        # Concurrent Colab Pro slot (slot 1+): never tear down existing active runtimes
+                        # on this account, and avoid quota keywords so the account stays active on slot 0.
+                        raise ValidationError(
+                            f"Google Colab account '{account.label}' reached its concurrent runtime limit "
+                            f"for {accelerator} (HTTP 412); keeping existing active session running."
+                        )
                     if post_resp.status_code == 412 and attempt < 3:
                         # HTTP 412 on Colab /tun/m/assign typically means an existing runtime is still
                         # assigned on this account (free tier allows only 1 GPU runtime). Clean up

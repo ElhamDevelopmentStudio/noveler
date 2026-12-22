@@ -1,4 +1,5 @@
 import asyncio
+import os
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -24,7 +25,9 @@ from sqlalchemy.orm import selectinload
 logger = setup_logger("novelova.compute_pool")
 
 MAX_LANES_PER_ACCOUNT = 2
-MAX_COLAB_LANES_PER_ACCOUNT = 1
+MAX_COLAB_LANES_PER_ACCOUNT = max(
+    1, min(4, int(os.environ.get("NOVELOVA_MAX_COLAB_LANES_PER_ACCOUNT", "2")))
+)
 MAX_CHAPTERS_PER_LANE = 30
 MAX_CHAPTERS_PER_KAGGLE_LANE = 30
 KAGGLE_STATUS_POLL_INTERVAL_SECONDS = 60.0
@@ -446,7 +449,14 @@ async def dispatch_single_lane(
         r2_secret_key=settings.R2_SECRET_ACCESS_KEY,
         cache_to_dataset=False,
     )
-    runtime = await ColabWorkerService.provision_gpu_runtime(account=lane.account_obj)
+    if lane.slot_in_account > 0:
+        # Stagger concurrent Colab Pro runtime launches on the same account so slot 0 provisions
+        # first and slot 1+ never races or kills an already-running notebook on HTTP 412.
+        await asyncio.sleep(2.0 * lane.slot_in_account)
+    runtime = await ColabWorkerService.provision_gpu_runtime(
+        account=lane.account_obj,
+        allow_release_stale=(lane.slot_in_account == 0),
+    )
     endpoint = runtime["endpoint"]
     try:
         await ColabWorkerService.upload_and_launch_script(
@@ -528,16 +538,22 @@ async def _select_next_available_lane(
         max_lanes_per_account=MAX_LANES_PER_ACCOUNT,
         max_colab_lanes_per_account=MAX_COLAB_LANES_PER_ACCOUNT,
     )
-    # Count currently active lanes per (provider, account_id)
+    # Count currently active lanes & occupied slots per (provider, account_id)
     active_counts: dict[tuple[str, str], int] = {}
+    active_slots: set[tuple[str, str, int]] = set()
     for t in state.active_lanes.values():
         key = (t.lane.provider, t.lane.account_id)
         active_counts[key] = active_counts.get(key, 0) + 1
+        active_slots.add((t.lane.provider, t.lane.account_id, t.lane.slot_in_account))
 
     for lane in lanes:
         key = (lane.provider, lane.account_id)
         cap = MAX_COLAB_LANES_PER_ACCOUNT if lane.provider == "colab" else MAX_LANES_PER_ACCOUNT
-        if active_counts.get(key, 0) < cap:
+        if active_counts.get(key, 0) < cap and (
+            lane.provider,
+            lane.account_id,
+            lane.slot_in_account,
+        ) not in active_slots:
             return lane
     return None
 
