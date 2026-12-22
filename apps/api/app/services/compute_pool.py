@@ -33,6 +33,9 @@ MAX_CHAPTERS_PER_KAGGLE_LANE = 30
 KAGGLE_STATUS_POLL_INTERVAL_SECONDS = 60.0
 KAGGLE_QUEUE_TIMEOUT_SECONDS = 1200.0  # 20 minutes: stop & re-push queued Kaggle kernels every 20m
 MAX_KAGGLE_QUEUE_REPUSHES = 6
+COLAB_R2_ACTIVITY_POLL_INTERVAL_SECONDS = 60.0
+COLAB_DEAD_VM_SILENCE_SECONDS = 240.0  # 4 minutes of R2 silence after active uploads -> dead VM
+COLAB_BOOT_STALL_SECONDS = 600.0  # 10 minutes with zero R2 segments uploaded -> boot stall
 
 _QUOTA_ERROR_KEYWORDS = (
     "quota",
@@ -102,6 +105,7 @@ class ActiveLaneTrack:
     dispatched_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     repush_count: int = 0
     last_queue_check_at: datetime | None = None
+    last_r2_check_at: datetime | None = None
     last_completed_count: int = 0
     last_progress_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
@@ -902,6 +906,63 @@ async def run_batch_coordinator(
                                             requeue_chapter_ids.extend(unfinished_ids)
                                             continue
 
+                        # Fast dead-VM detection for Colab lanes (poll R2 segment activity every 60s):
+                        # - If segments were uploaded and then R2 goes silent for >= 4 min, the VM crashed/OOM'd -> recycle immediately.
+                        # - If zero segments were uploaded for >= 10 min after dispatch -> boot/install hung -> recycle immediately.
+                        # - If a segment uploaded within < 4 min -> advance last_progress_at so long chapters are NEVER killed.
+                        if (
+                            not state.allow_dev_offline
+                            and track.lane.provider == "colab"
+                            and (now - track.dispatched_at).total_seconds() >= COLAB_DEAD_VM_SILENCE_SECONDS
+                            and (
+                                track.last_r2_check_at is None
+                                or (now - track.last_r2_check_at).total_seconds()
+                                >= COLAB_R2_ACTIVITY_POLL_INTERVAL_SECONDS
+                            )
+                        ):
+                            track.last_r2_check_at = now
+                            try:
+                                last_r2_at, seg_cnt = await KaggleWorkerService.get_job_last_activity_utc(job_id)
+                            except Exception:
+                                last_r2_at, seg_cnt = None, 0
+
+                            dead_reason: str | None = None
+                            if last_r2_at is not None and seg_cnt > 0:
+                                idle_since_r2 = (now - last_r2_at).total_seconds()
+                                if idle_since_r2 < COLAB_DEAD_VM_SILENCE_SECONDS:
+                                    if last_r2_at > track.last_progress_at:
+                                        track.last_progress_at = last_r2_at
+                                else:
+                                    dead_reason = (
+                                        f"R2 silent for {idle_since_r2:.0f}s after {seg_cnt} uploaded segment(s)"
+                                    )
+                            elif (now - track.dispatched_at).total_seconds() >= COLAB_BOOT_STALL_SECONDS:
+                                dead_reason = (
+                                    f"0 R2 segments uploaded after {(now - track.dispatched_at).total_seconds():.0f}s since dispatch"
+                                )
+
+                            if dead_reason:
+                                unfinished_ids = [r[0] for r in ch_rows if r[1] != "complete"]
+                                logger.warning(
+                                    "Fast dead-VM watchdog: colab lane '%s' (job %s, %d/%d done) %s — recycling lane and requeuing %d unfinished chapter(s).",
+                                    track.lane.label,
+                                    job_id[:8],
+                                    completed_in_lane,
+                                    len(track.chapter_ids),
+                                    dead_reason,
+                                    len(unfinished_ids),
+                                )
+                                await KaggleWorkerService.cancel_job(job_id)
+                                if track.colab_endpoint:
+                                    colab_acc = await db.get(ColabAccountModel, track.lane.account_id)
+                                    if colab_acc:
+                                        await ColabWorkerService.unassign_runtime(
+                                            colab_acc, track.colab_endpoint
+                                        )
+                                finished_job_ids.append(job_id)
+                                requeue_chapter_ids.extend(unfinished_ids)
+                                continue
+
                         # Universal stall/preemption watchdog for Colab & actively-running Kaggle lanes:
                         # 18 min (1080s) without a completed chapter -> check live R2 segment uploads first
                         # so long 2,500-3,500 word chapters (especially 2-way T4) are NEVER killed mid-chapter.
@@ -912,7 +973,7 @@ async def run_batch_coordinator(
                                 last_r2_at, seg_cnt = None, 0
                             if last_r2_at is not None and seg_cnt > 0:
                                 idle_since_r2 = (now - last_r2_at).total_seconds()
-                                if idle_since_r2 < 300.0:
+                                if idle_since_r2 < COLAB_DEAD_VM_SILENCE_SECONDS:
                                     track.last_progress_at = last_r2_at
                                     logger.info(
                                         "Stall watchdog deferred for %s lane '%s' (job %s): active R2 segment upload %.0fs ago (%d segs uploaded).",
@@ -1100,6 +1161,12 @@ async def run_batch_coordinator(
                             await _mark_account_exhausted(
                                 db, next_lane.provider, next_lane.account_id
                             )
+                            for ch in chapters:
+                                ch.audio_job_status = "queued"
+                                ch.audio_job_error = None
+                                ch.audio_job_id = None
+                                ch.audio_account_used = None
+                            await db.commit()
                             # Put these chapters back at the front and immediately try the next account
                             state.overflow_chapter_ids = batch_ids + state.overflow_chapter_ids
                             continue
@@ -1115,7 +1182,12 @@ async def run_batch_coordinator(
                             for ch in chapters:
                                 ch.audio_job_status = "queued"
                                 ch.audio_job_error = None
+                                ch.audio_job_id = None
+                                ch.audio_account_used = None
                             await db.commit()
+                            await _release_account_if_idle(
+                                db, state, next_lane.provider, next_lane.account_id
+                            )
                             state.overflow_chapter_ids = batch_ids + state.overflow_chapter_ids
                             continue
                         logger.error(
@@ -1128,7 +1200,12 @@ async def run_batch_coordinator(
                         for ch in chapters:
                             ch.audio_job_status = "queued"
                             ch.audio_job_error = None
+                            ch.audio_job_id = None
+                            ch.audio_account_used = None
                         await db.commit()
+                        await _release_account_if_idle(
+                            db, state, next_lane.provider, next_lane.account_id
+                        )
                         state.overflow_chapter_ids = batch_ids + state.overflow_chapter_ids
                         break
 

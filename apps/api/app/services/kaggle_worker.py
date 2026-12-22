@@ -432,6 +432,7 @@ if (
         try:
             _m_peek = s3.get_object(Bucket=R2_BUCKET, Key="jobs/{job_id}/manifest.json")
             _shard_chapters_n = len(json.loads(_m_peek["Body"].read().decode("utf-8")).get("chapters") or [])
+            del _m_peek
         except Exception:
             _shard_chapters_n = 0
         if _shard_chapters_n >= 2:
@@ -464,6 +465,7 @@ if (
                 _c_env["NOVELOVA_GPU_SHARD_IDX"] = str(_s_idx)
                 _c_env["NOVELOVA_GPU_SHARD_TOTAL"] = str(_n_shards)
                 _c_env["NOVELOVA_SKIP_PIP"] = "1"
+                _c_env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
                 print(f"[Multi-Worker Launcher] Spawning worker shard {{_s_idx}}/{{_n_shards}} on physical GPU {{_phys_gpu}}...")
                 _child_procs.append(subprocess.Popen([sys.executable, "-u", _self_script], env=_c_env))
             _rc_list = [p.wait() for p in _child_procs]
@@ -3016,6 +3018,27 @@ for ch in chapters:
         chapter_upload_futures.append(
             upload_pool.submit(_async_upload_segment, seg_take_key, seg_wav_bytes, seg_receipt_key, seg_receipt_bytes, new_cache_key)
         )
+        # Periodic mid-chapter memory hygiene for long 250-400 segment chapters on T4 x2:
+        # drain completed upload futures (freeing WAV byte buffers) and defragment CUDA/host RAM.
+        if seg_idx > 0 and seg_idx % 30 == 0:
+            _still_pending = []
+            for _pf in chapter_upload_futures:
+                if _pf.done():
+                    try:
+                        _pf.result(timeout=0)
+                    except Exception:
+                        pass
+                else:
+                    _still_pending.append(_pf)
+            chapter_upload_futures = _still_pending
+            import gc as _seg_gc
+            _seg_gc.collect()
+            try:
+                import torch as _seg_t
+                if _seg_t.cuda.is_available():
+                    _seg_t.cuda.empty_cache()
+            except Exception:
+                pass
 
         alignments.append({{
             "segment_id": seg_id,
@@ -3116,6 +3139,8 @@ for ch in chapters:
                 Body=wav_buf.getvalue(),
                 ContentType="audio/wav",
             )
+            wav_buf.close()
+            del wav_buf
             chapter_audio_url = f"{r2_endpoint}/{r2_bucket}/{{audio_key}}" if "{r2_endpoint}" else None
             print(f"Uploaded master chapter audio to R2: {{audio_key}}")
         except Exception as exc:

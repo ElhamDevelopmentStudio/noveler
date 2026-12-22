@@ -471,3 +471,123 @@ async def test_kaggle_queue_preserves_fifo_and_recycles_on_terminal_status():
         db_ch = await db.get(ChapterModel, ch1.id)
         assert db_ch.audio_job_id == dispatched_calls[0]["job_id"]
         assert db_ch.audio_job_status == "complete"
+
+
+def test_colab_412_error_is_not_classified_as_quota_exhaustion():
+    from app.services.compute_pool import is_quota_exhaustion_error
+
+    msg = (
+        "Google Colab account 'Stephen' temporarily could not allocate a T4 GPU "
+        "(HTTP 412: active runtime slot busy or transient capacity limit). "
+        "Close open Colab tabs, switch Colab accounts, or retry shortly."
+    )
+    assert is_quota_exhaustion_error(msg) is False
+
+
+@pytest.mark.asyncio
+async def test_colab_fast_dead_vm_watchdog_recycles_after_4m_r2_silence():
+    """A Colab lane that uploaded segments and then went silent on R2 for >= 4m must recycle immediately."""
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    from app.db.session import get_session_factory, init_db
+
+    await init_db()
+    factory = get_session_factory()
+    async with factory() as db:
+        u = UserModel(
+            id=str(uuid.uuid4()),
+            name="DeadVM User",
+            email=f"deadvm-{uuid.uuid4().hex[:6]}@test.dev",
+            password_hash="x",
+            handle=f"dv{uuid.uuid4().hex[:6]}",
+        )
+        db.add(u)
+        c1 = ColabAccountModel(
+            id=str(uuid.uuid4()),
+            user_id=u.id,
+            label="Stephen",
+            encrypted_credentials=encrypt_secret(json.dumps({"refresh_token": "tok"})),
+            priority=0,
+            is_active=True,
+            status="in_use",
+            default_gpu="T4",
+        )
+        proj = ProjectModel(id=str(uuid.uuid4()), user_id=u.id, title="DeadVM Novel")
+        db.add_all([c1, proj])
+        old_job_id = str(uuid.uuid4())
+        ch1 = ChapterModel(
+            id=str(uuid.uuid4()),
+            project_id=proj.id,
+            chapter_number=1,
+            title="Ch 1",
+            status="in_production",
+            audio_job_id=old_job_id,
+            audio_job_status="generating",
+            audio_account_used="Stephen",
+        )
+        db.add(ch1)
+        db.add(
+            ScriptSegmentModel(
+                id=str(uuid.uuid4()),
+                chapter_id=ch1.id,
+                order_index=0,
+                text="Some text",
+                audio_status="queued",
+            )
+        )
+        await db.commit()
+
+    lanes = build_unified_lanes([], [c1], max_colab_lanes_per_account=1)
+    # Dispatched 8 min ago (well under 18-min stall limit), but last R2 upload was 5 min ago (>= 4m silence)
+    state = BatchCoordinatorState(
+        project_id=proj.id,
+        user_id=u.id,
+        allow_dev_offline=False,
+        preferred_tts_model="qwen3-tts",
+        cache_to_dataset=False,
+        all_target_chapter_ids=[ch1.id],
+        overflow_chapter_ids=[],
+        active_lanes={
+            old_job_id: ActiveLaneTrack(
+                job_id=old_job_id,
+                lane=lanes[0],
+                chapter_ids=[ch1.id],
+                colab_endpoint="m-s-deadvm123",
+                dispatched_at=datetime.now(UTC) - timedelta(minutes=8),
+                last_progress_at=datetime.now(UTC) - timedelta(minutes=5),
+            )
+        },
+    )
+
+    dispatched: list[str] = []
+
+    async def fake_dispatch(**kwargs):
+        new_jid = kwargs["job_id"]
+        dispatched.append(new_jid)
+        async with factory() as db2:
+            c = await db2.get(ChapterModel, ch1.id)
+            c.audio_job_status = "complete"
+            await db2.commit()
+        return {"job_id": new_jid, "provider": "colab", "colab_endpoint": "m-s-fresh456", "kernel_ref": None}
+
+    async def fake_probe(user_id, db, allow_dev_offline=False, exclude_keys=None):
+        acc = await db.get(ColabAccountModel, c1.id)
+        return [], [acc], [], 1
+
+    cancel_mock = AsyncMock(return_value=True)
+    unassign_mock = AsyncMock(return_value=True)
+    stale_r2_ts = datetime.now(UTC) - timedelta(minutes=5)
+    with (
+        patch("app.services.kaggle_worker.KaggleWorkerService.get_job_last_activity_utc", AsyncMock(return_value=(stale_r2_ts, 42))),
+        patch("app.services.kaggle_worker.KaggleWorkerService.cancel_job", cancel_mock),
+        patch("app.services.compute_pool.ColabWorkerService.unassign_runtime", unassign_mock),
+        patch("app.services.compute_pool.probe_available_compute_accounts", side_effect=fake_probe),
+        patch("app.services.compute_pool.dispatch_single_lane", side_effect=fake_dispatch),
+    ):
+        await run_batch_coordinator(state, poll_interval=0.01)
+
+    cancel_mock.assert_awaited_once_with(old_job_id)
+    unassign_mock.assert_awaited()
+    assert len(dispatched) == 1
+    assert dispatched[0] != old_job_id

@@ -142,15 +142,15 @@ class ColabWorkerService:
                             await asyncio.sleep(2.0)
                             continue
                         raise ValidationError(
-                            f"Google Colab account '{account.label}' could not allocate a {accelerator} GPU "
-                            f"(HTTP 412: active session limit or daily GPU quota reached). "
-                            f"Close open Colab tabs, switch Colab accounts, or try again later."
+                            f"Google Colab account '{account.label}' temporarily could not allocate a {accelerator} GPU "
+                            f"(HTTP 412: active runtime slot busy or transient capacity limit). "
+                            f"Close open Colab tabs, switch Colab accounts, or retry shortly."
                         )
                     if post_resp.status_code == 412:
                         raise ValidationError(
-                            f"Google Colab account '{account.label}' could not allocate a {accelerator} GPU "
-                            f"(HTTP 412: active session limit or daily GPU quota reached). "
-                            f"Close open Colab tabs, switch Colab accounts, or try again later."
+                            f"Google Colab account '{account.label}' temporarily could not allocate a {accelerator} GPU "
+                            f"(HTTP 412: active runtime slot busy or transient capacity limit). "
+                            f"Close open Colab tabs, switch Colab accounts, or retry shortly."
                         )
                     if post_resp.status_code in (429, 500, 502, 503, 504) and attempt < 4:
                         logger.warning(

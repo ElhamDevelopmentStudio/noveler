@@ -3530,6 +3530,8 @@ class ChapterService:
                     exc,
                     len(lane_chapters),
                 )
+                if lane.account_obj is not None and lane.account_obj.status == "in_use":
+                    lane.account_obj.status = "available"
                 failed_dispatch_chapters.extend(lane_chapters)
                 continue
 
@@ -3578,10 +3580,13 @@ class ChapterService:
             await db.commit()
             raise AppError(err_msg, "ALL_QUOTAS_EXHAUSTED")
 
-        # Mark overflow chapters as queued so status reflects pending wave work
+        # Mark overflow & failed-dispatch chapters as queued and clear stale job/account metadata
+        # so failed Wave 1 dispatches never render as zombie "running" lanes in batch-audio-status.
         for ch in queued_chapters:
             ch.audio_job_status = "queued"
             ch.audio_job_error = None
+            ch.audio_job_id = None
+            ch.audio_account_used = None
         if queued_chapters:
             await db.commit()
 
