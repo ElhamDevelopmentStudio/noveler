@@ -469,9 +469,9 @@ class VoiceDesignService:
         colab_account: ColabAccountModel | None = None
         if provider == "colab":
             colab_account = await ColabAccountService.select_available_account(
-                user_id=user_id,
                 db=db,
-                account_id=payload.colab_account_id,
+                user_id=user_id,
+                colab_account_id=payload.colab_account_id,
             )
             dispatch_label = f"Colab ({colab_account.label} / {colab_account.default_gpu})"
         else:
@@ -619,7 +619,7 @@ class VoiceDesignService:
             await ColabWorkerService.unassign_runtime(account, endpoint)
             raise
 
-        await ColabAccountService.mark_used(account.id, db, status="in_use")
+        await ColabAccountService.mark_used(db, account, status="in_use")
         job.status = "running"
         job.current_step = (
             f"Colab {runtime['accelerator']} GPU running ({account.label}) "
