@@ -745,6 +745,33 @@ class ManuscriptParserService:
                         [f for f in epub_zip.namelist() if f.endswith((".xhtml", ".html", ".htm"))]
                     )
 
+                # Build optional TOC title map from .ncx so chapters missing in-body headings
+                # (common in web-novel EPUBs) still receive their real chapter heading.
+                toc_titles: dict[str, str] = {}
+                try:
+                    ncx_files = [f for f in epub_zip.namelist() if f.endswith(".ncx")]
+                    if ncx_files:
+                        ncx_path = ncx_files[0]
+                        ncx_dir = str(Path(ncx_path).parent)
+                        if ncx_dir == ".":
+                            ncx_dir = ""
+                        ncx_root = ET.fromstring(epub_zip.read(ncx_path))
+                        for nav_point in ncx_root.iter():
+                            if not nav_point.tag.endswith("navPoint"):
+                                continue
+                            lbl = None
+                            src = None
+                            for el in nav_point.iter():
+                                if el.tag.endswith("text") and el.text and lbl is None:
+                                    lbl = el.text.strip()
+                                elif el.tag.endswith("content") and el.attrib.get("src") and src is None:
+                                    src = el.attrib["src"].split("#", 1)[0].strip()
+                            if lbl and src:
+                                full_src = f"{ncx_dir}/{src}".lstrip("/") if ncx_dir else src
+                                toc_titles[full_src] = lbl
+                except Exception as ncx_err:
+                    logger.debug("Could not parse EPUB NCX TOC titles: %s", ncx_err)
+
                 extracted_parts: list[str] = []
                 for html_file in ordered_files:
                     raw_html = epub_zip.read(html_file).decode("utf-8", errors="ignore")
@@ -774,6 +801,25 @@ class ManuscriptParserService:
                     text = "\n".join(lines)
                     text = re.sub(r"\n{3,}", "\n\n", text).strip()
                     if text:
+                        toc_title = toc_titles.get(html_file)
+                        if toc_title:
+                            first_line = text.splitlines()[0].strip()
+                            has_heading = bool(
+                                re.match(
+                                    r"^(?:Chapter|Ch\.?|Episode|Ep\.?|Prologue|Epilogue|Side\s+Story)\b",
+                                    first_line,
+                                    re.IGNORECASE,
+                                )
+                            )
+                            if not has_heading:
+                                # Normalize 'Chapter 2988 Long Live the King' -> 'Chapter 2988: Long Live the King'
+                                norm_toc = re.sub(
+                                    r"^(Chapter\s+\d+)\s+(?![:\-–—\.])(.+)$",
+                                    r"\1: \2",
+                                    toc_title.strip(),
+                                    flags=re.IGNORECASE,
+                                )
+                                text = f"{norm_toc}\n\n{text}"
                         extracted_parts.append(text)
                 return "\n\n\n".join(extracted_parts)
         except Exception as exc:
