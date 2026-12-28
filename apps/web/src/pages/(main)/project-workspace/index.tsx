@@ -48,6 +48,7 @@ import {
   ParseConfigDialog,
   type ParseOptions,
 } from "./components/parse-config-dialog";
+import { ExtendNovelDialog } from "./components/extend-novel-dialog";
 import { TaggingConfigDialog } from "./components/tagging-config-dialog";
 import { PronunciationDialog } from "./components/pronunciation-dialog";
 import { ProjectSettingsDialog } from "./components/project-settings-dialog";
@@ -65,6 +66,7 @@ export function ProjectWorkspacePage() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [parseDialogOpen, setParseDialogOpen] = useState(false);
+  const [extendDialogOpen, setExtendDialogOpen] = useState(false);
   const [taggingDialogOpen, setTaggingDialogOpen] = useState(false);
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
   const [pronunciationOpen, setPronunciationOpen] = useState(false);
@@ -532,6 +534,7 @@ export function ProjectWorkspacePage() {
         activeChapterId={activeChapterId}
         onSelectChapter={setSelectedChapterId}
         onOpenParseDialog={() => setParseDialogOpen(true)}
+        onOpenExtendDialog={() => setExtendDialogOpen(true)}
         isParsing={isParsing}
         parseJob={parseJob}
         isFormatting={isFormatting}
@@ -765,6 +768,31 @@ export function ProjectWorkspacePage() {
                 onConfirmFormat={handleConfirmFormat}
                 parseJob={parseJob}
                 formatJob={formatJob}
+              />
+            )}
+
+            {extendDialogOpen && (
+              <ExtendNovelDialog
+                open={extendDialogOpen}
+                onOpenChange={setExtendDialogOpen}
+                projectId={project.id}
+                projectTitle={project.title}
+                existingChaptersCount={chapters.length}
+                existingMaxChapterNumber={chapters.reduce(
+                  (max, c) => Math.max(max, c.chapter_number || 0),
+                  0,
+                )}
+                onExtended={() => {
+                  mutateProject();
+                  mutateChapters();
+                }}
+                onStartTaggingNewChapters={(newChapterIds) =>
+                  handleConfirmTagging({
+                    chapter_ids: newChapterIds,
+                    resume: true,
+                    force: false,
+                  })
+                }
               />
             )}
 

@@ -12,6 +12,7 @@ import {
   RiCheckLine,
   RiLoader4Line,
   RiFolderDownloadLine,
+  RiFileAddLine,
   RiFileZipLine,
 } from "@remixicon/react";
 import { BrandLogo } from "@/components/brand-logo";
@@ -35,6 +36,7 @@ interface WorkspaceTopBarProps {
   activeChapterId?: string;
   onSelectChapter?: (chapterId: string) => void;
   onOpenParseDialog?: () => void;
+  onOpenExtendDialog?: () => void;
   isParsing?: boolean;
   parseJob?: ParseJob | null;
   isFormatting?: boolean;
@@ -55,6 +57,7 @@ export function WorkspaceTopBar({
   activeChapterId,
   onSelectChapter,
   onOpenParseDialog,
+  onOpenExtendDialog,
   isParsing,
   parseJob,
   isFormatting,
@@ -398,6 +401,21 @@ export function WorkspaceTopBar({
                 >
                   <RiSparklingLine className="h-4 w-4 text-neutral-500" />
                   <span>Detect speakers</span>
+                </button>
+              )}
+
+              {onOpenExtendDialog && hasChapters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    onOpenExtendDialog();
+                  }}
+                  className="w-full text-left px-3 py-2 rounded-lg text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 flex items-center gap-2.5 transition-colors cursor-pointer"
+                  title="Append newly downloaded chapters without affecting existing tags or audio"
+                >
+                  <RiFileAddLine className="h-4 w-4 text-neutral-500" />
+                  <span>Extend novel (add chapters)</span>
                 </button>
               )}
 

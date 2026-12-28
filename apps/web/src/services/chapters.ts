@@ -13,6 +13,9 @@ import type {
   ChapterPreflightAudioDto,
   ChapterPreflightAudioResponse,
   ChapterQualityReport,
+  ExtendProjectOptionsDto,
+  ExtendProjectPreviewData,
+  ExtendProjectResponseData,
   FormatOptionsDto,
   FormatResponseData,
   GenerateBatchAudioDto,
@@ -98,6 +101,50 @@ export async function getFormatJobStatus(
 ): Promise<ParseJob | null> {
   const response = await apiClient.get<ApiResponse<ParseJob | null>>(
     `/projects/${projectId}/format/status`,
+  );
+  return response.data.data;
+}
+
+export async function previewExtendProject(
+  projectId: string,
+  options: ExtendProjectOptionsDto,
+): Promise<ExtendProjectPreviewData> {
+  const response = await apiClient.post<ApiResponse<ExtendProjectPreviewData>>(
+    `/projects/${projectId}/extend/preview`,
+    options,
+    { timeout: 180_000 },
+  );
+  return response.data.data;
+}
+
+export async function extendProject(
+  projectId: string,
+  options: ExtendProjectOptionsDto,
+): Promise<ExtendProjectResponseData> {
+  const response = await apiClient.post<ApiResponse<ExtendProjectResponseData>>(
+    `/projects/${projectId}/extend`,
+    options,
+    { timeout: 300_000 },
+  );
+  return response.data.data;
+}
+
+export async function startExtendJob(
+  projectId: string,
+  options: ExtendProjectOptionsDto,
+): Promise<ParseJob> {
+  const response = await apiClient.post<ApiResponse<ParseJob>>(
+    `/projects/${projectId}/extend?background=true`,
+    options,
+  );
+  return response.data.data;
+}
+
+export async function getExtendJobStatus(
+  projectId: string,
+): Promise<ParseJob | null> {
+  const response = await apiClient.get<ApiResponse<ParseJob | null>>(
+    `/projects/${projectId}/extend/status`,
   );
   return response.data.data;
 }

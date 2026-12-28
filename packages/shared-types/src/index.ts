@@ -225,6 +225,57 @@ export interface FormatResponseData {
   message: string;
 }
 
+export interface ExtendProjectOptionsDto {
+  attachment_id: string;
+  parse_options?: ParseOptionsDto;
+  deduplicate_mode?: "auto" | "append_all";
+  start_after_chapter_number?: number | null;
+  include_front_matter?: boolean;
+  auto_format?: boolean;
+  format_options?: FormatOptionsDto;
+}
+
+export interface ExtendChapterPreviewItem {
+  source_index: number;
+  parsed_chapter_number: number | null;
+  assigned_chapter_number: number | null;
+  title: string;
+  word_count: number;
+  action: "append" | "skip";
+  skip_reason: string | null;
+}
+
+export interface ExtendProjectPreviewData {
+  project_id: string;
+  attachment_id: string;
+  filename: string;
+  existing_chapters_count: number;
+  existing_max_chapter_number: number;
+  parsed_chapters_count: number;
+  to_append_count: number;
+  to_skip_count: number;
+  first_new_chapter_number: number | null;
+  last_new_chapter_number: number | null;
+  first_new_chapter_title: string | null;
+  last_new_chapter_title: string | null;
+  chapters_preview: ExtendChapterPreviewItem[];
+}
+
+export interface ExtendProjectResponseData {
+  project_id: string;
+  attachment_id: string;
+  existing_chapters_count: number;
+  appended_chapters_count: number;
+  skipped_chapters_count: number;
+  appended_segments_count: number;
+  formatted_segments_count: number;
+  total_chapters_count: number;
+  first_new_chapter_number: number | null;
+  last_new_chapter_number: number | null;
+  appended_chapter_ids: string[];
+  message: string;
+}
+
 export interface TaggingJobOptionsDto {
   chapter_ids?: string[];
   start_chapter?: number;
