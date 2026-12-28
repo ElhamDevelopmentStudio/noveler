@@ -814,6 +814,8 @@ async def _run_ai_diagnosis_on_snapshot(
         "}"
     )
 
+    from app.services.llm_client import StructuredLLMClient
+
     base_url = (
         (getattr(settings, "DEEPSEEK_BASE_URL", None) or "https://api.deepseek.com")
         .strip()
@@ -821,13 +823,40 @@ async def _run_ai_diagnosis_on_snapshot(
     )
     if base_url.endswith("/chat/completions"):
         api_url = base_url
-    elif base_url.endswith("/v1"):
+    elif base_url.endswith(("/v1", "/v2", "/openai")):
         api_url = f"{base_url}/chat/completions"
     else:
         api_url = f"{base_url}/v1/chat/completions"
+    model_name = StructuredLLMClient.resolve_model_name(
+        base_url, settings.DEEPSEEK_MODEL or "deepseek-chat"
+    )
+    request_body: dict[str, Any] = {
+        "model": model_name,
+        "temperature": 0.1,
+        "max_tokens": 1200,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": json.dumps(snapshot, ensure_ascii=False)},
+        ],
+    }
+    base_l = base_url.lower()
+    model_l = model_name.lower()
+    if settings.DEEPSEEK_DISABLE_THINKING:
+        if "googleapis.com" in base_l and "gemini-2.5" in model_l and "pro" not in model_l:
+            request_body["reasoning_effort"] = "none"
+        elif (
+            "modelarts" in base_l
+            or "v4" in model_l
+            or "r1" in model_l
+            or "reasoner" in model_l
+            or "thinking" in model_l
+        ):
+            request_body["thinking"] = {"type": "disabled"}
 
+    max_attempts = max(1, int(settings.LLM_MAX_NETWORK_ATTEMPTS))
     last_err: str | None = None
-    for attempt in range(1, 3):
+    for attempt in range(1, max_attempts + 1):
         try:
             async with httpx.AsyncClient(timeout=35.0) as client:
                 resp = await client.post(
@@ -836,22 +865,16 @@ async def _run_ai_diagnosis_on_snapshot(
                         "Authorization": f"Bearer {api_key}",
                         "Content-Type": "application/json",
                     },
-                    json={
-                        "model": settings.DEEPSEEK_MODEL or "deepseek-chat",
-                        "temperature": 0.1,
-                        "max_tokens": 1200,
-                        "response_format": {"type": "json_object"},
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": json.dumps(snapshot, ensure_ascii=False)},
-                        ],
-                    },
+                    json=request_body,
                 )
             if resp.status_code >= 500 or resp.status_code == 429:
                 last_err = f"HTTP {resp.status_code}"
-                if attempt < 2:
+                if attempt < max_attempts:
                     await asyncio.sleep(1.5)
                     continue
+                break
+            if 400 <= resp.status_code < 500:
+                last_err = f"HTTP {resp.status_code}"
                 break
             resp.raise_for_status()
             content = resp.json()["choices"][0]["message"]["content"] or "{}"
@@ -867,9 +890,12 @@ async def _run_ai_diagnosis_on_snapshot(
                     False,
                     parsed,
                 )
+        except httpx.TimeoutException as exc:
+            last_err = str(exc)[:180] or "timeout"
+            break
         except Exception as exc:
             last_err = str(exc)[:180]
-            if attempt < 2:
+            if attempt < max_attempts:
                 await asyncio.sleep(1.5)
                 continue
 

@@ -124,6 +124,10 @@ class Settings(BaseSettings):
     DEEPSEEK_TIMEOUT_SECONDS: float = 180.0
     DEEPSEEK_MAX_TOKENS: int = 16384
     DEEPSEEK_DISABLE_THINKING: bool = True
+    # Conservative retry budgets to prevent paid-API token leaks
+    LLM_MAX_NETWORK_ATTEMPTS: int = 2
+    LLM_MAX_VALIDATION_RETRIES: int = 1
+    LLM_MAX_CHAPTER_RETRIES: int = 1
     TAGGING_CONCURRENCY: int = 4
     TAGGING_WINDOW_SIZE: int = 60
 

@@ -112,8 +112,8 @@ class StructuredLLMClient:
         temperature: float = 0.1,
         max_tokens: int | None = None,
         timeout_seconds: float | None = None,
-        max_network_attempts: int = 4,
-        max_validation_retries: int = 2,
+        max_network_attempts: int | None = None,
+        max_validation_retries: int | None = None,
     ) -> tuple[T, dict[str, int]]:
         """
         Execute an OpenAI-compatible JSON completion and validate against `response_model`.
@@ -151,6 +151,22 @@ class StructuredLLMClient:
         model_name = cls.resolve_model_name(settings.DEEPSEEK_BASE_URL, settings.DEEPSEEK_MODEL)
         effective_timeout = timeout_seconds or settings.DEEPSEEK_TIMEOUT_SECONDS
         effective_max_tokens = max_tokens or settings.DEEPSEEK_MAX_TOKENS
+        effective_network_attempts = max(
+            1,
+            int(
+                max_network_attempts
+                if max_network_attempts is not None
+                else settings.LLM_MAX_NETWORK_ATTEMPTS
+            ),
+        )
+        effective_validation_retries = max(
+            0,
+            int(
+                max_validation_retries
+                if max_validation_retries is not None
+                else settings.LLM_MAX_VALIDATION_RETRIES
+            ),
+        )
 
         total_usage = {
             "prompt_tokens": 0,
@@ -162,7 +178,7 @@ class StructuredLLMClient:
 
         last_validation_error: str | None = None
 
-        for val_attempt in range(max_validation_retries + 1):
+        for val_attempt in range(effective_validation_retries + 1):
             raw_content, usage = await cls._post_chat_completion(
                 endpoint_url=endpoint_url,
                 headers=headers,
@@ -171,7 +187,7 @@ class StructuredLLMClient:
                 temperature=temperature,
                 max_tokens=effective_max_tokens,
                 timeout_seconds=effective_timeout,
-                max_attempts=max_network_attempts,
+                max_attempts=effective_network_attempts,
             )
             for k in total_usage:
                 total_usage[k] += usage.get(k, 0)
@@ -187,17 +203,17 @@ class StructuredLLMClient:
                     "StructuredLLMClient validation failed for %s (attempt %d/%d): %s",
                     response_model.__name__,
                     val_attempt + 1,
-                    max_validation_retries + 1,
+                    effective_validation_retries + 1,
                     last_validation_error[:300],
                 )
-                if val_attempt < max_validation_retries:
-                    messages.append({"role": "assistant", "content": cleaned[:4000] or "{}"})
+                if val_attempt < effective_validation_retries:
+                    messages.append({"role": "assistant", "content": cleaned[:1500] or "{}"})
                     messages.append(
                         {
                             "role": "user",
                             "content": (
                                 "Your previous JSON response failed schema validation with the following error:\n"
-                                f"{last_validation_error[:1200]}\n\n"
+                                f"{last_validation_error[:1000]}\n\n"
                                 "Please fix the issues and return strictly valid JSON matching the schema."
                             ),
                         }
@@ -205,7 +221,7 @@ class StructuredLLMClient:
                     continue
 
         raise LLMClientError(
-            f"LLM output failed {response_model.__name__} validation after {max_validation_retries + 1} attempts: {last_validation_error}",
+            f"LLM output failed {response_model.__name__} validation after {effective_validation_retries + 1} attempts: {last_validation_error}",
             error_type="validation_error",
             status_code=502,
         )
@@ -230,18 +246,21 @@ class StructuredLLMClient:
             "max_tokens": max_tokens,
             "response_format": {"type": "json_object"},
         }
-        # Disable chain-of-thought reasoning tokens on thinking-by-default endpoints (e.g. ModelArts deepseek-v4.1-flash)
-        # so the model outputs structured JSON immediately instead of exhausting max_tokens in reasoning_content.
+        # Disable chain-of-thought reasoning tokens on thinking-by-default endpoints so the model
+        # outputs structured JSON immediately instead of burning paid output tokens in hidden reasoning.
         base_l = (settings.DEEPSEEK_BASE_URL or "").lower()
         model_l = (model_name or "").lower()
-        if settings.DEEPSEEK_DISABLE_THINKING and (
-            "modelarts" in base_l
-            or "v4" in model_l
-            or "r1" in model_l
-            or "reasoner" in model_l
-            or "thinking" in model_l
-        ):
-            request_body["thinking"] = {"type": "disabled"}
+        if settings.DEEPSEEK_DISABLE_THINKING:
+            if "googleapis.com" in base_l and "gemini-2.5" in model_l and "pro" not in model_l:
+                request_body["reasoning_effort"] = "none"
+            elif (
+                "modelarts" in base_l
+                or "v4" in model_l
+                or "r1" in model_l
+                or "reasoner" in model_l
+                or "thinking" in model_l
+            ):
+                request_body["thinking"] = {"type": "disabled"}
 
         from app.core.http import get_http_client
 
@@ -345,12 +364,10 @@ class StructuredLLMClient:
                     return raw_content, usage
 
             except httpx.TimeoutException as exc:
-                if attempt < max_attempts:
-                    await asyncio.sleep(min(backoff, 30.0))
-                    backoff = min(backoff * 2, 30.0)
-                    continue
+                # Do not blindly retry long timeouts: the provider often already processed
+                # and billed the input/output tokens.
                 raise LLMClientError(
-                    f"LLM API request timed out after {max_attempts} attempts (timeout={timeout_seconds:.0f}s).",
+                    f"LLM API request timed out (timeout={timeout_seconds:.0f}s).",
                     error_type="timeout",
                     status_code=504,
                 ) from exc

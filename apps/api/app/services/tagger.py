@@ -1950,22 +1950,25 @@ class StageBTaggingService:
             "max_tokens": settings.DEEPSEEK_MAX_TOKENS,
             "response_format": {"type": "json_object"},
         }
-        # Disable chain-of-thought reasoning tokens on thinking-by-default endpoints (e.g. ModelArts deepseek-v4.1-flash)
-        # so the model outputs structured JSON immediately instead of exhausting max_tokens in reasoning_content.
+        # Disable chain-of-thought reasoning tokens on thinking-by-default endpoints so the model
+        # outputs structured JSON immediately instead of burning paid output tokens in hidden reasoning.
         base_l = (settings.DEEPSEEK_BASE_URL or "").lower()
         model_l = (model_name or "").lower()
-        if settings.DEEPSEEK_DISABLE_THINKING and (
-            "modelarts" in base_l
-            or "v4" in model_l
-            or "r1" in model_l
-            or "reasoner" in model_l
-            or "thinking" in model_l
-        ):
-            request_body["thinking"] = {"type": "disabled"}
+        if settings.DEEPSEEK_DISABLE_THINKING:
+            if "googleapis.com" in base_l and "gemini-2.5" in model_l and "pro" not in model_l:
+                request_body["reasoning_effort"] = "none"
+            elif (
+                "modelarts" in base_l
+                or "v4" in model_l
+                or "r1" in model_l
+                or "reasoner" in model_l
+                or "thinking" in model_l
+            ):
+                request_body["thinking"] = {"type": "disabled"}
 
         endpoint_url = cls._resolve_chat_completions_url(settings.DEEPSEEK_BASE_URL)
         request_timeout = settings.DEEPSEEK_TIMEOUT_SECONDS
-        max_attempts = 5
+        max_attempts = max(1, int(settings.LLM_MAX_NETWORK_ATTEMPTS))
         backoff = 4.0
 
         for attempt in range(1, max_attempts + 1):
@@ -1988,6 +1991,20 @@ class StageBTaggingService:
                             "DeepSeek account has insufficient balance / tokens exhausted (HTTP 402 Payment Required).",
                             error_type="quota_error",
                             status_code=402,
+                        )
+                    if resp.status_code == 403:
+                        err_body = (resp.text or "").strip()[:500]
+                        raise DeepSeekAPIError(
+                            f"LLM API rejected request (HTTP 403 Forbidden): {err_body or 'access denied or account frozen'}",
+                            error_type="forbidden",
+                            status_code=403,
+                        )
+                    if 400 <= resp.status_code < 500 and resp.status_code != 429:
+                        err_body = (resp.text or "").strip()[:500]
+                        raise DeepSeekAPIError(
+                            f"LLM API returned HTTP {resp.status_code}: {err_body}",
+                            error_type="client_error",
+                            status_code=resp.status_code,
                         )
                     if resp.status_code == 429 or resp.status_code >= 500:
                         if attempt < max_attempts:
@@ -2449,18 +2466,9 @@ class StageBTaggingService:
                     return clean_decisions, usage
 
             except httpx.TimeoutException as exc:
-                if attempt < max_attempts:
-                    wait_seconds = 10.0 if attempt == 1 else 65.0
-                    logger.warning(
-                        "LLM API request timed out. Waiting %.1fs before retrying (attempt %d/%d)...",
-                        wait_seconds,
-                        attempt,
-                        max_attempts,
-                    )
-                    await asyncio.sleep(wait_seconds)
-                    continue
+                # Avoid retrying long timeouts so we don't double-bill requests the provider already processed.
                 raise DeepSeekAPIError(
-                    f"LLM API request timed out after {max_attempts} attempts (connection exceeded {request_timeout:.0f}s).",
+                    f"LLM API request timed out (connection exceeded {request_timeout:.0f}s).",
                     error_type="timeout",
                 ) from exc
             except httpx.NetworkError as exc:
@@ -3311,11 +3319,11 @@ class StageBTaggingService:
                     window = win_info["segments"]
                     start_idx = win_info["start_idx"]
                     is_new_scene = win_info["is_new_scene"]
-                    target_ids = (
-                        {s.id for s in window if s.id not in processed_segment_ids}
-                        if start_idx > 0
-                        else None
-                    )
+                    unprocessed_ids = {s.id for s in window if s.id not in processed_segment_ids}
+                    if not unprocessed_ids:
+                        # Window was already tagged (e.g. earlier attempt or resume) — never re-bill it
+                        continue
+                    target_ids = unprocessed_ids if start_idx > 0 else None
 
                     # If starting a new scene, wipe prior conversational context to prevent character bleed
                     prior_context = [] if is_new_scene else chap_decisions
@@ -3606,30 +3614,67 @@ class StageBTaggingService:
                             job.processed_chapters = processed_chapters_count
                             await db.commit()
 
+            fatal_abort_error: DeepSeekAPIError | None = None
+            max_chapter_attempts = max(1, int(settings.LLM_MAX_CHAPTER_RETRIES))
+            non_retryable_error_types = {
+                "auth_error",
+                "quota_error",
+                "forbidden",
+                "client_error",
+                "malformed_response",
+                "timeout",
+            }
+            fatal_account_error_types = {"auth_error", "quota_error", "forbidden"}
+
             async def _worker(chap_idx: int, chapter: ChapterModel) -> None:
-                nonlocal processed_chapters_count
+                nonlocal processed_chapters_count, fatal_abort_error
                 async with sem:
-                    for attempt in range(3):
+                    if fatal_abort_error is not None:
+                        failed_chapters.append(
+                            {
+                                "chapter_id": chapter.id,
+                                "chapter_number": chapter.chapter_number,
+                                "title": chapter.title,
+                                "error": f"Aborted after fatal LLM API error: {fatal_abort_error}",
+                            }
+                        )
+                        return
+
+                    for attempt in range(max_chapter_attempts):
                         try:
                             await _process_chapter(chap_idx, chapter)
                             return
                         except asyncio.CancelledError:
                             raise
                         except Exception as chap_err:
-                            if attempt < 2:
+                            is_non_retryable = (
+                                isinstance(chap_err, DeepSeekAPIError)
+                                and chap_err.error_type in non_retryable_error_types
+                            )
+                            if (
+                                isinstance(chap_err, DeepSeekAPIError)
+                                and chap_err.error_type in fatal_account_error_types
+                            ):
+                                fatal_abort_error = chap_err
+                            if attempt + 1 < max_chapter_attempts and not is_non_retryable:
                                 logger.warning(
-                                    "Transient error processing Chapter %s (attempt %d/3): %s; retrying in 3s...",
+                                    "Transient error processing Chapter %s (attempt %d/%d): %s; retrying in 3s...",
                                     chapter.chapter_number,
                                     attempt + 1,
+                                    max_chapter_attempts,
                                     chap_err,
                                 )
                                 await asyncio.sleep(3)
                             else:
                                 logger.exception(
-                                    "Tagging failed for Chapter %s ('%s') after 3 attempts: %s; continuing to next chapter",
+                                    "Tagging failed for Chapter %s ('%s') after %d attempt(s): %s; %s",
                                     chapter.chapter_number,
                                     chapter.title,
+                                    attempt + 1,
                                     chap_err,
+                                    "aborting remaining chapters"
+                                    if fatal_abort_error is not None
+                                    else "continuing to next chapter",
                                 )
                                 failed_chapters.append(
                                     {
@@ -3660,6 +3705,7 @@ class StageBTaggingService:
                                             chapter.chapter_number,
                                             fail_save_err,
                                         )
+                                return
 
             tasks = [_worker(chap_idx, chapter) for chap_idx, chapter in enumerate(chapters)]
             await asyncio.gather(*tasks)
