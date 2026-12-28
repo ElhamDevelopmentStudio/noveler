@@ -40,6 +40,10 @@ from app.schemas.chapter import (
     ChapterSummaryResponse,
     ChapterTextSaveSchema,
     ChapterUpdateSchema,
+    ExtendChapterPreviewItem,
+    ExtendProjectOptionsSchema,
+    ExtendProjectPreviewResponse,
+    ExtendProjectResponse,
     FormatScriptResponse,
     FormatScriptSchema,
     GenerateBatchAudioResponse,
@@ -307,6 +311,406 @@ class ChapterService:
             total_batches=total_batches,
             total_words=total_words,
             chapters=summaries,
+        )
+
+    @staticmethod
+    def _normalize_extend_title(title: str | None) -> str:
+        return re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
+
+    @classmethod
+    async def _plan_extend_chapters(
+        cls,
+        project_id: str,
+        options: ExtendProjectOptionsSchema,
+        db: AsyncSession,
+    ) -> tuple[
+        ProjectModel,
+        Any,
+        int,
+        int,
+        int,
+        list[dict[str, Any]],
+        list[ExtendChapterPreviewItem],
+    ]:
+        """
+        Deterministically plan which parsed chapters from `options.attachment_id`
+        will be appended vs skipped without modifying any database state.
+        """
+        from app.services.attachment import AttachmentService
+
+        project = await db.get(ProjectModel, project_id)
+        if not project:
+            raise NotFoundError(f"Project with ID '{project_id}' not found")
+
+        attachment = await AttachmentService.get_attachment_by_id(options.attachment_id, db)
+        if not attachment:
+            raise NotFoundError(f"Manuscript attachment '{options.attachment_id}' not found")
+
+        existing_stmt = (
+            select(
+                ChapterModel.chapter_number,
+                ChapterModel.order_index,
+                ChapterModel.title,
+            )
+            .where(ChapterModel.project_id == project_id)
+            .order_by(ChapterModel.order_index.asc())
+        )
+        existing_rows = (await db.execute(existing_stmt)).all()
+        existing_count = len(existing_rows)
+        existing_numbers = {int(r[0]) for r in existing_rows}
+        max_existing_num = max(existing_numbers, default=0)
+        max_existing_order = max((int(r[1]) for r in existing_rows), default=-1)
+        existing_titles = {
+            cls._normalize_extend_title(r[2])
+            for r in existing_rows
+            if r[2] and not re.match(r"^chapter\s+\d+$", str(r[2]).strip(), re.IGNORECASE)
+        }
+
+        parsed_chapters = await ManuscriptParserService.get_attachment_chapter_data(
+            attachment, options.parse_options
+        )
+
+        to_append: list[dict[str, Any]] = []
+        preview_items: list[ExtendChapterPreviewItem] = []
+        next_number = max_existing_num
+        seen_new_numbers: set[int] = set()
+
+        for src_idx, chap_data in enumerate(parsed_chapters):
+            raw_title = (chap_data.get("title") or "").strip()[:500]
+            raw_text = chap_data.get("text") or ""
+            words = len(raw_text.split())
+            explicit_num = ManuscriptParserService.extract_explicit_chapter_number(raw_title)
+            norm_title = cls._normalize_extend_title(raw_title)
+
+            skip_reason: str | None = None
+            if (
+                chap_data.get("number") == 0
+                and not options.include_front_matter
+                and existing_count > 0
+            ):
+                skip_reason = "Front matter skipped when extending an existing novel"
+            elif (
+                options.start_after_chapter_number is not None
+                and explicit_num is not None
+                and explicit_num <= options.start_after_chapter_number
+            ):
+                skip_reason = (
+                    f"Chapter {explicit_num} is at or before cutoff ({options.start_after_chapter_number})"
+                )
+            elif options.deduplicate_mode == "auto":
+                if explicit_num is not None and (
+                    explicit_num in existing_numbers or explicit_num <= max_existing_num
+                ):
+                    skip_reason = f"Chapter {explicit_num} already exists in project (max #{max_existing_num})"
+                elif explicit_num is not None and explicit_num in seen_new_numbers:
+                    skip_reason = f"Duplicate Chapter {explicit_num} within uploaded file"
+                elif norm_title and norm_title in existing_titles:
+                    skip_reason = "Matching chapter title already exists in project"
+
+            if skip_reason:
+                preview_items.append(
+                    ExtendChapterPreviewItem(
+                        source_index=src_idx,
+                        parsed_chapter_number=explicit_num,
+                        assigned_chapter_number=None,
+                        title=raw_title or f"Section {src_idx + 1}",
+                        word_count=words,
+                        action="skip",
+                        skip_reason=skip_reason,
+                    )
+                )
+                continue
+
+            if (
+                options.deduplicate_mode == "auto"
+                and explicit_num is not None
+                and explicit_num > next_number
+                and explicit_num not in existing_numbers
+                and explicit_num not in seen_new_numbers
+            ):
+                assigned_num = explicit_num
+            else:
+                assigned_num = next_number + 1
+
+            next_number = max(next_number, assigned_num)
+            seen_new_numbers.add(assigned_num)
+            clean_title = raw_title or f"Chapter {assigned_num}"
+
+            to_append.append(
+                {
+                    "number": assigned_num,
+                    "title": clean_title,
+                    "text": raw_text,
+                    "words": words,
+                }
+            )
+            preview_items.append(
+                ExtendChapterPreviewItem(
+                    source_index=src_idx,
+                    parsed_chapter_number=explicit_num,
+                    assigned_chapter_number=assigned_num,
+                    title=clean_title,
+                    word_count=words,
+                    action="append",
+                    skip_reason=None,
+                )
+            )
+
+        return (
+            project,
+            attachment,
+            existing_count,
+            max_existing_num,
+            max_existing_order,
+            to_append,
+            preview_items,
+        )
+
+    @classmethod
+    async def preview_extend_project(
+        cls,
+        project_id: str,
+        options: ExtendProjectOptionsSchema,
+        db: AsyncSession,
+    ) -> ExtendProjectPreviewResponse:
+        """Dry-run preview of extending a novel with new chapters from an attachment."""
+        (
+            project,
+            attachment,
+            existing_count,
+            max_existing_num,
+            _max_existing_order,
+            to_append,
+            preview_items,
+        ) = await cls._plan_extend_chapters(project_id, options, db)
+
+        to_skip_count = len(preview_items) - len(to_append)
+        return ExtendProjectPreviewResponse(
+            project_id=project.id,
+            attachment_id=attachment.id,
+            filename=attachment.filename or "manuscript.txt",
+            existing_chapters_count=existing_count,
+            existing_max_chapter_number=max_existing_num,
+            parsed_chapters_count=len(preview_items),
+            to_append_count=len(to_append),
+            to_skip_count=to_skip_count,
+            first_new_chapter_number=to_append[0]["number"] if to_append else None,
+            last_new_chapter_number=to_append[-1]["number"] if to_append else None,
+            first_new_chapter_title=to_append[0]["title"] if to_append else None,
+            last_new_chapter_title=to_append[-1]["title"] if to_append else None,
+            chapters_preview=preview_items,
+        )
+
+    @classmethod
+    async def extend_project(
+        cls,
+        project_id: str,
+        options: ExtendProjectOptionsSchema,
+        db: AsyncSession,
+        progress_callback: Any | None = None,
+    ) -> ExtendProjectResponse:
+        """
+        Non-destructively append newly parsed chapters from an uploaded attachment
+        onto an existing project without touching any existing chapters, segments,
+        speaker tags, characters, or synthesized audio takes.
+        Optionally formats only the newly appended segments in-place.
+        """
+        (
+            project,
+            attachment,
+            existing_count,
+            _max_existing_num,
+            max_existing_order,
+            to_append,
+            preview_items,
+        ) = await cls._plan_extend_chapters(project_id, options, db)
+
+        skipped_count = len(preview_items) - len(to_append)
+        if not to_append:
+            return ExtendProjectResponse(
+                project_id=project.id,
+                attachment_id=attachment.id,
+                existing_chapters_count=existing_count,
+                appended_chapters_count=0,
+                skipped_chapters_count=skipped_count,
+                appended_segments_count=0,
+                formatted_segments_count=0,
+                total_chapters_count=existing_count,
+                first_new_chapter_number=None,
+                last_new_chapter_number=None,
+                appended_chapter_ids=[],
+                message=(
+                    f"No new chapters to append ({skipped_count} chapter(s) already exist in this project)."
+                ),
+            )
+
+        if attachment.claimed_at is None:
+            attachment.claimed_at = datetime.now(UTC)
+
+        format_clean_opts = ParseOptionsSchema(
+            remove_whitespace=options.format_options.remove_whitespace,
+            normalize_paragraphs=options.format_options.normalize_paragraphs,
+            fix_punctuation_spacing=options.format_options.fix_punctuation_spacing,
+            speak_unambiguous_numbers=options.format_options.speak_unambiguous_numbers,
+        )
+
+        total_to_append = len(to_append)
+        total_segs_written = 0
+        formatted_segments_count = 0
+        appended_chapter_ids: list[str] = []
+        pending_chapters: list[ChapterModel] = []
+        pending_segments: list[ScriptSegmentModel] = []
+        CHAPTER_FLUSH_BATCH = 50
+        SEGMENT_FLUSH_BATCH = 1000
+
+        async def _flush_pending(processed_chaps: int) -> None:
+            nonlocal total_segs_written
+            if pending_chapters:
+                db.add_all(pending_chapters)
+                await db.flush()
+                pending_chapters.clear()
+            if pending_segments:
+                for i in range(0, len(pending_segments), SEGMENT_FLUSH_BATCH):
+                    chunk = pending_segments[i : i + SEGMENT_FLUSH_BATCH]
+                    db.add_all(chunk)
+                    await db.flush()
+                    for s in chunk:
+                        db.expunge(s)
+                    total_segs_written += len(chunk)
+                pending_segments.clear()
+            if progress_callback:
+                pct = 10.0 + (processed_chaps / max(1, total_to_append)) * 88.0
+                await progress_callback(
+                    db=db,
+                    processed_chapters=processed_chaps,
+                    total_chapters=total_to_append,
+                    processed_segments=total_segs_written,
+                    total_segments=total_segs_written,
+                    progress_percent=pct,
+                    current_step=(
+                        f"Appended {processed_chaps}/{total_to_append} new chapters "
+                        f"({total_segs_written} segments)..."
+                    ),
+                )
+            await asyncio.sleep(0)
+
+        for idx, chap_data in enumerate(to_append):
+            chap_num = int(chap_data["number"])
+            raw_text = chap_data["text"]
+            segments_data = ManuscriptParserService.segment_text(raw_text, options.parse_options)
+
+            chapter_id = str(uuid.uuid4())
+            appended_chapter_ids.append(chapter_id)
+            chapter_segs: list[ScriptSegmentModel] = []
+            chapter_words = 0
+
+            for seg_idx, parsed_seg in enumerate(segments_data):
+                seg_text = parsed_seg.text or ""
+                if options.auto_format:
+                    formatted = ManuscriptParserService.clean_text(seg_text, format_clean_opts)
+                    if options.format_options.normalize_dialogue_quotes:
+                        formatted = ManuscriptParserService.normalize_dialogue_quotes(formatted)
+                    if formatted != seg_text:
+                        formatted_segments_count += 1
+                        seg_text = formatted
+
+                chapter_words += len(seg_text.split())
+                seg_speaker = (
+                    parsed_seg.speaker
+                    if parsed_seg.speaker
+                    else ("Narrator" if not parsed_seg.is_dialogue else None)
+                )
+                seg_gender = (
+                    parsed_seg.speaker_gender
+                    if parsed_seg.speaker_gender
+                    else ("neutral" if not parsed_seg.is_dialogue else None)
+                )
+
+                chapter_segs.append(
+                    ScriptSegmentModel(
+                        id=str(uuid.uuid4()),
+                        chapter_id=chapter_id,
+                        order_index=seg_idx,
+                        text=seg_text,
+                        delivery_type=str(parsed_seg.delivery_type)[:30]
+                        if parsed_seg.delivery_type
+                        else "narration",
+                        continuation_type=str(parsed_seg.continuation_type)[:30]
+                        if parsed_seg.continuation_type
+                        else "none",
+                        parent_turn_id=parsed_seg.parent_turn_id,
+                        dialogue_chain_id=parsed_seg.dialogue_chain_id,
+                        raw_speaker_tag=str(parsed_seg.raw_speaker_tag)[:100]
+                        if parsed_seg.raw_speaker_tag
+                        else None,
+                        is_dialogue=bool(parsed_seg.is_dialogue),
+                        is_internal_thought=bool(parsed_seg.is_internal_thought),
+                        speaker=str(seg_speaker)[:255] if seg_speaker else None,
+                        speaker_gender=str(seg_gender)[:50] if seg_gender else None,
+                        emotion=None,
+                        character_id=None,
+                        audio_status="pending",
+                    )
+                )
+
+            words = chapter_words or int(chap_data["words"])
+            duration_sec = max(60, int((words / WORDS_PER_MINUTE) * 60))
+            batch_num = ManuscriptParserService.compute_batch_number(chap_num)
+
+            chapter = ChapterModel(
+                id=chapter_id,
+                project_id=project.id,
+                chapter_number=chap_num,
+                batch_number=batch_num,
+                title=chap_data["title"],
+                order_index=max_existing_order + 1 + idx,
+                word_count=words,
+                estimated_duration_seconds=duration_sec,
+                status="parsed",
+            )
+            pending_chapters.append(chapter)
+            pending_segments.extend(chapter_segs)
+
+            if (idx + 1) % CHAPTER_FLUSH_BATCH == 0:
+                await _flush_pending(idx + 1)
+
+        if pending_chapters or pending_segments:
+            await _flush_pending(total_to_append)
+
+        from app.services.project import ProjectService
+
+        await ProjectService.recompute_project_status(project.id, db)
+        await db.commit()
+
+        first_num = int(to_append[0]["number"])
+        last_num = int(to_append[-1]["number"])
+        logger.info(
+            "Extended project %s with %d new chapter(s) (#%d-#%d, %d segments, %d formatted; skipped %d)",
+            project_id,
+            total_to_append,
+            first_num,
+            last_num,
+            total_segs_written,
+            formatted_segments_count,
+            skipped_count,
+        )
+
+        return ExtendProjectResponse(
+            project_id=project.id,
+            attachment_id=attachment.id,
+            existing_chapters_count=existing_count,
+            appended_chapters_count=total_to_append,
+            skipped_chapters_count=skipped_count,
+            appended_segments_count=total_segs_written,
+            formatted_segments_count=formatted_segments_count,
+            total_chapters_count=existing_count + total_to_append,
+            first_new_chapter_number=first_num,
+            last_new_chapter_number=last_num,
+            appended_chapter_ids=appended_chapter_ids,
+            message=(
+                f"Appended {total_to_append} new chapter(s) (#{first_num}–#{last_num}) "
+                f"with {total_segs_written} segments."
+            ),
         )
 
     @staticmethod

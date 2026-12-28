@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from app.db.session import get_session_factory
 from app.models.parse_job import ParseJobModel
 from app.models.project import ProjectModel
-from app.schemas.chapter import FormatScriptSchema, ParseOptionsSchema
+from app.schemas.chapter import ExtendProjectOptionsSchema, FormatScriptSchema, ParseOptionsSchema
 from novelova_core.exceptions import NotFoundError
 from novelova_core.logging import setup_logger
 from sqlalchemy import select
@@ -344,3 +344,149 @@ class ParseJobService:
                     )
         finally:
             ACTIVE_PARSE_TASKS.pop(f"{project_id}_format", None)
+
+    @classmethod
+    async def start_extend_job(
+        cls,
+        project_id: str,
+        options: ExtendProjectOptionsSchema,
+        db: AsyncSession,
+    ) -> ParseJobModel:
+        """
+        Enqueue an asynchronous non-destructive novel extension background job.
+        Guarantees single-flight idempotency per project.
+        """
+        project = await db.get(ProjectModel, project_id)
+        if not project:
+            raise NotFoundError(f"Project '{project_id}' not found")
+
+        existing = await cls.get_latest_job(project_id, job_type="extend", db=db)
+        if existing and existing.status in ("pending", "running"):
+            task = ACTIVE_PARSE_TASKS.get(f"{project_id}_extend")
+            if task and not task.done():
+                return existing
+
+        job = ParseJobModel(
+            project_id=project_id,
+            job_type="extend",
+            status="pending",
+            total_chapters=0,
+            processed_chapters=0,
+            total_segments=0,
+            processed_segments=0,
+            progress_percent=0.0,
+            current_step="Novel extension queued...",
+            started_at=utc_now(),
+        )
+        db.add(job)
+        await db.commit()
+        await db.refresh(job)
+
+        task = asyncio.create_task(
+            cls._execute_extend_worker(job_id=job.id, project_id=project_id, options=options)
+        )
+        ACTIVE_PARSE_TASKS[f"{project_id}_extend"] = task
+
+        return job
+
+    @classmethod
+    async def _execute_extend_worker(
+        cls,
+        job_id: str,
+        project_id: str,
+        options: ExtendProjectOptionsSchema,
+    ) -> None:
+        """Background worker that non-destructively appends new chapters to an existing project."""
+        from app.services.chapter import ChapterService
+
+        factory = get_session_factory()
+
+        async def update_progress(
+            db: AsyncSession,
+            processed_chapters: int,
+            total_chapters: int,
+            processed_segments: int,
+            total_segments: int,
+            progress_percent: float,
+            current_step: str,
+        ):
+            is_sqlite = bool(db.bind and db.bind.dialect.name == "sqlite")
+            if is_sqlite:
+                j = await db.get(ParseJobModel, job_id)
+                if j:
+                    j.processed_chapters = processed_chapters
+                    j.total_chapters = total_chapters
+                    j.processed_segments = processed_segments
+                    j.total_segments = total_segments
+                    j.progress_percent = round(progress_percent, 1)
+                    j.current_step = current_step
+                    await db.flush()
+                return
+
+            async with factory() as progress_db:
+                j = await progress_db.get(ParseJobModel, job_id)
+                if j:
+                    j.processed_chapters = processed_chapters
+                    j.total_chapters = total_chapters
+                    j.processed_segments = processed_segments
+                    j.total_segments = total_segments
+                    j.progress_percent = round(progress_percent, 1)
+                    j.current_step = current_step
+                    await progress_db.commit()
+
+        try:
+            async with factory() as db:
+                job = await db.get(ParseJobModel, job_id)
+                if not job:
+                    return
+                job.status = "running"
+                job.started_at = utc_now()
+                job.current_step = "Extracting and deduplicating new chapters..."
+                await db.commit()
+
+                result = await ChapterService.extend_project(
+                    project_id=project_id,
+                    options=options,
+                    db=db,
+                    progress_callback=update_progress,
+                )
+
+                j = await db.get(ParseJobModel, job_id)
+                if j:
+                    j.status = "completed"
+                    j.processed_chapters = result.appended_chapters_count
+                    j.total_chapters = result.appended_chapters_count
+                    j.processed_segments = result.appended_segments_count
+                    j.total_segments = result.appended_segments_count
+                    j.progress_percent = 100.0
+                    j.current_step = result.message[:255]
+                    j.completed_at = utc_now()
+                    await db.commit()
+                proj = await db.get(ProjectModel, project_id)
+                if proj:
+                    from app.services.fcm_notifications import FcmNotificationService
+
+                    FcmNotificationService.notify_job_event_background(
+                        user_id=proj.user_id,
+                        title=f"Novel Extended: {proj.title}",
+                        body=result.message[:160],
+                        job_id=job_id,
+                        job_type="manuscript_extend",
+                        status="completed",
+                        project_id=project_id,
+                    )
+            logger.info(
+                "Background extend job %s for project %s completed successfully", job_id, project_id
+            )
+
+        except Exception as exc:
+            logger.error("Background extend job %s failed: %s", job_id, exc, exc_info=True)
+            async with factory() as db:
+                j = await db.get(ParseJobModel, job_id)
+                if j:
+                    j.status = "failed"
+                    j.error_message = str(exc)
+                    j.completed_at = utc_now()
+                    await db.commit()
+        finally:
+            ACTIVE_PARSE_TASKS.pop(f"{project_id}_extend", None)

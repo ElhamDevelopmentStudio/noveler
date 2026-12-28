@@ -107,6 +107,70 @@ class FormatScriptResponse(BaseModel):
     message: str
 
 
+class ExtendProjectOptionsSchema(BaseModel):
+    attachment_id: str = Field(..., min_length=1, description="Uploaded manuscript attachment ID")
+    parse_options: ParseOptionsSchema = Field(default_factory=ParseOptionsSchema)
+    deduplicate_mode: Literal["auto", "append_all"] = Field(
+        default="auto",
+        description="'auto' skips chapters already present in the project; 'append_all' appends every parsed chapter sequentially",
+    )
+    start_after_chapter_number: int | None = Field(
+        default=None,
+        ge=0,
+        description="Optional explicit cutoff: skip any chapter whose parsed number is <= this value",
+    )
+    include_front_matter: bool = Field(
+        default=False,
+        description="Whether to include unnumbered front matter from the uploaded file when extending",
+    )
+    auto_format: bool = Field(
+        default=True,
+        description="Automatically run TTS script formatting on newly appended chapters only",
+    )
+    format_options: FormatScriptSchema = Field(default_factory=FormatScriptSchema)
+
+
+class ExtendChapterPreviewItem(BaseModel):
+    source_index: int
+    parsed_chapter_number: int | None = None
+    assigned_chapter_number: int | None = None
+    title: str
+    word_count: int
+    action: Literal["append", "skip"]
+    skip_reason: str | None = None
+
+
+class ExtendProjectPreviewResponse(BaseModel):
+    project_id: str
+    attachment_id: str
+    filename: str
+    existing_chapters_count: int
+    existing_max_chapter_number: int
+    parsed_chapters_count: int
+    to_append_count: int
+    to_skip_count: int
+    first_new_chapter_number: int | None = None
+    last_new_chapter_number: int | None = None
+    first_new_chapter_title: str | None = None
+    last_new_chapter_title: str | None = None
+    chapters_preview: list[ExtendChapterPreviewItem] = Field(default_factory=list)
+
+
+class ExtendProjectResponse(BaseModel):
+    project_id: str
+    attachment_id: str
+    existing_chapters_count: int
+    appended_chapters_count: int
+    skipped_chapters_count: int
+    appended_segments_count: int
+    formatted_segments_count: int
+    total_chapters_count: int
+    first_new_chapter_number: int | None = None
+    last_new_chapter_number: int | None = None
+    appended_chapter_ids: list[str] = Field(default_factory=list)
+    message: str
+
+
 class ScriptSegmentResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

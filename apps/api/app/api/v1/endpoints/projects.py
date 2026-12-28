@@ -26,6 +26,9 @@ from app.schemas.chapter import (
     ChapterSummaryResponse,
     ChapterTextSaveSchema,
     ChapterUpdateSchema,
+    ExtendProjectOptionsSchema,
+    ExtendProjectPreviewResponse,
+    ExtendProjectResponse,
     FormatScriptResponse,
     FormatScriptSchema,
     GenerateBatchAudioResponse,
@@ -389,6 +392,78 @@ async def get_format_status(
     return ApiResponse(
         data=ParseJobResponse.model_validate(job) if job else None,
         message="Format job status retrieved",
+    )
+
+
+@router.post(
+    "/{project_id}/extend/preview",
+    response_model=ApiResponse[ExtendProjectPreviewResponse],
+    summary="Preview non-destructive novel extension chapters before committing",
+)
+async def preview_extend_project(
+    project_id: str,
+    payload: ExtendProjectOptionsSchema,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Dry-run parse of an uploaded extension file against existing chapters."""
+    data = await ChapterService.preview_extend_project(project_id, payload, db)
+    return ApiResponse(
+        data=data,
+        message="Novel extension preview computed",
+    )
+
+
+@router.post(
+    "/{project_id}/extend",
+    response_model=ApiResponse[ExtendProjectResponse | ParseJobResponse],
+    summary="Non-destructively append new chapters to an existing novel",
+)
+async def extend_project(
+    project_id: str,
+    payload: ExtendProjectOptionsSchema,
+    background: bool = Query(
+        default=False, description="Run novel extension asynchronously in background queue"
+    ),
+    response: Response = None,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Append newly parsed chapters from an uploaded manuscript attachment onto an existing
+    project without touching any existing chapters, segments, speaker tags, or audio takes.
+    """
+    if background:
+        if response:
+            response.status_code = status.HTTP_202_ACCEPTED
+        job = await ParseJobService.start_extend_job(project_id, payload, db)
+        return ApiResponse(
+            data=ParseJobResponse.model_validate(job),
+            message="Novel extension enqueued in background queue",
+        )
+
+    data = await ChapterService.extend_project(project_id, payload, db)
+    return ApiResponse(
+        data=data,
+        message=data.message,
+    )
+
+
+@router.get(
+    "/{project_id}/extend/status",
+    response_model=ApiResponse[ParseJobResponse | None],
+    summary="Get latest novel extension background job status",
+)
+async def get_extend_status(
+    project_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserModel = Depends(get_current_user),
+):
+    """Query real-time status and progress percentage for the project extend job."""
+    job = await ParseJobService.get_latest_job(project_id, job_type="extend", db=db)
+    return ApiResponse(
+        data=ParseJobResponse.model_validate(job) if job else None,
+        message="Extend job status retrieved",
     )
 
 

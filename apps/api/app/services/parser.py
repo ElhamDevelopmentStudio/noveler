@@ -1931,25 +1931,47 @@ class ManuscriptParserService:
         return chapters
 
     @classmethod
-    async def get_project_chapter_data(
+    def extract_explicit_chapter_number(cls, title: str | None) -> int | None:
+        """
+        Extract an explicit integer chapter number from a heading such as:
+        'Chapter 2883: Title', 'Ch. 2883 - Title', 'Episode 42', or '2883. Title'.
+        Returns None for unnumbered headings (Prologue, Epilogue, Front matter, etc.).
+        """
+        if not title:
+            return None
+        cleaned = STRIP_VOLUME_PREFIX_RE.sub("", title.strip()).strip()
+        m = re.match(
+            r"^(?:\[|【|\()?\s*(?:Chapter|Ch\.?|Episode|Ep\.?)\s*#?\s*(\d{1,6})\b",
+            cleaned,
+            re.IGNORECASE,
+        )
+        if m:
+            return int(m.group(1))
+        m_num = re.match(r"^(\d{1,6})\s*[\.:\-–—]\s+\S", cleaned)
+        if m_num:
+            return int(m_num.group(1))
+        return None
+
+    @classmethod
+    async def get_attachment_chapter_data(
         cls,
-        project: ProjectModel,
+        attachment: Any,
         options: ParseOptionsSchema,
     ) -> list[dict[str, Any]]:
         """
-        Locates the project's source file and parses it into structured chapters.
-        Raises ValidationError if manuscript is missing, empty, or unreadable.
+        Load any uploaded manuscript attachment and parse it into structured chapters.
+        Raises ValidationError if attachment is missing, empty, or unreadable.
         """
         from app.services.attachment import AttachmentService
 
-        if not project.manuscript_attachment:
-            raise ValidationError("No manuscript file has been uploaded for this project.")
+        if not attachment:
+            raise ValidationError("No manuscript file has been provided.")
 
-        content_bytes = await AttachmentService.get_attachment_bytes(project.manuscript_attachment)
+        content_bytes = await AttachmentService.get_attachment_bytes(attachment)
         if not content_bytes or len(content_bytes) == 0:
             raise ValidationError("The attached manuscript file is empty.")
 
-        filename = project.manuscript_attachment.filename or "manuscript.txt"
+        filename = attachment.filename or "manuscript.txt"
         raw_text = cls.read_manuscript_bytes(content_bytes, filename)
         if not raw_text.strip():
             raise ValidationError(f"Could not extract any readable text from '{filename}'.")
@@ -1959,3 +1981,18 @@ class ManuscriptParserService:
             raise ValidationError("No chapters could be parsed from the manuscript.")
 
         return chapters
+
+    @classmethod
+    async def get_project_chapter_data(
+        cls,
+        project: ProjectModel,
+        options: ParseOptionsSchema,
+    ) -> list[dict[str, Any]]:
+        """
+        Locates the project's source file and parses it into structured chapters.
+        Raises ValidationError if manuscript is missing, empty, or unreadable.
+        """
+        if not project.manuscript_attachment:
+            raise ValidationError("No manuscript file has been uploaded for this project.")
+
+        return await cls.get_attachment_chapter_data(project.manuscript_attachment, options)
