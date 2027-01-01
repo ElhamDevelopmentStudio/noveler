@@ -417,9 +417,12 @@ if (
         _gpu0_vram_gb = 0.0
     _shard_mode = None
     _max_shards = 1
+    _workers_per_gpu = 1
     if _avail_gpus >= 2:
         _shard_mode = "multi_gpu"
-        _max_shards = min(2, _avail_gpus)
+        if "{tts_model}" == "qwen3-tts" and _gpu0_vram_gb >= 14.0:
+            _workers_per_gpu = max(1, min(2, int(os.environ.get("NOVELOVA_T4_SHARDS", "2"))))
+        _max_shards = min(2, _avail_gpus) * _workers_per_gpu
     elif _avail_gpus == 1 and "{tts_model}" == "qwen3-tts" and _gpu0_vram_gb >= 20.0:
         _shard_mode = "single_gpu"
         _max_shards = max(1, min(3, int(os.environ.get("NOVELOVA_L4_SHARDS", "3"))))
@@ -438,7 +441,7 @@ if (
         if _shard_chapters_n >= 2:
             _n_shards = min(_max_shards, _shard_chapters_n)
             if _shard_mode == "multi_gpu":
-                print(f"Dual-GPU ({{_avail_gpus}} GPUs, {{_shard_chapters_n}} chapters) detected -> pre-installing deps once & launching {{_n_shards}} parallel GPU workers!")
+                print(f"Dual-GPU ({{_avail_gpus}} GPUs x {{_workers_per_gpu}}/GPU, {{_shard_chapters_n}} chapters) detected -> pre-installing deps once & launching {{_n_shards}} parallel GPU workers!")
             else:
                 print(f"High-VRAM Single-GPU ({{_gpu0_vram_gb:.1f}} GiB, {{_shard_chapters_n}} chapters) detected -> pre-installing deps once & launching {{_n_shards}} parallel qwen3-tts chapter workers on GPU 0!")
             if "{tts_model}" == "qwen3-tts":
@@ -456,11 +459,18 @@ if (
                     print("HF pre-download notice (non-fatal):", _snap_err)
             _self_script = os.path.abspath(__file__)
             _child_procs = []
+            _gpu_count_used = min(2, _avail_gpus) if _shard_mode == "multi_gpu" else 1
             for _s_idx in range(_n_shards):
-                if _shard_mode == "single_gpu" and _s_idx > 0:
+                if (_shard_mode == "single_gpu" and _s_idx > 0) or (
+                    _shard_mode == "multi_gpu" and _s_idx >= _gpu_count_used
+                ):
                     time.sleep(8)
                 _c_env = os.environ.copy()
-                _phys_gpu = _c_env.get("CUDA_VISIBLE_DEVICES", "0") if _shard_mode == "single_gpu" else str(_s_idx)
+                _phys_gpu = (
+                    _c_env.get("CUDA_VISIBLE_DEVICES", "0")
+                    if _shard_mode == "single_gpu"
+                    else str(_s_idx % _gpu_count_used)
+                )
                 _c_env["CUDA_VISIBLE_DEVICES"] = _phys_gpu
                 _c_env["NOVELOVA_GPU_SHARD_IDX"] = str(_s_idx)
                 _c_env["NOVELOVA_GPU_SHARD_TOTAL"] = str(_n_shards)
@@ -3133,11 +3143,19 @@ for ch in chapters:
                 wf.setframerate(sample_rate)
                 wf.writeframes(full_audio_frames)
             audio_key = f"projects/{project_id}/audio/ch_{{ch_num}}_{job_id[:8]}.wav"
-            s3.put_object(
-                Bucket=R2_BUCKET,
-                Key=audio_key,
-                Body=wav_buf.getvalue(),
-                ContentType="audio/wav",
+            wav_buf.seek(0)
+            from boto3.s3.transfer import TransferConfig as _S3TransferConfig
+            _mp_cfg = _S3TransferConfig(
+                multipart_threshold=50 * 1024 * 1024,
+                multipart_chunksize=25 * 1024 * 1024,
+                max_concurrency=4,
+            )
+            s3.upload_fileobj(
+                wav_buf,
+                R2_BUCKET,
+                audio_key,
+                ExtraArgs={{"ContentType": "audio/wav"}},
+                Config=_mp_cfg,
             )
             wav_buf.close()
             del wav_buf
